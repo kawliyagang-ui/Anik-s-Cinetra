@@ -25,29 +25,35 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Decode debug keystore if provided
-        if: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 != '' }}
-        run: echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 --decode > debug.keystore
+        env:
+          KS_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > debug.keystore
+          else
+            echo "No debug keystore secret set, skipping"
+          fi
 
-      - name: Create .env from GitHub Secrets
+      - name: Create .env file for TMDB
         run: |
           echo "TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}" > .env
 
       - name: Build Cinetra Main APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Build Cinetra Admin APK
-        run: gradle :admin:assembleDebug --no-daemon
+        run: ./gradlew :admin:assembleDebug --stacktrace
 
-      - name: Rename APK artifacts
+      - name: Rename and collect APKs
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cinetra-Main.apk
-          cp admin/build/outputs/apk/debug/admin-debug.apk dist/Cinetra-Admin.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/cinetra-main-debug.apk
+          cp admin/build/outputs/apk/debug/admin-debug.apk dist/cinetra-admin-debug.apk
 
-      - name: Upload Cinetra-Main.apk and Cinetra-Admin.apk
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: cinetra-android-apks
+          name: cinetra-debug-apks
           path: |
-            dist/Cinetra-Main.apk
-            dist/Cinetra-Admin.apk
+            dist/cinetra-main-debug.apk
+            dist/cinetra-admin-debug.apk
