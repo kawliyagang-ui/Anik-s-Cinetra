@@ -1,0 +1,240 @@
+package com.cinetra.shared.tmdb
+
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.GET
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+object TmdbImageUrl {
+    fun poster(path: String?): String =
+        if (path.isNullOrBlank()) "" else if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w500$path"
+
+    fun backdrop(path: String?): String =
+        if (path.isNullOrBlank()) "" else if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w780$path"
+}
+
+@JsonClass(generateAdapter = true)
+data class TmdbPagedResponse(
+    val page: Int = 1,
+    val results: List<TmdbMediaDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbMediaDto(
+    val id: Long = 0L,
+    val title: String? = null,
+    val name: String? = null,
+    val overview: String? = null,
+    @Json(name = "poster_path") val posterPath: String? = null,
+    @Json(name = "backdrop_path") val backdropPath: String? = null,
+    @Json(name = "vote_average") val voteAverage: Double = 0.0,
+    @Json(name = "release_date") val releaseDate: String? = null,
+    @Json(name = "first_air_date") val firstAirDate: String? = null,
+    @Json(name = "media_type") val mediaType: String? = null,
+    @Json(name = "genre_ids") val genreIds: List<Int> = emptyList(),
+) {
+    val displayTitle: String get() = title ?: name ?: "Untitled"
+    val displayDate: String get() = releaseDate ?: firstAirDate ?: ""
+    val resolvedMediaType: String get() = mediaType ?: if (name != null && title == null) "tv" else "movie"
+}
+
+@JsonClass(generateAdapter = true)
+data class TmdbGenreDto(
+    val id: Int = 0,
+    val name: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbGenresResponse(
+    val genres: List<TmdbGenreDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbMovieDetailDto(
+    val id: Long = 0L,
+    val title: String = "",
+    val overview: String = "",
+    @Json(name = "poster_path") val posterPath: String? = null,
+    @Json(name = "backdrop_path") val backdropPath: String? = null,
+    @Json(name = "vote_average") val voteAverage: Double = 0.0,
+    @Json(name = "release_date") val releaseDate: String? = null,
+    val runtime: Int? = null,
+    val genres: List<TmdbGenreDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbSeasonSummaryDto(
+    val id: Long = 0L,
+    val name: String = "",
+    val overview: String = "",
+    @Json(name = "season_number") val seasonNumber: Int = 0,
+    @Json(name = "episode_count") val episodeCount: Int = 0,
+    @Json(name = "poster_path") val posterPath: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbTvDetailDto(
+    val id: Long = 0L,
+    val name: String = "",
+    val overview: String = "",
+    @Json(name = "poster_path") val posterPath: String? = null,
+    @Json(name = "backdrop_path") val backdropPath: String? = null,
+    @Json(name = "vote_average") val voteAverage: Double = 0.0,
+    @Json(name = "first_air_date") val firstAirDate: String? = null,
+    @Json(name = "number_of_seasons") val numberOfSeasons: Int = 0,
+    val genres: List<TmdbGenreDto> = emptyList(),
+    val seasons: List<TmdbSeasonSummaryDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbEpisodeDto(
+    val id: Long = 0L,
+    val name: String = "",
+    val overview: String = "",
+    @Json(name = "episode_number") val episodeNumber: Int = 1,
+    @Json(name = "season_number") val seasonNumber: Int = 1,
+    @Json(name = "still_path") val stillPath: String? = null,
+    val runtime: Int? = null,
+    @Json(name = "air_date") val airDate: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbSeasonDetailDto(
+    val id: Long = 0L,
+    val name: String = "",
+    val overview: String = "",
+    @Json(name = "season_number") val seasonNumber: Int = 1,
+    @Json(name = "poster_path") val posterPath: String? = null,
+    val episodes: List<TmdbEpisodeDto> = emptyList(),
+)
+
+interface TmdbApiService {
+    @GET("trending/all/day")
+    suspend fun getTrendingAll(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("movie/popular")
+    suspend fun getPopularMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("movie/top_rated")
+    suspend fun getTopRatedMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("movie/now_playing")
+    suspend fun getNowPlayingMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("tv/popular")
+    suspend fun getPopularTv(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("search/multi")
+    suspend fun searchMulti(
+        @Query("api_key") apiKey: String,
+        @Query("query") query: String,
+    ): TmdbPagedResponse
+
+    @GET("movie/{movie_id}")
+    suspend fun getMovieDetails(
+        @Path("movie_id") movieId: Long,
+        @Query("api_key") apiKey: String,
+    ): TmdbMovieDetailDto
+
+    @GET("tv/{tv_id}")
+    suspend fun getTvDetails(
+        @Path("tv_id") tvId: Long,
+        @Query("api_key") apiKey: String,
+    ): TmdbTvDetailDto
+
+    @GET("tv/{tv_id}/season/{season_number}")
+    suspend fun getTvSeasonDetails(
+        @Path("tv_id") tvId: Long,
+        @Path("season_number") seasonNumber: Int,
+        @Query("api_key") apiKey: String,
+    ): TmdbSeasonDetailDto
+
+    @GET("genre/movie/list")
+    suspend fun getMovieGenres(@Query("api_key") apiKey: String): TmdbGenresResponse
+
+    @GET("genre/tv/list")
+    suspend fun getTvGenres(@Query("api_key") apiKey: String): TmdbGenresResponse
+}
+
+class TmdbRepository(private val apiKey: String) {
+    private val service: TmdbApiService by lazy {
+        val logging = HttpLoggingInterceptor().apply {
+            level = HttpLoggingInterceptor.Level.BASIC
+        }
+        val client = OkHttpClient.Builder()
+            .addInterceptor(logging)
+            .build()
+        val moshi = Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+        Retrofit.Builder()
+            .baseUrl("https://api.themoviedb.org/3/")
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(TmdbApiService::class.java)
+    }
+
+    fun isConfigured(): Boolean = apiKey.isNotBlank() && apiKey != "MY_TMDB_API_KEY"
+
+    suspend fun fetchTrending(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getTrendingAll(apiKey).results.filter { it.resolvedMediaType in listOf("movie", "tv") }
+    }
+
+    suspend fun fetchPopularMovies(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getPopularMovies(apiKey).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchTopRatedMovies(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getTopRatedMovies(apiKey).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchLatestMovies(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getNowPlayingMovies(apiKey).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchPopularTv(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getPopularTv(apiKey).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun search(query: String): Result<List<TmdbMediaDto>> = runSafe {
+        if (query.isBlank()) emptyList()
+        else service.searchMulti(apiKey, query).results.filter { it.resolvedMediaType in listOf("movie", "tv") }
+    }
+
+    suspend fun fetchMovieDetails(movieId: Long): Result<TmdbMovieDetailDto> = runSafe {
+        service.getMovieDetails(movieId, apiKey)
+    }
+
+    suspend fun fetchTvDetails(tvId: Long): Result<TmdbTvDetailDto> = runSafe {
+        service.getTvDetails(tvId, apiKey)
+    }
+
+    suspend fun fetchSeasonDetails(tvId: Long, seasonNumber: Int): Result<TmdbSeasonDetailDto> = runSafe {
+        service.getTvSeasonDetails(tvId, seasonNumber, apiKey)
+    }
+
+    suspend fun fetchAllGenres(): Result<List<TmdbGenreDto>> = runSafe {
+        val m = service.getMovieGenres(apiKey).genres
+        val t = service.getTvGenres(apiKey).genres
+        (m + t).distinctBy { it.id }
+    }
+
+    private suspend fun <T> runSafe(block: suspend () -> T): Result<T> {
+        if (!isConfigured()) {
+            return Result.failure(IllegalStateException("TMDB_API_KEY not configured in AI Studio Secrets."))
+        }
+        return try {
+            Result.success(block())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

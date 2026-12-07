@@ -1,0 +1,502 @@
+package com.cinetra.admin.data
+
+import com.cinetra.shared.model.AdminRecord
+import com.cinetra.shared.model.AppNotification
+import com.cinetra.shared.model.AppSettings
+import com.cinetra.shared.model.Banner
+import com.cinetra.shared.model.Category
+import com.cinetra.shared.model.DownloadLink
+import com.cinetra.shared.model.Episode
+import com.cinetra.shared.model.Genre
+import com.cinetra.shared.model.Movie
+import com.cinetra.shared.model.ProviderSettings
+import com.cinetra.shared.model.Season
+import com.cinetra.shared.model.TvSeries
+import com.cinetra.shared.model.UserProfile
+import com.cinetra.shared.model.WatchLink
+import com.cinetra.shared.util.OperationType
+import com.cinetra.shared.util.UrlValidator
+import com.cinetra.shared.util.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class CinetraAdminRepository(private val db: FirebaseFirestore) {
+
+    private val auth = Firebase.auth
+
+    private fun requireAdminUid(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("Administrator must be signed in.")
+    }
+
+    /**
+     * Verifies admin permissions against backend Firestore /admins/{uid} and Firestore security rules.
+     * Bootstraps the /admins/{uid} record ONLY if Firestore rules permit it (verified bootstrap admin email).
+     */
+    suspend fun verifyBackendAdminAccess(): Result<AdminRecord> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "admins/${user.uid}"
+        return try {
+            val docRef = db.collection("admins").document(user.uid)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val record = snap.toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: return Result.failure(IllegalStateException("Invalid admin record"))
+                if (!record.active) {
+                    return Result.failure(IllegalStateException("Administrator account is inactive."))
+                }
+                Result.success(record)
+            } else {
+                // Only succeeds on backend if Firestore rules isAdmin() validates verified bootstrap email
+                val payload = mapOf(
+                    "uid" to user.uid,
+                    "email" to (user.email ?: ""),
+                    "displayName" to (user.displayName?.takeIf { it.isNotBlank() } ?: "Cinetra Admin"),
+                    "role" to "super_admin",
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(payload).await()
+                val created = docRef.get().await().toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: AdminRecord(id = user.uid, uid = user.uid, email = user.email.orEmpty(), displayName = user.displayName.orEmpty())
+                Result.success(created)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun <T> observeAll(collection: String, clazz: Class<T>): Flow<List<T>> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection(collection)
+                .snapshots()
+                .map { it.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, collection)
+                    throw error
+                }
+        )
+    }
+
+    fun observeMovies(): Flow<List<Movie>> = observeAll("movies", Movie::class.java)
+    fun observeTvSeries(): Flow<List<TvSeries>> = observeAll("tv_series", TvSeries::class.java)
+    fun observeSeasons(): Flow<List<Season>> = observeAll("seasons", Season::class.java)
+    fun observeEpisodes(): Flow<List<Episode>> = observeAll("episodes", Episode::class.java)
+    fun observeCategories(): Flow<List<Category>> = observeAll("categories", Category::class.java)
+    fun observeGenres(): Flow<List<Genre>> = observeAll("genres", Genre::class.java)
+    fun observeBanners(): Flow<List<Banner>> = observeAll("banners", Banner::class.java)
+    fun observeWatchLinks(): Flow<List<WatchLink>> = observeAll("watch_links", WatchLink::class.java)
+    fun observeDownloadLinks(): Flow<List<DownloadLink>> = observeAll("download_links", DownloadLink::class.java)
+    fun observeUsers(): Flow<List<UserProfile>> = observeAll("users", UserProfile::class.java)
+    fun observeNotifications(): Flow<List<AppNotification>> = observeAll("notifications", AppNotification::class.java)
+
+    fun observeAppSettings(): Flow<AppSettings> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection("app_settings").document("global")
+                .snapshots()
+                .map { it.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: AppSettings() }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "app_settings/global")
+                    throw error
+                }
+        )
+    }
+
+    fun observeProviderSettings(): Flow<ProviderSettings> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection("app_settings").document("providers")
+                .snapshots()
+                .map { it.toObject(ProviderSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: ProviderSettings() }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "app_settings/providers")
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveMovie(movie: Movie): Result<String> = runWrite("movies", movie.id) { docRef ->
+        require(movie.title.isNotBlank()) { "Movie title is required." }
+        val payload = mutableMapOf<String, Any>(
+            "title" to movie.title.trim().take(200),
+            "overview" to movie.overview.trim().take(2500),
+            "posterUrl" to safeOptionalHttps(movie.posterUrl),
+            "backdropUrl" to safeOptionalHttps(movie.backdropUrl),
+            "rating" to movie.rating.coerceIn(0.0, 10.0),
+            "releaseDate" to movie.releaseDate.trim().take(32),
+            "runtimeMinutes" to movie.runtimeMinutes.coerceIn(0, 1200),
+            "genres" to movie.genres.take(10),
+            "featured" to movie.featured,
+            "trending" to movie.trending,
+            "latest" to movie.latest,
+            "published" to movie.published,
+            "streamEnabled" to movie.streamEnabled,
+            "downloadEnabled" to movie.downloadEnabled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        movie.tmdbId?.takeIf { it >= 0 }?.let { payload["tmdbId"] = it }
+        movie.anilistId?.takeIf { it >= 0 }?.let { payload["anilistId"] = it }
+        if (movie.id.isBlank()) {
+            payload["createdAt"] = FieldValue.serverTimestamp()
+            docRef.set(payload).await()
+        } else {
+            payload["createdAt"] = movie.createdAt ?: FieldValue.serverTimestamp()
+            docRef.set(payload).await()
+        }
+        docRef.id
+    }
+
+    suspend fun toggleMoviePublished(movie: Movie): Result<Unit> = runSimple("movies/${movie.id}", OperationType.UPDATE) {
+        db.collection("movies").document(movie.id).update(
+            mapOf("published" to !movie.published, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun toggleMovieFeatured(movie: Movie): Result<Unit> = runSimple("movies/${movie.id}", OperationType.UPDATE) {
+        db.collection("movies").document(movie.id).update(
+            mapOf("featured" to !movie.featured, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteMovie(movieId: String): Result<Unit> = runSimple("movies/$movieId", OperationType.DELETE) {
+        db.collection("movies").document(movieId).delete().await()
+    }
+
+    suspend fun saveTvSeries(series: TvSeries): Result<String> = runWrite("tv_series", series.id) { docRef ->
+        require(series.title.isNotBlank()) { "Series title is required." }
+        val payload = mutableMapOf<String, Any>(
+            "title" to series.title.trim().take(200),
+            "overview" to series.overview.trim().take(2500),
+            "posterUrl" to safeOptionalHttps(series.posterUrl),
+            "backdropUrl" to safeOptionalHttps(series.backdropUrl),
+            "rating" to series.rating.coerceIn(0.0, 10.0),
+            "firstAirDate" to series.firstAirDate.trim().take(32),
+            "genres" to series.genres.take(10),
+            "featured" to series.featured,
+            "popular" to series.popular,
+            "published" to series.published,
+            "seasonCount" to series.seasonCount.coerceIn(0, 100),
+            "streamEnabled" to series.streamEnabled,
+            "downloadEnabled" to series.downloadEnabled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        series.tmdbId?.takeIf { it >= 0 }?.let { payload["tmdbId"] = it }
+        series.anilistId?.takeIf { it >= 0 }?.let { payload["anilistId"] = it }
+        payload["createdAt"] = if (series.id.isBlank()) FieldValue.serverTimestamp() else (series.createdAt ?: FieldValue.serverTimestamp())
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun toggleTvPublished(series: TvSeries): Result<Unit> = runSimple("tv_series/${series.id}", OperationType.UPDATE) {
+        db.collection("tv_series").document(series.id).update(
+            mapOf("published" to !series.published, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteTvSeries(seriesId: String): Result<Unit> = runSimple("tv_series/$seriesId", OperationType.DELETE) {
+        db.collection("tv_series").document(seriesId).delete().await()
+    }
+
+    suspend fun saveSeason(season: Season): Result<String> = runWrite("seasons", season.id) { docRef ->
+        require(season.seriesId.isNotBlank() && season.title.isNotBlank()) { "Series ID and Season title required." }
+        val payload = mapOf(
+            "seriesId" to season.seriesId,
+            "seasonNumber" to season.seasonNumber.coerceIn(0, 100),
+            "title" to season.title.trim().take(200),
+            "overview" to season.overview.trim().take(2500),
+            "posterUrl" to safeOptionalHttps(season.posterUrl),
+            "episodeCount" to season.episodeCount.coerceIn(0, 500),
+            "published" to season.published,
+            "createdAt" to if (season.id.isBlank()) FieldValue.serverTimestamp() else (season.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun deleteSeason(seasonId: String): Result<Unit> = runSimple("seasons/$seasonId", OperationType.DELETE) {
+        db.collection("seasons").document(seasonId).delete().await()
+    }
+
+    suspend fun saveEpisode(episode: Episode): Result<String> = runWrite("episodes", episode.id) { docRef ->
+        require(episode.seriesId.isNotBlank() && episode.seasonId.isNotBlank() && episode.title.isNotBlank()) {
+            "Series, season, and episode title are required."
+        }
+        val payload = mutableMapOf<String, Any>(
+            "seriesId" to episode.seriesId,
+            "seasonId" to episode.seasonId,
+            "seasonNumber" to episode.seasonNumber.coerceIn(0, 100),
+            "episodeNumber" to episode.episodeNumber.coerceIn(1, 500),
+            "title" to episode.title.trim().take(200),
+            "overview" to episode.overview.trim().take(2500),
+            "thumbnailUrl" to safeOptionalHttps(episode.thumbnailUrl),
+            "runtimeMinutes" to episode.runtimeMinutes.coerceIn(0, 600),
+            "airDate" to episode.airDate.trim().take(32),
+            "published" to episode.published,
+            "streamEnabled" to episode.streamEnabled,
+            "downloadEnabled" to episode.downloadEnabled,
+            "createdAt" to if (episode.id.isBlank()) FieldValue.serverTimestamp() else (episode.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        episode.anilistId?.takeIf { it >= 0 }?.let { payload["anilistId"] = it }
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun deleteEpisode(episodeId: String): Result<Unit> = runSimple("episodes/$episodeId", OperationType.DELETE) {
+        db.collection("episodes").document(episodeId).delete().await()
+    }
+
+    suspend fun saveWatchLink(link: WatchLink): Result<String> = runWrite("watch_links", link.id) { docRef ->
+        require(UrlValidator.isValidHttpsUrl(link.url)) { "Watch URL must start with https://" }
+        require(link.targetId.isNotBlank() && link.provider.isNotBlank()) { "Target and provider are required." }
+        val payload = mapOf(
+            "mediaType" to if (link.mediaType == "episode") "episode" else "movie",
+            "targetId" to link.targetId.trim(),
+            "provider" to link.provider.trim().take(60),
+            "label" to link.label.ifBlank { "${link.provider} ${link.quality}" }.trim().take(80),
+            "url" to link.url.trim(),
+            "embedMode" to link.embedMode,
+            "quality" to link.quality.ifBlank { "1080p" }.trim().take(30),
+            "published" to link.published,
+            "createdAt" to if (link.id.isBlank()) FieldValue.serverTimestamp() else (link.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun toggleWatchLinkPublished(link: WatchLink): Result<Unit> = runSimple("watch_links/${link.id}", OperationType.UPDATE) {
+        db.collection("watch_links").document(link.id).update(
+            mapOf("published" to !link.published, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteWatchLink(linkId: String): Result<Unit> = runSimple("watch_links/$linkId", OperationType.DELETE) {
+        db.collection("watch_links").document(linkId).delete().await()
+    }
+
+    suspend fun saveDownloadLink(link: DownloadLink): Result<String> = runWrite("download_links", link.id) { docRef ->
+        require(UrlValidator.isValidHttpsUrl(link.url)) { "Download URL must start with https://" }
+        require(link.targetId.isNotBlank()) { "Target ID is required." }
+        val payload = mapOf(
+            "mediaType" to if (link.mediaType == "episode") "episode" else "movie",
+            "targetId" to link.targetId.trim(),
+            "provider" to link.provider.ifBlank { "Direct CDN" }.trim().take(60),
+            "quality" to link.quality.ifBlank { "1080p" }.trim().take(30),
+            "fileSizeLabel" to link.fileSizeLabel.trim().take(40),
+            "url" to link.url.trim(),
+            "published" to link.published,
+            "createdAt" to if (link.id.isBlank()) FieldValue.serverTimestamp() else (link.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun toggleDownloadLinkPublished(link: DownloadLink): Result<Unit> = runSimple("download_links/${link.id}", OperationType.UPDATE) {
+        db.collection("download_links").document(link.id).update(
+            mapOf("published" to !link.published, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteDownloadLink(linkId: String): Result<Unit> = runSimple("download_links/$linkId", OperationType.DELETE) {
+        db.collection("download_links").document(linkId).delete().await()
+    }
+
+    suspend fun saveBanner(banner: Banner): Result<String> = runWrite("banners", banner.id) { docRef ->
+        require(banner.title.isNotBlank() && banner.targetId.isNotBlank()) { "Title and target ID are required." }
+        val payload = mapOf(
+            "title" to banner.title.trim().take(150),
+            "subtitle" to banner.subtitle.trim().take(250),
+            "imageUrl" to safeOptionalHttps(banner.imageUrl),
+            "mediaType" to if (banner.mediaType == "tv") "tv" else "movie",
+            "targetId" to banner.targetId.trim(),
+            "sortOrder" to banner.sortOrder.coerceIn(0, 100),
+            "published" to banner.published,
+            "createdAt" to if (banner.id.isBlank()) FieldValue.serverTimestamp() else (banner.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun toggleBannerPublished(banner: Banner): Result<Unit> = runSimple("banners/${banner.id}", OperationType.UPDATE) {
+        db.collection("banners").document(banner.id).update(
+            mapOf("published" to !banner.published, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteBanner(bannerId: String): Result<Unit> = runSimple("banners/$bannerId", OperationType.DELETE) {
+        db.collection("banners").document(bannerId).delete().await()
+    }
+
+    suspend fun saveCategory(category: Category): Result<String> = runWrite("categories", category.id) { docRef ->
+        require(category.name.isNotBlank()) { "Category name required." }
+        val slug = category.slug.ifBlank { category.name.lowercase().replace(Regex("[^a-z0-9]+"), "-") }
+        val payload = mapOf(
+            "name" to category.name.trim().take(80),
+            "slug" to slug.trim().take(80),
+            "sortOrder" to category.sortOrder.coerceIn(0, 1000),
+            "published" to category.published,
+            "createdAt" to if (category.id.isBlank()) FieldValue.serverTimestamp() else (category.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun deleteCategory(id: String): Result<Unit> = runSimple("categories/$id", OperationType.DELETE) {
+        db.collection("categories").document(id).delete().await()
+    }
+
+    suspend fun saveGenre(genre: Genre): Result<String> = runWrite("genres", genre.id) { docRef ->
+        require(genre.name.isNotBlank()) { "Genre name required." }
+        val payload = mapOf(
+            "tmdbGenreId" to genre.tmdbGenreId.coerceAtLeast(0),
+            "name" to genre.name.trim().take(80),
+            "published" to genre.published,
+            "createdAt" to if (genre.id.isBlank()) FieldValue.serverTimestamp() else (genre.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun deleteGenre(id: String): Result<Unit> = runSimple("genres/$id", OperationType.DELETE) {
+        db.collection("genres").document(id).delete().await()
+    }
+
+    suspend fun setUserStatus(userId: String, newStatus: String): Result<Unit> = runSimple("users/$userId", OperationType.UPDATE) {
+        val normalized = if (newStatus == "suspended") "suspended" else "active"
+        db.collection("users").document(userId).update(
+            mapOf("status" to normalized, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun publishNotification(notification: AppNotification): Result<String> = runWrite("notifications", notification.id) { docRef ->
+        require(notification.title.isNotBlank() && notification.message.isNotBlank()) { "Title and message required." }
+        val payload = mapOf(
+            "title" to notification.title.trim().take(120),
+            "message" to notification.message.trim().take(500),
+            "category" to notification.category,
+            "targetType" to notification.targetType,
+            "targetId" to notification.targetId.trim().take(128),
+            "published" to notification.published,
+            "createdAt" to if (notification.id.isBlank()) FieldValue.serverTimestamp() else (notification.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+        docRef.id
+    }
+
+    suspend fun deleteNotification(id: String): Result<Unit> = runSimple("notifications/$id", OperationType.DELETE) {
+        db.collection("notifications").document(id).delete().await()
+    }
+
+    suspend fun saveAppSettings(settings: AppSettings): Result<Unit> = runSimple("app_settings/global", OperationType.WRITE) {
+        val payload = mapOf(
+            "appName" to settings.appName.ifBlank { "Cinetra" }.trim().take(60),
+            "logoUrl" to safeOptionalHttps(settings.logoUrl),
+            "accentColorHex" to settings.accentColorHex.ifBlank { "#E50914" }.trim().take(16),
+            "heroEnabled" to settings.heroEnabled,
+            "trendingEnabled" to settings.trendingEnabled,
+            "latestEnabled" to settings.latestEnabled,
+            "popularTvEnabled" to settings.popularTvEnabled,
+            "topRatedEnabled" to settings.topRatedEnabled,
+            "recommendedEnabled" to settings.recommendedEnabled,
+            "sectionOrder" to settings.sectionOrder.take(12),
+            "streamripEnabled" to settings.streamripEnabled,
+            "vidriftEnabled" to settings.vidriftEnabled,
+            "notificationsEnabled" to settings.notificationsEnabled,
+            "catalogPublic" to settings.catalogPublic,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        db.collection("app_settings").document("global").set(payload).await()
+    }
+
+    suspend fun saveProviderSettings(settings: ProviderSettings): Result<Unit> = runSimple("app_settings/providers", OperationType.WRITE) {
+        val defaultStreaming = if (settings.default_streaming_provider == "custom") "custom" else "vidrift"
+        val defaultDownload = if (settings.default_download_provider == "custom") "custom" else "streamrip"
+        val priority = settings.provider_priority
+            .map { it.trim().lowercase() }
+            .filter { it in listOf("vidrift", "streamrip", "custom") }
+            .distinct()
+            .ifEmpty { listOf("vidrift", "streamrip", "custom") }
+
+        val payload = mapOf(
+            "streamrip_enabled" to settings.streamrip_enabled,
+            "vidrift_enabled" to settings.vidrift_enabled,
+            "watch_now_enabled" to settings.watch_now_enabled,
+            "download_enabled" to settings.download_enabled,
+            "default_streaming_provider" to defaultStreaming,
+            "default_download_provider" to defaultDownload,
+            "provider_priority" to priority,
+            "movies_enabled" to settings.movies_enabled,
+            "tv_episodes_enabled" to settings.tv_episodes_enabled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        db.collection("app_settings").document("providers").set(payload).await()
+    }
+
+    private fun safeOptionalHttps(url: String): String {
+        val trimmed = url.trim()
+        return if (trimmed.startsWith("https://")) trimmed.take(500) else ""
+    }
+
+    private suspend fun runWrite(
+        collection: String,
+        existingId: String,
+        block: suspend (com.google.firebase.firestore.DocumentReference) -> String,
+    ): Result<String> {
+        var path = collection
+        return try {
+            requireAdminUid()
+            val ref = if (existingId.isBlank()) db.collection(collection).document() else db.collection(collection).document(existingId)
+            path = ref.path
+            Result.success(block(ref))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId.isBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun runSimple(path: String, op: OperationType, block: suspend () -> Unit): Result<Unit> {
+        return try {
+            requireAdminUid()
+            block()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, op, path)
+            Result.failure(e)
+        }
+    }
+}

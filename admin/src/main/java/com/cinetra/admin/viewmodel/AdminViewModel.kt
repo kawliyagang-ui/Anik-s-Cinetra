@@ -1,0 +1,266 @@
+package com.cinetra.admin.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cinetra.admin.data.CinetraAdminRepository
+import com.cinetra.shared.model.AdminRecord
+import com.cinetra.shared.model.AppNotification
+import com.cinetra.shared.model.AppSettings
+import com.cinetra.shared.model.Banner
+import com.cinetra.shared.model.Category
+import com.cinetra.shared.model.DownloadLink
+import com.cinetra.shared.model.Episode
+import com.cinetra.shared.model.Genre
+import com.cinetra.shared.model.Movie
+import com.cinetra.shared.model.ProviderSettings
+import com.cinetra.shared.model.Season
+import com.cinetra.shared.model.TvSeries
+import com.cinetra.shared.model.UserProfile
+import com.cinetra.shared.model.WatchLink
+import com.cinetra.shared.tmdb.TmdbImageUrl
+import com.cinetra.shared.tmdb.TmdbRepository
+import com.cinetra.shared.util.UiState
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface AdminVerificationState {
+    data object Checking : AdminVerificationState
+    data class Authorized(val record: AdminRecord) : AdminVerificationState
+    data class Unauthorized(val reason: String) : AdminVerificationState
+}
+
+class AdminViewModel(
+    private val repository: CinetraAdminRepository,
+    private val tmdbRepository: TmdbRepository,
+    val currentUserId: String,
+) : ViewModel() {
+
+    private companion object {
+        const val TAG = "CinetraAdminVM"
+        const val STOP_TIMEOUT_MS = 5000L
+    }
+
+    private val _verificationState = MutableStateFlow<AdminVerificationState>(AdminVerificationState.Checking)
+    val verificationState: StateFlow<AdminVerificationState> = _verificationState.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    val movies: StateFlow<UiState<List<Movie>>> = repository.observeMovies().toState("movies")
+    val tvSeries: StateFlow<UiState<List<TvSeries>>> = repository.observeTvSeries().toState("tv_series")
+    val seasons: StateFlow<UiState<List<Season>>> = repository.observeSeasons().toState("seasons")
+    val episodes: StateFlow<UiState<List<Episode>>> = repository.observeEpisodes().toState("episodes")
+    val categories: StateFlow<UiState<List<Category>>> = repository.observeCategories().toState("categories")
+    val genres: StateFlow<UiState<List<Genre>>> = repository.observeGenres().toState("genres")
+    val banners: StateFlow<UiState<List<Banner>>> = repository.observeBanners().toState("banners")
+    val watchLinks: StateFlow<UiState<List<WatchLink>>> = repository.observeWatchLinks().toState("watch_links")
+    val downloadLinks: StateFlow<UiState<List<DownloadLink>>> = repository.observeDownloadLinks().toState("download_links")
+    val users: StateFlow<UiState<List<UserProfile>>> = repository.observeUsers().toState("users")
+    val notifications: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications().toState("notifications")
+    val appSettings: StateFlow<AppSettings> = repository.observeAppSettings()
+        .catch { e ->
+            unwrapOrThrow(e, "app_settings")
+            emit(AppSettings())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppSettings())
+
+    val providerSettings: StateFlow<ProviderSettings> = repository.observeProviderSettings()
+        .catch { e ->
+            unwrapOrThrow(e, "app_settings/providers")
+            emit(ProviderSettings())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), ProviderSettings())
+
+    init {
+        verifyAccess()
+    }
+
+    fun verifyAccess() {
+        viewModelScope.launch {
+            _verificationState.value = AdminVerificationState.Checking
+            val res = repository.verifyBackendAdminAccess()
+            _verificationState.value = res.fold(
+                onSuccess = { AdminVerificationState.Authorized(it) },
+                onFailure = { AdminVerificationState.Unauthorized(it.localizedMessage ?: "Permission denied") },
+            )
+        }
+    }
+
+    fun importMovieFromTmdb(tmdbId: Long, publishNow: Boolean, onLoaded: (Movie) -> Unit) {
+        viewModelScope.launch {
+            val res = tmdbRepository.fetchMovieDetails(tmdbId)
+            res.fold(
+                onSuccess = { detail ->
+                    val movie = Movie(
+                        tmdbId = detail.id,
+                        title = detail.title,
+                        overview = detail.overview,
+                        posterUrl = TmdbImageUrl.poster(detail.posterPath),
+                        backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                        rating = detail.voteAverage,
+                        releaseDate = detail.releaseDate.orEmpty(),
+                        runtimeMinutes = detail.runtime ?: 0,
+                        genres = detail.genres.map { it.name },
+                        latest = true,
+                        published = publishNow,
+                    )
+                    onLoaded(movie)
+                    _toastMessage.value = "Imported '${movie.title}' from TMDB"
+                },
+                onFailure = { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB movie"
+                },
+            )
+        }
+    }
+
+    fun importTvFromTmdb(tmdbId: Long, publishNow: Boolean) {
+        viewModelScope.launch {
+            val res = tmdbRepository.fetchTvDetails(tmdbId)
+            res.fold(
+                onSuccess = { detail ->
+                    val series = TvSeries(
+                        tmdbId = detail.id,
+                        title = detail.name,
+                        overview = detail.overview,
+                        posterUrl = TmdbImageUrl.poster(detail.posterPath),
+                        backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                        rating = detail.voteAverage,
+                        firstAirDate = detail.firstAirDate.orEmpty(),
+                        genres = detail.genres.map { it.name },
+                        popular = true,
+                        published = publishNow,
+                        seasonCount = detail.numberOfSeasons,
+                    )
+                    val seriesRes = repository.saveTvSeries(series)
+                    val seriesId = seriesRes.getOrNull()
+                    if (seriesId != null) {
+                        detail.seasons.filter { it.seasonNumber > 0 }.take(5).forEach { sSummary ->
+                            val seasonId = repository.saveSeason(
+                                Season(
+                                    seriesId = seriesId,
+                                    seasonNumber = sSummary.seasonNumber,
+                                    title = sSummary.name.ifBlank { "Season ${sSummary.seasonNumber}" },
+                                    overview = sSummary.overview,
+                                    posterUrl = TmdbImageUrl.poster(sSummary.posterPath),
+                                    episodeCount = sSummary.episodeCount,
+                                    published = publishNow,
+                                )
+                            ).getOrNull()
+                            if (seasonId != null) {
+                                tmdbRepository.fetchSeasonDetails(tmdbId, sSummary.seasonNumber).getOrNull()?.episodes?.forEach { ep ->
+                                    repository.saveEpisode(
+                                        Episode(
+                                            seriesId = seriesId,
+                                            seasonId = seasonId,
+                                            seasonNumber = ep.seasonNumber,
+                                            episodeNumber = ep.episodeNumber,
+                                            title = ep.name.ifBlank { "Episode ${ep.episodeNumber}" },
+                                            overview = ep.overview,
+                                            thumbnailUrl = TmdbImageUrl.poster(ep.stillPath),
+                                            runtimeMinutes = ep.runtime ?: 0,
+                                            airDate = ep.airDate.orEmpty(),
+                                            published = publishNow,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        _toastMessage.value = "Imported '${series.title}' with seasons & episodes"
+                    } else {
+                        _toastMessage.value = seriesRes.exceptionOrNull()?.localizedMessage ?: "Failed saving series"
+                    }
+                },
+                onFailure = { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB TV series"
+                },
+            )
+        }
+    }
+
+    fun saveMovie(movie: Movie) = launchAction("Movie saved") { repository.saveMovie(movie) }
+    fun toggleMoviePublished(movie: Movie) = launchAction("Updated movie visibility") { repository.toggleMoviePublished(movie) }
+    fun toggleMovieFeatured(movie: Movie) = launchAction("Updated featured flag") { repository.toggleMovieFeatured(movie) }
+    fun deleteMovie(id: String) = launchAction("Movie deleted") { repository.deleteMovie(id) }
+
+    fun saveTvSeries(series: TvSeries) = launchAction("TV series saved") { repository.saveTvSeries(series) }
+    fun toggleTvPublished(series: TvSeries) = launchAction("Updated series visibility") { repository.toggleTvPublished(series) }
+    fun deleteTvSeries(id: String) = launchAction("TV series deleted") { repository.deleteTvSeries(id) }
+
+    fun saveSeason(season: Season) = launchAction("Season saved") { repository.saveSeason(season) }
+    fun deleteSeason(id: String) = launchAction("Season deleted") { repository.deleteSeason(id) }
+
+    fun saveEpisode(episode: Episode) = launchAction("Episode saved") { repository.saveEpisode(episode) }
+    fun deleteEpisode(id: String) = launchAction("Episode deleted") { repository.deleteEpisode(id) }
+
+    fun saveWatchLink(link: WatchLink) = launchAction("Watch link saved") { repository.saveWatchLink(link) }
+    fun toggleWatchLinkPublished(link: WatchLink) = launchAction("Watch link updated") { repository.toggleWatchLinkPublished(link) }
+    fun deleteWatchLink(id: String) = launchAction("Watch link deleted") { repository.deleteWatchLink(id) }
+
+    fun saveDownloadLink(link: DownloadLink) = launchAction("Download link saved") { repository.saveDownloadLink(link) }
+    fun toggleDownloadLinkPublished(link: DownloadLink) = launchAction("Download link updated") { repository.toggleDownloadLinkPublished(link) }
+    fun deleteDownloadLink(id: String) = launchAction("Download link deleted") { repository.deleteDownloadLink(id) }
+
+    fun saveBanner(banner: Banner) = launchAction("Banner saved") { repository.saveBanner(banner) }
+    fun toggleBannerPublished(banner: Banner) = launchAction("Banner updated") { repository.toggleBannerPublished(banner) }
+    fun deleteBanner(id: String) = launchAction("Banner deleted") { repository.deleteBanner(id) }
+
+    fun saveCategory(category: Category) = launchAction("Category saved") { repository.saveCategory(category) }
+    fun deleteCategory(id: String) = launchAction("Category deleted") { repository.deleteCategory(id) }
+
+    fun saveGenre(genre: Genre) = launchAction("Genre saved") { repository.saveGenre(genre) }
+    fun deleteGenre(id: String) = launchAction("Genre deleted") { repository.deleteGenre(id) }
+
+    fun setUserStatus(userId: String, status: String) = launchAction("User status set to $status") {
+        repository.setUserStatus(userId, status)
+    }
+
+    fun publishNotification(notification: AppNotification) = launchAction("Notification published") {
+        repository.publishNotification(notification)
+    }
+    fun deleteNotification(id: String) = launchAction("Notification deleted") { repository.deleteNotification(id) }
+
+    fun saveAppSettings(settings: AppSettings) = launchAction("Settings saved") {
+        repository.saveAppSettings(settings)
+    }
+
+    fun saveProviderSettings(settings: ProviderSettings) = launchAction("Provider settings synced") {
+        repository.saveProviderSettings(settings)
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    private fun launchAction(successMsg: String, block: suspend () -> Result<*>) {
+        viewModelScope.launch {
+            val res = block()
+            _toastMessage.value = if (res.isSuccess) successMsg else (res.exceptionOrNull()?.localizedMessage ?: "Operation failed")
+        }
+    }
+
+    private fun <T> Flow<List<T>>.toState(label: String): StateFlow<UiState<List<T>>> =
+        this.map<List<T>, UiState<List<T>>> { UiState.Success(it) }
+            .catch { e ->
+                val fe = unwrapOrThrow(e, label)
+                emit(UiState.Error((fe ?: e).message ?: "Failed to observe $label"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    private fun unwrapOrThrow(error: Throwable, label: String): FirebaseFirestoreException? {
+        val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+        if (fe == null && error is CancellationException) throw error
+        Log.w(TAG, "Error observing $label", fe ?: error)
+        return fe
+    }
+}

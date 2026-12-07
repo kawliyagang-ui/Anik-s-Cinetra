@@ -1,0 +1,258 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.cinetra.shared.model.RecentlyViewedEntry
+import com.cinetra.shared.model.UserMediaEntry
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.cinetraLibraryDataStore: DataStore<Preferences> by preferencesDataStore(name = "cinetra_library")
+
+data class NotificationPreferences(
+    val notifyMovies: Boolean = true,
+    val notifySeries: Boolean = true,
+    val notifyEpisodes: Boolean = true,
+    val notifyAnnouncements: Boolean = true,
+)
+
+/**
+ * Device-local persistence for Favorites, Watchlist, Recently Viewed history,
+ * and Notification Preferences so users can enjoy Cinetra without signing in.
+ */
+class LocalLibraryStore(private val context: Context) {
+
+    private object Keys {
+        val FAVORITES_JSON = stringPreferencesKey("favorites_json")
+        val WATCHLIST_JSON = stringPreferencesKey("watchlist_json")
+        val RECENTLY_VIEWED_JSON = stringPreferencesKey("recently_viewed_json")
+        val NOTIFY_MOVIES = booleanPreferencesKey("notify_movies")
+        val NOTIFY_SERIES = booleanPreferencesKey("notify_series")
+        val NOTIFY_EPISODES = booleanPreferencesKey("notify_episodes")
+        val NOTIFY_ANNOUNCEMENTS = booleanPreferencesKey("notify_announcements")
+    }
+
+    val favorites: Flow<List<UserMediaEntry>> = context.cinetraLibraryDataStore.data.map { prefs ->
+        decodeMediaEntries(prefs[Keys.FAVORITES_JSON])
+    }
+
+    val watchlist: Flow<List<UserMediaEntry>> = context.cinetraLibraryDataStore.data.map { prefs ->
+        decodeMediaEntries(prefs[Keys.WATCHLIST_JSON])
+    }
+
+    val recentlyViewed: Flow<List<RecentlyViewedEntry>> = context.cinetraLibraryDataStore.data.map { prefs ->
+        decodeRecentlyViewed(prefs[Keys.RECENTLY_VIEWED_JSON])
+    }
+
+    val notificationPreferences: Flow<NotificationPreferences> = context.cinetraLibraryDataStore.data.map { prefs ->
+        NotificationPreferences(
+            notifyMovies = prefs[Keys.NOTIFY_MOVIES] ?: true,
+            notifySeries = prefs[Keys.NOTIFY_SERIES] ?: true,
+            notifyEpisodes = prefs[Keys.NOTIFY_EPISODES] ?: true,
+            notifyAnnouncements = prefs[Keys.NOTIFY_ANNOUNCEMENTS] ?: true,
+        )
+    }
+
+    suspend fun toggleFavorite(
+        currentlyFavorite: Boolean,
+        mediaType: String,
+        targetId: String,
+        title: String,
+        posterUrl: String,
+        rating: Double,
+    ) {
+        toggleMediaList(Keys.FAVORITES_JSON, currentlyFavorite, mediaType, targetId, title, posterUrl, rating)
+    }
+
+    suspend fun toggleWatchlist(
+        currentlyInWatchlist: Boolean,
+        mediaType: String,
+        targetId: String,
+        title: String,
+        posterUrl: String,
+        rating: Double,
+    ) {
+        toggleMediaList(Keys.WATCHLIST_JSON, currentlyInWatchlist, mediaType, targetId, title, posterUrl, rating)
+    }
+
+    private suspend fun toggleMediaList(
+        key: Preferences.Key<String>,
+        exists: Boolean,
+        mediaType: String,
+        targetId: String,
+        title: String,
+        posterUrl: String,
+        rating: Double,
+    ) {
+        val safeTargetId = targetId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val safePoster = if (posterUrl.startsWith("https://")) posterUrl.take(500) else ""
+        context.cinetraLibraryDataStore.edit { prefs ->
+            val current = decodeMediaEntries(prefs[key]).toMutableList()
+            current.removeAll { it.targetId == safeTargetId || it.targetId == targetId }
+            if (!exists) {
+                current.add(
+                    0,
+                    UserMediaEntry(
+                        id = "${mediaType}_$safeTargetId",
+                        userId = "local",
+                        mediaType = mediaType,
+                        targetId = safeTargetId,
+                        title = title.take(200).ifBlank { "Untitled" },
+                        posterUrl = safePoster,
+                        rating = rating.coerceIn(0.0, 10.0),
+                        createdAt = Timestamp.now(),
+                        updatedAt = Timestamp.now(),
+                    )
+                )
+            }
+            prefs[key] = encodeMediaEntries(current)
+        }
+    }
+
+    suspend fun recordRecentlyViewed(
+        mediaType: String,
+        targetId: String,
+        title: String,
+        posterUrl: String,
+        rating: Double,
+    ) {
+        val safeTargetId = targetId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val safePoster = if (posterUrl.startsWith("https://")) posterUrl.take(500) else ""
+        context.cinetraLibraryDataStore.edit { prefs ->
+            val current = decodeRecentlyViewed(prefs[Keys.RECENTLY_VIEWED_JSON]).toMutableList()
+            current.removeAll { it.targetId == safeTargetId || it.targetId == targetId }
+            current.add(
+                0,
+                RecentlyViewedEntry(
+                    id = "${mediaType}_$safeTargetId",
+                    userId = "local",
+                    mediaType = mediaType,
+                    targetId = safeTargetId,
+                    title = title.take(200).ifBlank { "Untitled" },
+                    posterUrl = safePoster,
+                    rating = rating.coerceIn(0.0, 10.0),
+                    viewedAt = Timestamp.now(),
+                )
+            )
+            prefs[Keys.RECENTLY_VIEWED_JSON] = encodeRecentlyViewed(current.take(50))
+        }
+    }
+
+    suspend fun updateNotificationPreferences(
+        notifyMovies: Boolean,
+        notifySeries: Boolean,
+        notifyEpisodes: Boolean,
+        notifyAnnouncements: Boolean,
+    ) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.NOTIFY_MOVIES] = notifyMovies
+            prefs[Keys.NOTIFY_SERIES] = notifySeries
+            prefs[Keys.NOTIFY_EPISODES] = notifyEpisodes
+            prefs[Keys.NOTIFY_ANNOUNCEMENTS] = notifyAnnouncements
+        }
+    }
+
+    private fun encodeMediaEntries(list: List<UserMediaEntry>): String {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("mediaType", item.mediaType)
+                    put("targetId", item.targetId)
+                    put("title", item.title)
+                    put("posterUrl", item.posterUrl)
+                    put("rating", item.rating)
+                    put("updatedSec", item.updatedAt?.seconds ?: 0L)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeMediaEntries(json: String?): List<UserMediaEntry> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val targetId = obj.optString("targetId")
+                    if (targetId.isBlank()) continue
+                    val sec = obj.optLong("updatedSec", 0L)
+                    val ts = if (sec > 0L) Timestamp(sec, 0) else null
+                    add(
+                        UserMediaEntry(
+                            id = obj.optString("id", targetId),
+                            userId = "local",
+                            mediaType = obj.optString("mediaType", "movie"),
+                            targetId = targetId,
+                            title = obj.optString("title", "Untitled"),
+                            posterUrl = obj.optString("posterUrl", ""),
+                            rating = obj.optDouble("rating", 0.0),
+                            createdAt = ts,
+                            updatedAt = ts,
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeRecentlyViewed(list: List<RecentlyViewedEntry>): String {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("mediaType", item.mediaType)
+                    put("targetId", item.targetId)
+                    put("title", item.title)
+                    put("posterUrl", item.posterUrl)
+                    put("rating", item.rating)
+                    put("viewedSec", item.viewedAt?.seconds ?: 0L)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeRecentlyViewed(json: String?): List<RecentlyViewedEntry> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val targetId = obj.optString("targetId")
+                    if (targetId.isBlank()) continue
+                    val sec = obj.optLong("viewedSec", 0L)
+                    add(
+                        RecentlyViewedEntry(
+                            id = obj.optString("id", targetId),
+                            userId = "local",
+                            mediaType = obj.optString("mediaType", "movie"),
+                            targetId = targetId,
+                            title = obj.optString("title", "Untitled"),
+                            posterUrl = obj.optString("posterUrl", ""),
+                            rating = obj.optDouble("rating", 0.0),
+                            viewedAt = if (sec > 0L) Timestamp(sec, 0) else null,
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}

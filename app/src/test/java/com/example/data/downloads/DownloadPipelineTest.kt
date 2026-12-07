@@ -1,0 +1,77 @@
+package com.example.data.downloads
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DownloadPipelineTest {
+
+    @Test
+    fun `html payloads are strictly rejected and never treated as video`() {
+        val htmlDoc = "<!DOCTYPE html><html><head><title>StreamRip</title></head></html>".toByteArray()
+        assertTrue(DownloadValidator.isHtmlOrTextPayload("text/html; charset=utf-8", htmlDoc))
+        assertTrue(DownloadValidator.isHtmlOrTextPayload("application/octet-stream", htmlDoc))
+        assertFalse(DownloadValidator.isPlayableVideoSignature(htmlDoc))
+
+        val jsonErr = """{"error":"requires browser"}""".toByteArray()
+        assertTrue(DownloadValidator.isHtmlOrTextPayload("application/json", jsonErr))
+    }
+
+    @Test
+    fun `real mp4 and mkv container headers pass video signature validation`() {
+        val mp4Head = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+        )
+        assertFalse(DownloadValidator.isHtmlOrTextPayload("video/mp4", mp4Head))
+        assertTrue(DownloadValidator.isPlayableVideoSignature(mp4Head))
+
+        val mkvHead = byteArrayOf(
+            0x1A.toByte(), 0x45, 0xDF.toByte(), 0xA3.toByte(),
+            0x9F.toByte(), 0x42, 0x86.toByte(), 0x81.toByte(),
+            0x01, 0x42, 0xF7.toByte(), 0x81.toByte(),
+        )
+        assertFalse(DownloadValidator.isHtmlOrTextPayload("video/x-matroska", mkvHead))
+        assertTrue(DownloadValidator.isPlayableVideoSignature(mkvHead))
+    }
+
+    @Test
+    fun `extension resolution handles content type disposition and url`() {
+        assertEquals("mkv", DownloadValidator.resolveExtension("video/x-matroska", null, "https://cdn.example.com/file"))
+        assertEquals("mp4", DownloadValidator.resolveExtension("application/octet-stream", "attachment; filename=\"movie.mp4\"", "https://cdn.example.com/dl?id=1"))
+        assertEquals("webm", DownloadValidator.resolveExtension(null, null, "https://cdn.example.com/clip.webm?token=abc"))
+    }
+
+    @Test
+    fun `download entity tracks completion and progress accurately`() {
+        val epId = DownloadValidator.buildDownloadIdForEpisode("tv_1396", 2, 5)
+        assertEquals("ep_tv_1396_s2_e5", epId)
+
+        val partial = DownloadedMediaEntity(
+            id = epId,
+            mediaType = "episode",
+            contentId = "ep_2_5",
+            seriesId = "tv_1396",
+            seriesTitle = "Breaking Bad",
+            seasonNumber = 2,
+            episodeNumber = 5,
+            title = "Breakage",
+            sourceUrl = "https://cdn.example.com/s2e5.mp4",
+            status = DownloadStatus.DOWNLOADING,
+            downloadedBytes = 125_000_000L,
+            totalBytes = 250_000_000L,
+        )
+        assertFalse(partial.isCompletedPlayable)
+        assertEquals(0.5f, partial.progressFraction, 0.001f)
+
+        val completed = partial.copy(
+            status = DownloadStatus.COMPLETED,
+            localFilePath = "/data/user/0/com.cinetra.app/files/s2e5.mp4",
+            downloadedBytes = 250_000_000L,
+        )
+        assertTrue(completed.isCompletedPlayable)
+        assertEquals(1.0f, completed.progressFraction, 0.001f)
+    }
+}

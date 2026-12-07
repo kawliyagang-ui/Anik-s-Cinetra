@@ -1,0 +1,428 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.cinetra.shared.R as SharedR
+import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.ui.EmptyStateView
+import com.cinetra.shared.ui.GlassCard
+import com.cinetra.shared.ui.StatusPill
+import com.example.data.downloads.DownloadStatus
+import com.example.data.downloads.DownloadedMediaEntity
+import com.example.ui.player.formatDurationMs
+import com.example.viewmodel.MainViewModel
+import java.io.File
+import java.util.Locale
+
+@Composable
+fun MyDownloadsScreen(
+    viewModel: MainViewModel,
+    onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
+    val seriesHistory by viewModel.seriesWatchHistory.collectAsStateWithLifecycle()
+
+    val activeQueue = remember(allDownloads) {
+        allDownloads.filter { it.status != DownloadStatus.COMPLETED }
+    }
+    val completedMovies = remember(allDownloads) {
+        allDownloads.filter { it.isCompletedPlayable && it.mediaType == "movie" && File(it.localFilePath).exists() }
+    }
+    val completedEpisodesBySeries = remember(allDownloads) {
+        allDownloads
+            .filter { it.isCompletedPlayable && it.mediaType == "episode" && File(it.localFilePath).exists() }
+            .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
+            .groupBy { it.seriesId.orEmpty().ifBlank { it.seriesTitle ?: "Series" } }
+    }
+
+    val totalSavedBytes = remember(completedMovies, completedEpisodesBySeries) {
+        completedMovies.sumOf { it.totalBytes.coerceAtLeast(0L) } +
+            completedEpisodesBySeries.values.flatten().sumOf { it.totalBytes.coerceAtLeast(0L) }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinetraColors.Obsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(CinetraColors.GlassSurface)
+                            .testTag("downloads_back_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = CinetraColors.Chalk)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text("My Downloads", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
+                        Text(
+                            text = "${completedMovies.size + completedEpisodesBySeries.values.sumOf { it.size }} offline videos • ${formatBytes(totalSavedBytes)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CinetraColors.Ash,
+                        )
+                    }
+                }
+                StatusPill(label = "EXO + VLC", color = CinetraColors.CrimsonBright)
+            }
+        }
+
+        if (activeQueue.isNotEmpty()) {
+            item {
+                Text("Active & Queued (${activeQueue.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+            }
+            items(activeQueue, key = { it.id }) { item ->
+                ActiveDownloadRow(
+                    item = item,
+                    onPause = { viewModel.pauseDownload(item.id) },
+                    onResume = { viewModel.resumeDownload(item.id) },
+                    onRetry = { viewModel.retryDownload(item.id) },
+                    onCancel = { viewModel.cancelDownload(item.id) },
+                )
+            }
+        }
+
+        if (completedMovies.isEmpty() && completedEpisodesBySeries.isEmpty() && activeQueue.isEmpty()) {
+            item {
+                EmptyStateView(
+                    title = "No Offline Downloads Yet",
+                    subtitle = "Tap Download on any movie or episode. Verified video files saved here play offline in Cinetra's Built-in ExoPlayer.",
+                    icon = Icons.Default.Download,
+                )
+            }
+        }
+
+        if (completedMovies.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Movie, contentDescription = null, tint = CinetraColors.CrimsonBright)
+                    Text("Offline Movies (${completedMovies.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                }
+            }
+            items(completedMovies, key = { it.id }) { movie ->
+                OfflineMediaCard(
+                    title = movie.title,
+                    subtitle = buildString {
+                        append(formatBytes(movie.totalBytes))
+                        if (movie.durationMs > 0L) append(" • ${formatDurationMs(movie.durationMs)}")
+                        if (movie.lastPositionMs > 1_000L) append(" • Resume ${formatDurationMs(movie.lastPositionMs)}")
+                    },
+                    posterUrl = movie.posterUrl,
+                    progress = if (movie.durationMs > 0L) (movie.lastPositionMs.toFloat() / movie.durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                    onPlay = { onPlayOffline(movie, listOf(movie)) },
+                    onDelete = { viewModel.deleteDownload(movie.id) },
+                )
+            }
+        }
+
+        if (completedEpisodesBySeries.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.LiveTv, contentDescription = null, tint = CinetraColors.CrimsonBright)
+                    Text("Offline TV Series", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                }
+            }
+            completedEpisodesBySeries.forEach { (seriesKey, epList) ->
+                val seriesTitle = epList.firstOrNull()?.seriesTitle?.takeIf { it.isNotBlank() } ?: seriesKey
+                val history = seriesHistory.find { it.seriesId == seriesKey }
+                val resumeEpisode = history?.let { h ->
+                    epList.find { it.seasonNumber == h.lastSeasonNumber && it.episodeNumber == h.lastEpisodeNumber }
+                }
+
+                item(key = "series_$seriesKey") {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(seriesTitle, style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                                Text(
+                                    text = "${epList.size} episodes saved • ${formatBytes(epList.sumOf { it.totalBytes.coerceAtLeast(0L) })}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = CinetraColors.Ash,
+                                )
+                            }
+                            if (resumeEpisode != null) {
+                                Button(
+                                    onClick = { onPlayOffline(resumeEpisode, epList) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Resume S${resumeEpisode.seasonNumber}E${resumeEpisode.episodeNumber}", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                items(epList, key = { it.id }) { ep ->
+                    OfflineMediaCard(
+                        title = "S${ep.seasonNumber ?: 1} • E${ep.episodeNumber ?: 1}: ${ep.title}",
+                        subtitle = buildString {
+                            append(formatBytes(ep.totalBytes))
+                            if (ep.durationMs > 0L) append(" • ${formatDurationMs(ep.durationMs)}")
+                            if (ep.lastPositionMs > 1_000L) append(" • Resume ${formatDurationMs(ep.lastPositionMs)}")
+                        },
+                        posterUrl = ep.posterUrl,
+                        progress = if (ep.durationMs > 0L) (ep.lastPositionMs.toFloat() / ep.durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                        onPlay = { onPlayOffline(ep, epList) },
+                        onDelete = { viewModel.deleteDownload(ep.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDownloadRow(
+    item: DownloadedMediaEntity,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val statusColor = when (item.status) {
+        DownloadStatus.DOWNLOADING, DownloadStatus.VERIFYING -> CinetraColors.Emerald
+        DownloadStatus.PAUSED -> CinetraColors.Amber
+        DownloadStatus.FAILED -> CinetraColors.RoseError
+        else -> CinetraColors.CrimsonBright
+    }
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                val label = if (item.mediaType == "episode" && item.seasonNumber != null && item.episodeNumber != null) {
+                    "${item.seriesTitle ?: "Series"} • S${item.seasonNumber}E${item.episodeNumber}: ${item.title}"
+                } else {
+                    item.title
+                }
+                Text(label, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = "${formatBytes(item.downloadedBytes)} / ${if (item.totalBytes > 0) formatBytes(item.totalBytes) else "Unknown"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CinetraColors.Ash,
+                )
+            }
+            StatusPill(label = item.status, color = statusColor)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        if (item.totalBytes > 0L) {
+            LinearProgressIndicator(
+                progress = { item.progressFraction },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                color = CinetraColors.Crimson,
+                trackColor = CinetraColors.Obsidian,
+            )
+        } else if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.VERIFYING) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                color = CinetraColors.Crimson,
+                trackColor = CinetraColors.Obsidian,
+            )
+        }
+        if (!item.errorMessage.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(item.errorMessage, style = MaterialTheme.typography.bodySmall, color = CinetraColors.RoseError)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (item.status) {
+                DownloadStatus.DOWNLOADING, DownloadStatus.PROBING -> {
+                    OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Pause, contentDescription = null, tint = CinetraColors.Chalk)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Pause", color = CinetraColors.Chalk)
+                    }
+                }
+
+                DownloadStatus.PAUSED -> {
+                    Button(
+                        onClick = onResume,
+                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Resume", color = Color.White)
+                    }
+                }
+
+                DownloadStatus.FAILED -> {
+                    Button(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Retry", color = Color.White)
+                    }
+                }
+            }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Close, contentDescription = null, tint = CinetraColors.RoseError)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Cancel", color = CinetraColors.RoseError)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineMediaCard(
+    title: String,
+    subtitle: String,
+    posterUrl: String,
+    progress: Float,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(width = 72.dp, height = 96.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CinetraColors.Obsidian)
+                    .border(1.dp, CinetraColors.GlassBorder, RoundedCornerShape(10.dp)),
+            ) {
+                if (posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = posterUrl,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = SharedR.drawable.img_hero_fallback),
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                StatusPill(label = "READY OFFLINE", color = CinetraColors.Emerald)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                if (progress > 0.01f) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = CinetraColors.CrimsonBright,
+                        trackColor = CinetraColors.Obsidian,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onPlay,
+                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("offline_play_button"),
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (progress > 0.02f) "Resume Offline" else "Play", fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CinetraColors.Obsidian),
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete download", tint = CinetraColors.RoseError)
+            }
+        }
+    }
+}
+
+internal fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+        else -> String.format(Locale.US, "%.0f KB", kb)
+    }
+}

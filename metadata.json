@@ -1,0 +1,6 @@
+{
+  "name": "Cinetra",
+  "description": "Cinetra complete Android ecosystem featuring the Cinetra Main App and separate Cinetra Admin App backed by a shared Firebase backend and TMDB metadata.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

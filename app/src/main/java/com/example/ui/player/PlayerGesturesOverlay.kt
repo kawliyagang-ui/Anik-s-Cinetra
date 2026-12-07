@@ -1,0 +1,463 @@
+package com.example.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.cinetra.shared.theme.CinetraColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+private enum class ActiveGestureKind {
+    NONE,
+    LONG_PRESS_SPEED,
+    HORIZONTAL_SEEK,
+    BRIGHTNESS,
+    VOLUME,
+}
+
+@Composable
+fun PlayerGesturesOverlay(
+    modifier: Modifier = Modifier,
+    isLocked: Boolean,
+    modalOpen: Boolean,
+    longPressSpeed: Float,
+    isLongPressActive: Boolean,
+    currentPositionMs: Long,
+    durationMs: Long,
+    initialBrightness: Float,
+    getVolumeRatio: () -> Float,
+    onSetBrightness: (Float) -> Unit,
+    onSetVolumeRatio: (Float) -> Float,
+    onLongPressStart: () -> Unit,
+    onLongPressEnd: () -> Unit,
+    onSingleTap: () -> Unit,
+    onDoubleTapSeek: (deltaMs: Long) -> Unit,
+    onSwipeSeekCommit: (targetMs: Long) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+
+    val lockedState by rememberUpdatedState(isLocked)
+    val modalState by rememberUpdatedState(modalOpen)
+    val posState by rememberUpdatedState(currentPositionMs)
+    val durState by rememberUpdatedState(durationMs)
+    val lpSpeedState by rememberUpdatedState(longPressSpeed)
+
+    var hudText by remember { mutableStateOf<String?>(null) }
+    var hudSecondaryText by remember { mutableStateOf<String?>(null) }
+    var hudIconKind by remember { mutableStateOf<ActiveGestureKind>(ActiveGestureKind.NONE) }
+    var hudFraction by remember { mutableFloatStateOf(-1f) }
+    var doubleTapBurst by remember { mutableStateOf<Pair<Boolean, Long>?>(null) } // isForward, timestamp
+
+    var brightnessTracker by remember { mutableFloatStateOf(initialBrightness.coerceIn(0.05f, 1f)) }
+
+    // Hide transient HUD indicators automatically
+    LaunchedEffect(hudText) {
+        if (hudText != null) {
+            delay(1100L)
+            hudText = null
+            hudSecondaryText = null
+            hudFraction = -1f
+        }
+    }
+    LaunchedEffect(doubleTapBurst) {
+        if (doubleTapBurst != null) {
+            delay(750L)
+            doubleTapBurst = null
+        }
+    }
+
+    // Safety guarantee: cancel long-press whenever screen locks or a menu/dialog opens
+    LaunchedEffect(isLocked, modalOpen) {
+        if (isLocked || modalOpen) {
+            onLongPressEnd()
+        }
+    }
+
+    var singleTapJob by remember { mutableStateOf<Job?>(null) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
+    var lastTapWasRight by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val downTime = firstDown.uptimeMillis
+                    val downX = firstDown.position.x
+                    val downY = firstDown.position.y
+                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                    val heightPx = size.height.toFloat().coerceAtLeast(1f)
+
+                    var gestureKind = ActiveGestureKind.NONE
+                    var startPosAtDrag = posState
+                    var targetSeekMs = posState
+                    var volTracker = getVolumeRatio()
+                    var lpJob: Job? = null
+
+                    if (!lockedState && !modalState) {
+                        lpJob = scope.launch {
+                            delay(340L)
+                            if (!lockedState && !modalState && gestureKind == ActiveGestureKind.NONE) {
+                                gestureKind = ActiveGestureKind.LONG_PRESS_SPEED
+                                singleTapJob?.cancel()
+                                onLongPressStart()
+                            }
+                        }
+                    }
+
+                    var multiTouchAborted = false
+                    var movedBeyondSlop = false
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val activePointers = event.changes.count { it.pressed }
+
+                        if (activePointers > 1) {
+                            // Multiple touches: abort long-press & prevent accidental speed toggles
+                            multiTouchAborted = true
+                            lpJob?.cancel()
+                            if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                                onLongPressEnd()
+                                gestureKind = ActiveGestureKind.NONE
+                            }
+                        }
+
+                        val primary = event.changes.firstOrNull { it.id == firstDown.id } ?: event.changes.firstOrNull()
+                        if (primary == null || !primary.pressed) {
+                            break
+                        }
+
+                        if (lockedState || modalState || multiTouchAborted) {
+                            continue
+                        }
+
+                        val totalDx = primary.position.x - downX
+                        val totalDy = primary.position.y - downY
+
+                        if (!movedBeyondSlop && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                            movedBeyondSlop = true
+                            // If dragging before long-press activated, cancel long-press cleanly
+                            if (gestureKind == ActiveGestureKind.NONE) {
+                                lpJob?.cancel()
+                                singleTapJob?.cancel()
+                                gestureKind = when {
+                                    abs(totalDx) > abs(totalDy) * 1.15f -> {
+                                        startPosAtDrag = posState
+                                        targetSeekMs = posState
+                                        ActiveGestureKind.HORIZONTAL_SEEK
+                                    }
+                                    downX < widthPx * 0.5f -> ActiveGestureKind.BRIGHTNESS
+                                    else -> ActiveGestureKind.VOLUME
+                                }
+                            }
+                        }
+
+                        when (gestureKind) {
+                            ActiveGestureKind.HORIZONTAL_SEEK -> {
+                                primary.consume()
+                                val deltaFraction = totalDx / widthPx
+                                val spanMs = (durState.coerceAtLeast(120_000L)).coerceAtMost(300_000L)
+                                val deltaMs = (deltaFraction * spanMs).toLong()
+                                targetSeekMs = if (durState > 0L) {
+                                    (startPosAtDrag + deltaMs).coerceIn(0L, durState)
+                                } else {
+                                    (startPosAtDrag + deltaMs).coerceAtLeast(0L)
+                                }
+                                val sign = if (deltaMs >= 0) "+" else "-"
+                                hudIconKind = ActiveGestureKind.HORIZONTAL_SEEK
+                                hudText = formatDurationMs(targetSeekMs)
+                                hudSecondaryText = "$sign${abs(deltaMs) / 1000L}s"
+                                hudFraction = if (durState > 0L) targetSeekMs.toFloat() / durState.toFloat() else -1f
+                            }
+
+                            ActiveGestureKind.BRIGHTNESS -> {
+                                primary.consume()
+                                val deltaY = -(primary.position.y - primary.previousPosition.y) / (heightPx * 0.65f)
+                                brightnessTracker = (brightnessTracker + deltaY).coerceIn(0.05f, 1.0f)
+                                onSetBrightness(brightnessTracker)
+                                hudIconKind = ActiveGestureKind.BRIGHTNESS
+                                hudText = "${(brightnessTracker * 100).toInt()}%"
+                                hudSecondaryText = "Brightness"
+                                hudFraction = brightnessTracker
+                            }
+
+                            ActiveGestureKind.VOLUME -> {
+                                primary.consume()
+                                val deltaY = -(primary.position.y - primary.previousPosition.y) / (heightPx * 0.65f)
+                                volTracker = (volTracker + deltaY).coerceIn(0f, 1f)
+                                val actual = onSetVolumeRatio(volTracker)
+                                hudIconKind = ActiveGestureKind.VOLUME
+                                hudText = "${(actual * 100).toInt()}%"
+                                hudSecondaryText = "Volume"
+                                hudFraction = actual
+                            }
+
+                            ActiveGestureKind.LONG_PRESS_SPEED -> {
+                                primary.consume()
+                            }
+
+                            ActiveGestureKind.NONE -> Unit
+                        }
+                    }
+
+                    // Pointer UP / CANCEL: ALWAYS terminate temporary 2x cleanly
+                    lpJob?.cancel()
+                    if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                        onLongPressEnd()
+                    } else if (gestureKind == ActiveGestureKind.HORIZONTAL_SEEK && !multiTouchAborted) {
+                        onSwipeSeekCommit(targetSeekMs)
+                    } else if (!movedBeyondSlop && !multiTouchAborted && gestureKind == ActiveGestureKind.NONE) {
+                        val now = System.currentTimeMillis()
+                        val tapElapsed = now - downTime
+                        if (tapElapsed < 320L) {
+                            if (lockedState) {
+                                onSingleTap()
+                            } else {
+                                val tapRight = downX >= widthPx * 0.5f
+                                if (now - lastTapMs < 270L && lastTapWasRight == tapRight) {
+                                    singleTapJob?.cancel()
+                                    lastTapMs = 0L
+                                    val delta = if (tapRight) 10_000L else -10_000L
+                                    onDoubleTapSeek(delta)
+                                    doubleTapBurst = tapRight to now
+                                } else {
+                                    lastTapMs = now
+                                    lastTapWasRight = tapRight
+                                    singleTapJob?.cancel()
+                                    singleTapJob = scope.launch {
+                                        delay(240L)
+                                        onSingleTap()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
+        // Redesigned MX-Style Long Press Speed Indicator (glass pill + subtle animated pulse)
+        AnimatedVisibility(
+            visible = isLongPressActive,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = tween(150)),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.90f, animationSpec = tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 56.dp),
+        ) {
+            val infiniteTransition = rememberInfiniteTransition(label = "speed_pulse")
+            val pulseAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.65f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(550),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "speed_icon_alpha",
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xD9101014),
+                                Color(0xD91D0B0E),
+                                Color(0xD9101014),
+                            )
+                        )
+                    )
+                    .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("long_press_speed_indicator"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(CinetraColors.Crimson.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = "Fast playback",
+                        tint = CinetraColors.CrimsonBright,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .alpha(pulseAlpha),
+                    )
+                }
+                Text(
+                    text = "${lpSpeedState}x SPEED",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        // Sleek Frosted Glass HUD Pill for Brightness / Volume / Horizontal Swipe Seek
+        AnimatedVisibility(
+            visible = hudText != null && !isLongPressActive,
+            enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.92f, animationSpec = tween(110)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .width(196.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xD9101015))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val icon = when (hudIconKind) {
+                        ActiveGestureKind.BRIGHTNESS -> Icons.Default.BrightnessHigh
+                        ActiveGestureKind.VOLUME -> Icons.AutoMirrored.Filled.VolumeUp
+                        else -> Icons.Default.FastForward
+                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = CinetraColors.CrimsonBright,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    hudSecondaryText?.let { sub ->
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CinetraColors.Ash,
+                        )
+                    }
+                    Text(
+                        text = hudText.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (hudFraction in 0f..1f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.18f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(hudFraction.coerceIn(0f, 1f))
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(CinetraColors.Crimson, CinetraColors.CrimsonBright)
+                                    )
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sleek Double-Tap +/- 10s Feedback Pill
+        AnimatedVisibility(
+            visible = doubleTapBurst != null,
+            enter = fadeIn(tween(100)) + scaleIn(initialScale = 0.85f, animationSpec = tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(if (doubleTapBurst?.first == true) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 36.dp),
+        ) {
+            val isForward = doubleTapBurst?.first == true
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xCC121218))
+                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                Icon(
+                    imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
+                    contentDescription = null,
+                    tint = CinetraColors.CrimsonBright,
+                    modifier = Modifier.size(26.dp),
+                )
+                Text(
+                    text = if (isForward) "+10 sec" else "-10 sec",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}

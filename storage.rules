@@ -1,0 +1,54 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'admincinetra@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isImageUpload() {
+      return request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    match /posters/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    match /backdrops/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    match /episodes/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    match /banners/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    match /branding/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isImageUpload();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

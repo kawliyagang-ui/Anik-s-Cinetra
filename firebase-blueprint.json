@@ -1,0 +1,362 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered Cinetra user profile, account status, and notification preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "notifyMovies": { "type": "boolean" },
+        "notifySeries": { "type": "boolean" },
+        "notifyEpisodes": { "type": "boolean" },
+        "notifyAnnouncements": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "status", "notifyMovies", "notifySeries", "notifyEpisodes", "notifyAnnouncements", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry verified by Firestore security rules and Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["super_admin", "editor"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Movie": {
+      "title": "Movie",
+      "description": "Published or draft movie catalog entry managed by Cinetra Admin.",
+      "type": "object",
+      "properties": {
+        "tmdbId": { "type": "integer" },
+        "anilistId": { "type": "integer" },
+        "title": { "type": "string" },
+        "overview": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "backdropUrl": { "type": "string" },
+        "rating": { "type": "number" },
+        "releaseDate": { "type": "string" },
+        "runtimeMinutes": { "type": "integer" },
+        "genres": { "type": "array" },
+        "featured": { "type": "boolean" },
+        "trending": { "type": "boolean" },
+        "latest": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "streamEnabled": { "type": "boolean" },
+        "downloadEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "overview", "posterUrl", "backdropUrl", "rating", "releaseDate", "runtimeMinutes", "genres", "featured", "trending", "latest", "published", "createdAt", "updatedAt"]
+    },
+    "TvSeries": {
+      "title": "TvSeries",
+      "description": "Published or draft TV series entry managed by Cinetra Admin.",
+      "type": "object",
+      "properties": {
+        "tmdbId": { "type": "integer" },
+        "anilistId": { "type": "integer" },
+        "title": { "type": "string" },
+        "overview": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "backdropUrl": { "type": "string" },
+        "rating": { "type": "number" },
+        "firstAirDate": { "type": "string" },
+        "genres": { "type": "array" },
+        "featured": { "type": "boolean" },
+        "popular": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "seasonCount": { "type": "integer" },
+        "streamEnabled": { "type": "boolean" },
+        "downloadEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "overview", "posterUrl", "backdropUrl", "rating", "firstAirDate", "genres", "featured", "popular", "published", "seasonCount", "createdAt", "updatedAt"]
+    },
+    "Season": {
+      "title": "Season",
+      "description": "TV series season metadata linked to a parent tv_series document.",
+      "type": "object",
+      "properties": {
+        "seriesId": { "type": "string" },
+        "seasonNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "overview": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "episodeCount": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seriesId", "seasonNumber", "title", "overview", "posterUrl", "episodeCount", "published", "createdAt", "updatedAt"]
+    },
+    "Episode": {
+      "title": "Episode",
+      "description": "TV series episode linked to a season and series.",
+      "type": "object",
+      "properties": {
+        "seriesId": { "type": "string" },
+        "seasonId": { "type": "string" },
+        "seasonNumber": { "type": "integer" },
+        "episodeNumber": { "type": "integer" },
+        "anilistId": { "type": "integer" },
+        "title": { "type": "string" },
+        "overview": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "runtimeMinutes": { "type": "integer" },
+        "airDate": { "type": "string" },
+        "published": { "type": "boolean" },
+        "streamEnabled": { "type": "boolean" },
+        "downloadEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seriesId", "seasonId", "seasonNumber", "episodeNumber", "title", "overview", "thumbnailUrl", "runtimeMinutes", "airDate", "published", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Curated homepage category section.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "slug": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "sortOrder", "published", "createdAt", "updatedAt"]
+    },
+    "Genre": {
+      "title": "Genre",
+      "description": "Content genre tag.",
+      "type": "object",
+      "properties": {
+        "tmdbGenreId": { "type": "integer" },
+        "name": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tmdbGenreId", "name", "published", "createdAt", "updatedAt"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Hero carousel banner linking to a movie or TV series.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "targetId": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "imageUrl", "mediaType", "targetId", "sortOrder", "published", "createdAt", "updatedAt"]
+    },
+    "WatchLink": {
+      "title": "WatchLink",
+      "description": "Authorized HTTPS streaming link for a movie or episode.",
+      "type": "object",
+      "properties": {
+        "mediaType": { "type": "string", "enum": ["movie", "episode"] },
+        "targetId": { "type": "string" },
+        "provider": { "type": "string" },
+        "label": { "type": "string" },
+        "url": { "type": "string" },
+        "embedMode": { "type": "boolean" },
+        "quality": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaType", "targetId", "provider", "label", "url", "embedMode", "quality", "published", "createdAt", "updatedAt"]
+    },
+    "DownloadLink": {
+      "title": "DownloadLink",
+      "description": "Authorized HTTPS download source for a movie or episode.",
+      "type": "object",
+      "properties": {
+        "mediaType": { "type": "string", "enum": ["movie", "episode"] },
+        "targetId": { "type": "string" },
+        "provider": { "type": "string" },
+        "quality": { "type": "string" },
+        "fileSizeLabel": { "type": "string" },
+        "url": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaType", "targetId", "provider", "quality", "fileSizeLabel", "url", "published", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global branding, homepage section toggles, and provider settings.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "accentColorHex": { "type": "string" },
+        "heroEnabled": { "type": "boolean" },
+        "trendingEnabled": { "type": "boolean" },
+        "latestEnabled": { "type": "boolean" },
+        "popularTvEnabled": { "type": "boolean" },
+        "topRatedEnabled": { "type": "boolean" },
+        "recommendedEnabled": { "type": "boolean" },
+        "sectionOrder": { "type": "array" },
+        "streamripEnabled": { "type": "boolean" },
+        "vidriftEnabled": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "catalogPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appName", "logoUrl", "accentColorHex", "heroEnabled", "trendingEnabled", "latestEnabled", "popularTvEnabled", "topRatedEnabled", "recommendedEnabled", "sectionOrder", "streamripEnabled", "vidriftEnabled", "notificationsEnabled", "catalogPublic", "updatedAt"]
+    },
+    "ProviderSettings": {
+      "title": "ProviderSettings",
+      "description": "Live VidRift & StreamRip provider controls stored in app_settings/providers.",
+      "type": "object",
+      "properties": {
+        "streamrip_enabled": { "type": "boolean" },
+        "vidrift_enabled": { "type": "boolean" },
+        "watch_now_enabled": { "type": "boolean" },
+        "download_enabled": { "type": "boolean" },
+        "default_streaming_provider": { "type": "string", "enum": ["vidrift", "custom"] },
+        "default_download_provider": { "type": "string", "enum": ["streamrip", "custom"] },
+        "provider_priority": { "type": "array" },
+        "movies_enabled": { "type": "boolean" },
+        "tv_episodes_enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["streamrip_enabled", "vidrift_enabled", "watch_now_enabled", "download_enabled", "default_streaming_provider", "default_download_provider", "provider_priority", "movies_enabled", "tv_episodes_enabled", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Release alert or admin-controlled announcement.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["new_movie", "new_series", "new_episode", "announcement"] },
+        "targetType": { "type": "string", "enum": ["movie", "tv", "none"] },
+        "targetId": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "category", "targetType", "targetId", "published", "createdAt", "updatedAt"]
+    },
+    "UserMediaEntry": {
+      "title": "UserMediaEntry",
+      "description": "User favorite or watchlist entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "targetId": { "type": "string" },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "rating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaType", "targetId", "title", "posterUrl", "rating", "createdAt", "updatedAt"]
+    },
+    "RecentlyViewedEntry": {
+      "title": "RecentlyViewedEntry",
+      "description": "User recently viewed movie or TV series record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "targetId": { "type": "string" },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "rating": { "type": "number" },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaType", "targetId", "title", "posterUrl", "rating", "viewedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and notification preferences."
+    },
+    "/users/{userId}/recently_viewed/{entryId}": {
+      "schema": { "$ref": "#/entities/RecentlyViewedEntry" },
+      "description": "Per-user recently viewed media history."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized admin identities."
+    },
+    "/movies/{movieId}": {
+      "schema": { "$ref": "#/entities/Movie" },
+      "description": "Movie catalog documents."
+    },
+    "/tv_series/{seriesId}": {
+      "schema": { "$ref": "#/entities/TvSeries" },
+      "description": "TV series catalog documents."
+    },
+    "/seasons/{seasonId}": {
+      "schema": { "$ref": "#/entities/Season" },
+      "description": "TV series seasons."
+    },
+    "/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/Episode" },
+      "description": "TV series episodes."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Homepage curated categories."
+    },
+    "/genres/{genreId}": {
+      "schema": { "$ref": "#/entities/Genre" },
+      "description": "Media genre definitions."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Homepage hero banners."
+    },
+    "/watch_links/{linkId}": {
+      "schema": { "$ref": "#/entities/WatchLink" },
+      "description": "Authorized streaming links."
+    },
+    "/download_links/{linkId}": {
+      "schema": { "$ref": "#/entities/DownloadLink" },
+      "description": "Authorized download links."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global Cinetra app settings."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notifications and admin announcements."
+    },
+    "/favorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/UserMediaEntry" },
+      "description": "User favorite movies and TV shows."
+    },
+    "/watchlists/{watchlistId}": {
+      "schema": { "$ref": "#/entities/UserMediaEntry" },
+      "description": "User watchlist items."
+    }
+  }
+}
