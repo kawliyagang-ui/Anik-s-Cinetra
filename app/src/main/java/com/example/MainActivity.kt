@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -130,10 +131,12 @@ import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SmartLinkAdGateScreen
 import com.example.ui.screens.TvSeriesDetailScreen
 import com.example.ui.screens.TvShowsScreen
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -148,6 +151,11 @@ private enum class MainTab(
     DOWNLOADS("Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
+
+private data class ActiveAdGateRequest(
+    val smartLinkUrl: String,
+    val onProceed: () -> Unit,
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -292,6 +300,8 @@ private fun CinetraMainShell(
     var showSecurityPolicy by remember { mutableStateOf(false) }
     var activePlayer by remember { mutableStateOf<ActivePlayerRequest?>(null) }
     var activeUniversalPlayer by remember { mutableStateOf<UniversalPlaybackItem?>(null) }
+    var activeAdGate by remember { mutableStateOf<ActiveAdGateRequest?>(null) }
+    var isCheckingAdGate by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
 
     LaunchedEffect(openDownloadsSignal) {
@@ -339,6 +349,40 @@ private fun CinetraMainShell(
         }
     }
 
+    val runWithAdGate: (() -> Unit) -> Unit = { action ->
+        if (!isCheckingAdGate) {
+            scope.launch {
+                isCheckingAdGate = true
+                try {
+                    val gateCheck = viewModel.checkAdGateForAction()
+                    if (gateCheck.requiresGate && gateCheck.smartLinkUrl.isNotBlank()) {
+                        activeAdGate = ActiveAdGateRequest(
+                            smartLinkUrl = gateCheck.smartLinkUrl,
+                            onProceed = action,
+                        )
+                    } else {
+                        action()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    val fallbackSettings = viewModel.appSettings.value
+                    val fallbackLink = fallbackSettings.adSmartLink.trim()
+                    if (fallbackSettings.adGateEnabled && fallbackLink.isNotBlank()) {
+                        activeAdGate = ActiveAdGateRequest(
+                            smartLinkUrl = fallbackLink,
+                            onProceed = action,
+                        )
+                    } else {
+                        action()
+                    }
+                } finally {
+                    isCheckingAdGate = false
+                }
+            }
+        }
+    }
+
     val openMovie = { movie: Movie ->
         selectedTv = null
         selectedMovie = movie
@@ -348,16 +392,37 @@ private fun CinetraMainShell(
         selectedTv = series
     }
     val launchOfflineDownloadPlayer = { item: DownloadedMediaEntity, playlist: List<DownloadedMediaEntity> ->
-        scope.launch {
-            activeUniversalPlayer = viewModel.buildPlaybackItemFromDownload(item, playlist)
+        runWithAdGate {
+            scope.launch {
+                activeUniversalPlayer = viewModel.buildPlaybackItemFromDownload(item, playlist)
+            }
         }
-        Unit
     }
     val launchLocalVideoPlayer = { video: LocalVideoEntity, playlist: List<LocalVideoEntity> ->
-        scope.launch {
-            activeUniversalPlayer = viewModel.buildPlaybackItemFromLocalVideo(video, playlist)
+        runWithAdGate {
+            scope.launch {
+                activeUniversalPlayer = viewModel.buildPlaybackItemFromLocalVideo(video, playlist)
+            }
         }
-        Unit
+    }
+
+    // Full-screen Smart Link Ad Gate (blocks underlying screens until 10s countdown & Continue)
+    val adGateReq = activeAdGate
+    if (adGateReq != null) {
+        BackHandler {
+            // Back cancels the pending Play/Download without granting unlock
+            activeAdGate = null
+        }
+        SmartLinkAdGateScreen(
+            adSmartLinkUrl = adGateReq.smartLinkUrl,
+            onGateCompleted = {
+                val proceed = adGateReq.onProceed
+                viewModel.markAdUnlocked()
+                activeAdGate = null
+                proceed()
+            },
+        )
+        return
     }
 
     // Unified Universal Video Player (Media3 ExoPlayer + LibVLC)
@@ -588,6 +653,7 @@ private fun CinetraMainShell(
                         viewModel = viewModel,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { showDownloadsScreen = false },
+                        onRequireAdGate = runWithAdGate,
                     )
                 }
 
@@ -625,9 +691,10 @@ private fun CinetraMainShell(
                     MovieDetailScreen(
                         movie = selectedMovie!!,
                         viewModel = viewModel,
-                        onOpenPlayer = { activePlayer = it },
+                        onOpenPlayer = { req -> runWithAdGate { activePlayer = req } },
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedMovie = null },
+                        onRequireAdGate = runWithAdGate,
                     )
                 }
 
@@ -635,9 +702,10 @@ private fun CinetraMainShell(
                     TvSeriesDetailScreen(
                         series = selectedTv!!,
                         viewModel = viewModel,
-                        onOpenPlayer = { activePlayer = it },
+                        onOpenPlayer = { req -> runWithAdGate { activePlayer = req } },
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedTv = null },
+                        onRequireAdGate = runWithAdGate,
                     )
                 }
 
@@ -652,6 +720,7 @@ private fun CinetraMainShell(
                         onOpenMoviesTab = { currentTab = MainTab.MOVIES },
                         onOpenTvTab = { currentTab = MainTab.TV },
                         onOpenSearchTab = { showSearchScreen = true },
+                        onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -668,6 +737,7 @@ private fun CinetraMainShell(
                         viewModel = viewModel,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { currentTab = MainTab.HOME },
+                        onRequireAdGate = runWithAdGate,
                     )
 
                     MainTab.SETTINGS -> SettingsScreen(

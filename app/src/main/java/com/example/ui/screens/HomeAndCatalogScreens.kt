@@ -143,6 +143,7 @@ fun HomeScreen(
     onOpenMoviesTab: () -> Unit,
     onOpenTvTab: () -> Unit,
     onOpenSearchTab: () -> Unit,
+    onHeroWatchClick: (Movie) -> Unit = onOpenMovie,
 ) {
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
@@ -367,7 +368,7 @@ fun HomeScreen(
                         HeroMovieBanner(
                             movies = heroCollection,
                             unreleasedUpcomingTmdbIds = unreleasedUpcomingTmdbIds,
-                            onWatchClick = { movie -> onOpenMovie(movie) },
+                            onWatchClick = { movie -> onHeroWatchClick(movie) },
                             onDetailsClick = { movie -> onOpenMovie(movie) },
                         )
                     }

@@ -111,6 +111,7 @@ fun MovieDetailScreen(
     onOpenPlayer: (ActivePlayerRequest) -> Unit,
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
+    onRequireAdGate: (() -> Unit) -> Unit = { it() },
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -268,7 +269,7 @@ fun MovieDetailScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (canWatchNow) {
                             GlassButton(
-                                onClick = ::launchWatchNow,
+                                onClick = { onRequireAdGate { launchWatchNow() } },
                                 accentGlow = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -283,7 +284,7 @@ fun MovieDetailScreen(
                         }
                         if (canDownload) {
                             GlassButton(
-                                onClick = ::launchDownload,
+                                onClick = { onRequireAdGate { launchDownload() } },
                                 accentGlow = false,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -316,8 +317,8 @@ fun MovieDetailScreen(
                     InlineDownloadProgressCard(
                         entity = localDownload,
                         onPause = { viewModel.pauseDownload(localDownload.id) },
-                        onResume = { viewModel.resumeDownload(localDownload.id) },
-                        onRetry = { viewModel.retryDownload(localDownload.id) },
+                        onResume = { onRequireAdGate { viewModel.resumeDownload(localDownload.id) } },
+                        onRetry = { onRequireAdGate { viewModel.retryDownload(localDownload.id) } },
                         onCancel = { viewModel.cancelDownload(localDownload.id) },
                     )
                 }
@@ -420,7 +421,9 @@ fun MovieDetailScreen(
                         )
                     )
                 } else {
-                    ExternalDownloadLauncher.openDownloadPage(context, url) { err -> viewModel.showMessage(err) }
+                    onRequireAdGate {
+                        ExternalDownloadLauncher.openDownloadPage(context, url) { err -> viewModel.showMessage(err) }
+                    }
                 }
             },
         )
@@ -433,12 +436,14 @@ fun MovieDetailScreen(
             onDismiss = { showCustomDownloadSheet = false },
             onDownloadUrl = { url ->
                 showCustomDownloadSheet = false
-                viewModel.requestMovieDownload(
-                    movie = enrichedMovie,
-                    customLinks = downloadLinks,
-                    providerSettings = providerSettings,
-                    explicitUrl = url,
-                )
+                onRequireAdGate {
+                    viewModel.requestMovieDownload(
+                        movie = enrichedMovie,
+                        customLinks = downloadLinks,
+                        providerSettings = providerSettings,
+                        explicitUrl = url,
+                    )
+                }
             },
         )
     }
@@ -452,6 +457,7 @@ fun TvSeriesDetailScreen(
     onOpenPlayer: (ActivePlayerRequest) -> Unit,
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
+    onRequireAdGate: (() -> Unit) -> Unit = { it() },
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -781,10 +787,10 @@ fun TvSeriesDetailScreen(
                                                     )
                                                 )
                                             } else {
-                                                watchTargetEpisode = ep
+                                                onRequireAdGate { watchTargetEpisode = ep }
                                             }
                                         } else {
-                                            watchTargetEpisode = ep
+                                            onRequireAdGate { watchTargetEpisode = ep }
                                         }
                                     },
                                     accentGlow = true,
@@ -805,7 +811,7 @@ fun TvSeriesDetailScreen(
                                         if (readyEpDownload != null) {
                                             onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) })
                                         } else {
-                                            downloadTargetEpisode = ep
+                                            onRequireAdGate { downloadTargetEpisode = ep }
                                         }
                                     },
                                     accentGlow = false,
@@ -828,8 +834,8 @@ fun TvSeriesDetailScreen(
                         InlineDownloadProgressCard(
                             entity = epDownload,
                             onPause = { viewModel.pauseDownload(epDownload.id) },
-                            onResume = { viewModel.resumeDownload(epDownload.id) },
-                            onRetry = { viewModel.retryDownload(epDownload.id) },
+                            onResume = { onRequireAdGate { viewModel.resumeDownload(epDownload.id) } },
+                            onRetry = { onRequireAdGate { viewModel.retryDownload(epDownload.id) } },
                             onCancel = { viewModel.cancelDownload(epDownload.id) },
                         )
                     }
@@ -886,7 +892,9 @@ fun TvSeriesDetailScreen(
                             )
                         )
                     } else {
-                        ExternalDownloadLauncher.openDownloadPage(context, url) { err -> viewModel.showMessage(err) }
+                        onRequireAdGate {
+                            ExternalDownloadLauncher.openDownloadPage(context, url) { err -> viewModel.showMessage(err) }
+                        }
                     }
                 },
             )

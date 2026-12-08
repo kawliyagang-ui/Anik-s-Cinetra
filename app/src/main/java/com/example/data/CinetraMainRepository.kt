@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
 
 /**
  * Public-read Firestore repository for Cinetra Main App.
@@ -96,14 +97,46 @@ class CinetraMainRepository(private val db: FirebaseFirestore) {
     fun observeAppSettings(): Flow<AppSettings> =
         db.collection("app_settings").document("global")
             .snapshots()
-            .map { snap ->
-                (snap.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: AppSettings()).normalized()
-            }
+            .map { snap -> parseAppSettingsSnapshot(snap) }
             .catch { error ->
                 handleFlowError(error, OperationType.GET, "app_settings/global")
                 throw error
             }
+
+    suspend fun fetchAppSettingsOnce(): AppSettings? = try {
+        val snap = db.collection("app_settings").document("global").get().await()
+        parseAppSettingsSnapshot(snap)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFlowError(e, OperationType.GET, "app_settings/global")
+        null
+    }
+
+    internal fun parseAppSettingsSnapshot(snap: DocumentSnapshot): AppSettings {
+        if (!snap.exists()) return AppSettings()
+        val rawAdSmartLink = runCatching { snap.getString("adSmartLink")?.trim().orEmpty() }
+            .getOrElse { (snap.get("adSmartLink") as? String)?.trim().orEmpty() }
+        val rawAdGateEnabled = runCatching { snap.getBoolean("adGateEnabled") }
+            .getOrElse { snap.get("adGateEnabled") as? Boolean }
+        val parsed = runCatching {
+            snap.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrNull()
+
+        val base = parsed ?: AppSettings()
+        val mergedLink = rawAdSmartLink.ifBlank { base.adSmartLink.trim() }
+        val mergedEnabled = if (parsed == null && mergedLink.isNotBlank()) {
+            // Fail-safe for owner: if document parsing threw on another field but adSmartLink is non-empty,
+            // keep the gate enabled unless explicitly set false in the raw document.
+            rawAdGateEnabled ?: true
+        } else {
+            rawAdGateEnabled ?: base.adGateEnabled
+        }
+        return base.copy(
+            adSmartLink = mergedLink,
+            adGateEnabled = mergedEnabled,
+        ).normalized()
+    }
 
     fun observeProviderSettings(): Flow<ProviderSettings> =
         db.collection("app_settings").document("providers")

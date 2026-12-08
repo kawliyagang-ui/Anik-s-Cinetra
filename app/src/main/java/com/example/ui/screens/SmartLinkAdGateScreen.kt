@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.Locale
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -136,19 +143,70 @@ fun SmartLinkAdGateScreen(
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.loadsImagesAutomatically = true
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: android.os.Message?,
+                                    ): Boolean = false
+                                }
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val scheme = request?.url?.scheme?.lowercase(Locale.US).orEmpty()
+                                        return when (scheme) {
+                                            "http", "https", "about" -> false
+                                            else -> true
+                                        }
+                                    }
+
+                                    override fun onPageStarted(
+                                        view: WebView?,
+                                        url: String?,
+                                        favicon: Bitmap?,
+                                    ) {
+                                        super.onPageStarted(view, url, favicon)
+                                        webViewFailed = false
+                                    }
+
                                     override fun onReceivedError(
                                         view: WebView?,
-                                        errorCode: Int,
-                                        description: String?,
-                                        failingUrl: String?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
                                     ) {
-                                        super.onReceivedError(view, errorCode, description, failingUrl)
-                                        webViewFailed = true
+                                        super.onReceivedError(view, request, error)
+                                        if (request?.isForMainFrame == true) {
+                                            val code = error?.errorCode ?: ERROR_UNKNOWN
+                                            if (code != ERROR_UNSUPPORTED_SCHEME && code != -3) {
+                                                webViewFailed = true
+                                            }
+                                        }
                                     }
                                 }
+                                tag = adSmartLinkUrl
                                 loadUrl(adSmartLinkUrl)
                             }
+                        },
+                        update = { view ->
+                            if (view.tag != adSmartLinkUrl) {
+                                view.tag = adSmartLinkUrl
+                                webViewFailed = false
+                                view.loadUrl(adSmartLinkUrl)
+                            }
+                        },
+                        onRelease = { webView ->
+                            webView.stopLoading()
+                            webView.destroy()
                         },
                         modifier = Modifier.fillMaxSize(),
                     )

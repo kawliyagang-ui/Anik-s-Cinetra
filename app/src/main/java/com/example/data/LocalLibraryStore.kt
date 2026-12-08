@@ -67,14 +67,37 @@ class LocalLibraryStore(private val context: Context) {
     }
 
     val adUnlockUntilMs: Flow<Long> = context.cinetraLibraryDataStore.data.map { prefs ->
-        prefs[Keys.AD_UNLOCK_UNTIL_MS] ?: 0L
+        maxOf(prefs[Keys.AD_UNLOCK_UNTIL_MS] ?: 0L, getAdUnlockUntilSync())
     }
 
     val notificationPromptShown: Flow<Boolean> = context.cinetraLibraryDataStore.data.map { prefs ->
         (prefs[Keys.NOTIFICATION_PROMPT_SHOWN] == true) || isNotificationPromptCompletedSync()
     }
 
+    fun getAdUnlockUntilSync(): Long =
+        bootstrapPrefs.getLong(KEY_AD_UNLOCK_UNTIL_MS, 0L)
+
+    fun setAdUnlockUntilSync(untilMs: Long) {
+        bootstrapPrefs.edit().putLong(KEY_AD_UNLOCK_UNTIL_MS, untilMs).apply()
+    }
+
+    fun getCachedAdSettingsSync(): Pair<String, Boolean>? {
+        if (!bootstrapPrefs.getBoolean(KEY_HAS_CACHED_AD_SETTINGS, false)) return null
+        val link = bootstrapPrefs.getString(KEY_CACHED_AD_SMART_LINK, "").orEmpty()
+        val enabled = bootstrapPrefs.getBoolean(KEY_CACHED_AD_GATE_ENABLED, true)
+        return link to enabled
+    }
+
+    fun saveCachedAdSettingsSync(adSmartLink: String, adGateEnabled: Boolean) {
+        bootstrapPrefs.edit()
+            .putBoolean(KEY_HAS_CACHED_AD_SETTINGS, true)
+            .putString(KEY_CACHED_AD_SMART_LINK, adSmartLink.trim())
+            .putBoolean(KEY_CACHED_AD_GATE_ENABLED, adGateEnabled)
+            .apply()
+    }
+
     suspend fun setAdUnlockUntilMs(untilMs: Long) {
+        setAdUnlockUntilSync(untilMs)
         context.cinetraLibraryDataStore.edit { prefs ->
             prefs[Keys.AD_UNLOCK_UNTIL_MS] = untilMs
         }
@@ -313,5 +336,9 @@ class LocalLibraryStore(private val context: Context) {
     private companion object {
         const val BOOTSTRAP_PREFS_NAME = "cinetra_library_bootstrap"
         const val KEY_NOTIFICATION_PROMPT_COMPLETED = "notification_prompt_completed"
+        const val KEY_AD_UNLOCK_UNTIL_MS = "ad_unlock_until_ms"
+        const val KEY_HAS_CACHED_AD_SETTINGS = "has_cached_ad_settings"
+        const val KEY_CACHED_AD_SMART_LINK = "cached_ad_smart_link"
+        const val KEY_CACHED_AD_GATE_ENABLED = "cached_ad_gate_enabled"
     }
 }

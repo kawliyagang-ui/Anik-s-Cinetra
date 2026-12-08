@@ -73,6 +73,7 @@ fun MyDownloadsScreen(
     viewModel: MainViewModel,
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
+    onRequireAdGate: (() -> Unit) -> Unit = { it() },
 ) {
     BackHandler(onBack = onBack)
     val palette = CinetraTheme.palette
@@ -146,8 +147,8 @@ fun MyDownloadsScreen(
                 ActiveDownloadRow(
                     item = item,
                     onPause = { viewModel.pauseDownload(item.id) },
-                    onResume = { viewModel.resumeDownload(item.id) },
-                    onRetry = { viewModel.retryDownload(item.id) },
+                    onResume = { onRequireAdGate { viewModel.resumeDownload(item.id) } },
+                    onRetry = { onRequireAdGate { viewModel.retryDownload(item.id) } },
                     onCancel = { viewModel.cancelDownload(item.id) },
                 )
             }

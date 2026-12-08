@@ -65,8 +65,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class TmdbDiscoveryState(
     val isLoading: Boolean = false,
@@ -106,6 +108,38 @@ data class PendingStreamRipResolver(
     val explanation: String,
 )
 
+data class AdGateCheckResult(
+    val requiresGate: Boolean,
+    val smartLinkUrl: String = "",
+)
+
+object AdGatePolicy {
+    const val UNLOCK_WINDOW_MS: Long = 6 * 60 * 60 * 1000L
+
+    fun evaluate(
+        adSmartLink: String,
+        adGateEnabled: Boolean,
+        unlockUntilMs: Long,
+        nowMs: Long,
+    ): AdGateCheckResult {
+        if (unlockUntilMs > nowMs) {
+            return AdGateCheckResult(requiresGate = false)
+        }
+        val rawLink = adSmartLink.trim()
+        val resolvedUrl = when {
+            rawLink.isBlank() -> ""
+            rawLink.startsWith("https://", ignoreCase = true) ||
+                rawLink.startsWith("http://", ignoreCase = true) -> rawLink
+            else -> "https://$rawLink"
+        }
+        val shouldShow = adGateEnabled && resolvedUrl.isNotBlank()
+        return AdGateCheckResult(
+            requiresGate = shouldShow,
+            smartLinkUrl = if (shouldShow) resolvedUrl else "",
+        )
+    }
+}
+
 class MainViewModel(
     private val repository: CinetraMainRepository,
     private val localLibrary: LocalLibraryStore,
@@ -140,12 +174,31 @@ class MainViewModel(
     val notificationsState: StateFlow<UiState<List<AppNotification>>> =
         repository.observePublishedNotifications().toUiStateFlow("notifications")
 
+    private val _appSettingsLoaded = MutableStateFlow(false)
+    @Volatile
+    private var inMemoryAdUnlockUntilMs: Long = localLibrary.getAdUnlockUntilSync()
+
     val appSettings: StateFlow<AppSettings> = repository.observeAppSettings()
+        .onEach { loaded ->
+            _appSettingsLoaded.value = true
+            localLibrary.saveCachedAdSettingsSync(loaded.adSmartLink, loaded.adGateEnabled)
+        }
         .catch { e ->
             unwrapFirestoreOrThrow(e, "app settings")
-            emit(AppSettings())
+            val cached = localLibrary.getCachedAdSettingsSync()
+            if (cached != null) {
+                emit(AppSettings(adSmartLink = cached.first, adGateEnabled = cached.second))
+            } else {
+                emit(AppSettings())
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppSettings())
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = localLibrary.getCachedAdSettingsSync()?.let { (link, enabled) ->
+                AppSettings(adSmartLink = link, adGateEnabled = enabled)
+            } ?: AppSettings(),
+        )
 
     val providerSettings: StateFlow<ProviderSettings> = repository.observeProviderSettings()
         .catch { e ->
@@ -167,7 +220,11 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), NotificationPreferences())
 
     val adUnlockUntilMs: StateFlow<Long> = localLibrary.adUnlockUntilMs
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0L)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = localLibrary.getAdUnlockUntilSync(),
+        )
 
     val notificationPromptShown: StateFlow<Boolean> = localLibrary.notificationPromptShown
         .stateIn(
@@ -186,10 +243,66 @@ class MainViewModel(
     }
 
     fun markAdUnlocked() {
+        val unlockUntil = System.currentTimeMillis() + (6 * 60 * 60 * 1000L) // 6 hours
+        inMemoryAdUnlockUntilMs = unlockUntil
+        localLibrary.setAdUnlockUntilSync(unlockUntil)
         viewModelScope.launch {
-            val unlockUntil = System.currentTimeMillis() + (6 * 60 * 60 * 1000L) // 6 hours
             localLibrary.setAdUnlockUntilMs(unlockUntil)
         }
+    }
+
+    /**
+     * Single centralized gate check used by every Play and Download entry point.
+     * Awaits live Firestore app_settings/global when not yet loaded (with cached fallback),
+     * treats a fresh install as locked, and fails safe for the owner on partial parse errors.
+     */
+    suspend fun checkAdGateForAction(): AdGateCheckResult {
+        val nowMs = System.currentTimeMillis()
+        val storedUnlockMs = maxOf(
+            inMemoryAdUnlockUntilMs,
+            localLibrary.getAdUnlockUntilSync(),
+            runCatching { localLibrary.adUnlockUntilMs.first() }.getOrDefault(0L),
+        )
+        if (storedUnlockMs > nowMs) {
+            return AdGateCheckResult(requiresGate = false)
+        }
+
+        val effectiveSettings: AppSettings = try {
+            if (_appSettingsLoaded.value) {
+                appSettings.value
+            } else {
+                val fetched = withTimeoutOrNull(4_000L) {
+                    repository.fetchAppSettingsOnce()
+                }
+                if (fetched != null) {
+                    _appSettingsLoaded.value = true
+                    localLibrary.saveCachedAdSettingsSync(fetched.adSmartLink, fetched.adGateEnabled)
+                    fetched
+                } else if (_appSettingsLoaded.value) {
+                    appSettings.value
+                } else {
+                    localLibrary.getCachedAdSettingsSync()?.let { (link, enabled) ->
+                        AppSettings(adSmartLink = link, adGateEnabled = enabled)
+                    } ?: appSettings.value
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Ad gate settings resolution failed, applying fail-safe check", e)
+            val current = appSettings.value
+            val cached = localLibrary.getCachedAdSettingsSync()
+            val fallbackLink = current.adSmartLink.trim().ifBlank { cached?.first.orEmpty().trim() }
+            val fallbackEnabled = if (current.adSmartLink.isNotBlank()) current.adGateEnabled else (cached?.second ?: true)
+            AppSettings(adSmartLink = fallbackLink, adGateEnabled = fallbackEnabled)
+        }
+
+        return AdGatePolicy.evaluate(
+            adSmartLink = effectiveSettings.adSmartLink,
+            adGateEnabled = effectiveSettings.adGateEnabled,
+            unlockUntilMs = storedUnlockMs,
+            nowMs = nowMs,
+        )
     }
 
     suspend fun shouldShowNotificationPrompt(): Boolean {
