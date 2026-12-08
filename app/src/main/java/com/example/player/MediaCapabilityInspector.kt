@@ -56,18 +56,12 @@ object CodecFallbackPolicy {
         if (currentEngine != PlaybackEngineType.MEDIA3_EXOPLAYER) return false
         if (hasAttemptedAutoFallback) return false
 
-        return when (errorCode) {
-            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_UNSPECIFIED -> true
+        return when {
+            errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED -> true
+            errorCode in 3001..3999 -> true // Parsing container / manifest unsupported or malformed
+            errorCode in 4001..4999 -> true // MediaCodec decoder init / query / decode / format unsupported
+            errorCode in 5001..5005 -> true // AudioTrack init / write / offload decoder failures
+            errorCode in 7000..7999 -> true // Video frame processor init / processing failures
             else -> {
                 val msg = errorMessage.orEmpty().lowercase(Locale.US)
                 msg.contains("decoder") ||
@@ -78,7 +72,8 @@ object CodecFallbackPolicy {
                     msg.contains("av1") ||
                     msg.contains("dts") ||
                     msg.contains("ac3") ||
-                    msg.contains("unsupported")
+                    msg.contains("unsupported") ||
+                    msg.contains("renderer")
             }
         }
     }
@@ -218,7 +213,7 @@ object MediaCapabilityInspector {
         }
 
         val exoSupported = videoCaps.anySupported && !audioNeedsLibVlc &&
-            container !in setOf("AVI", "MPEG-TS/VOB")
+            container !in setOf("AVI", "TS", "MPEG-TS/VOB")
 
         val advisoryReason = when {
             primaryMime.isBlank() && container in setOf("AVI", "MKV", "TS", "MOV") ->

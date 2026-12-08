@@ -387,6 +387,10 @@ fun CinetraUniversalPlayerScreen(
                         exoPlayerViewRef = pv
                         controller.attachExoPlayerView(pv)
                     },
+                    onRelease = { pv ->
+                        if (exoPlayerViewRef === pv) exoPlayerViewRef = null
+                        controller.detachExoPlayerView(pv)
+                    },
                 )
             }
 
@@ -405,6 +409,9 @@ fun CinetraUniversalPlayerScreen(
                     },
                     update = { layout ->
                         controller.attachVlcLayout(layout)
+                    },
+                    onRelease = { layout ->
+                        controller.detachVlcLayout(layout)
                     },
                 )
             }

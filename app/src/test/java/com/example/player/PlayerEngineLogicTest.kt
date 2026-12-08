@@ -114,4 +114,35 @@ class PlayerEngineLogicTest {
         assertTrue(2.0f in PlayerSettingsState.ALLOWED_SPEEDS)
         assertEquals(listOf(1.5f, 2.0f, 2.5f, 3.0f), PlayerSettingsState.ALLOWED_LONG_PRESS_SPEEDS)
     }
+
+    @Test
+    fun `fallback triggers on Media3 frame processing, container, and audio track error ranges`() {
+        assertTrue(
+            CodecFallbackPolicy.shouldFallbackToLibVlc(
+                enginePreference = PlaybackEnginePreference.AUTO,
+                currentEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
+                hasAttemptedAutoFallback = false,
+                errorCode = PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
+                errorMessage = "Frame processor failed",
+            )
+        )
+        assertTrue(
+            CodecFallbackPolicy.shouldFallbackToLibVlc(
+                enginePreference = PlaybackEnginePreference.AUTO,
+                currentEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
+                hasAttemptedAutoFallback = false,
+                errorCode = PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+                errorMessage = "Audio offload failed",
+            )
+        )
+        assertFalse(
+            CodecFallbackPolicy.shouldFallbackToLibVlc(
+                enginePreference = PlaybackEnginePreference.AUTO,
+                currentEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
+                hasAttemptedAutoFallback = false,
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                errorMessage = "Network unreachable",
+            )
+        )
+    }
 }

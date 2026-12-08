@@ -316,7 +316,7 @@ fun PlayerGesturesOverlay(
                 }
             },
     ) {
-        // Redesigned MX-Style Long Press Speed Indicator (glass pill + subtle animated pulse)
+        // MX-Style Long Press Speed Indicator (compact glass pill anchored near top safe area)
         AnimatedVisibility(
             visible = isLongPressActive,
             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = tween(150)),
@@ -324,7 +324,7 @@ fun PlayerGesturesOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 56.dp),
+                .padding(top = 14.dp),
         ) {
             val infiniteTransition = rememberInfiniteTransition(label = "speed_pulse")
             val pulseAlpha by infiniteTransition.animateFloat(
@@ -338,7 +338,7 @@ fun PlayerGesturesOverlay(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xD90E0E12))
@@ -352,12 +352,12 @@ fun PlayerGesturesOverlay(
                         )
                     )
                     .border(1.dp, hudAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
                     .testTag("long_press_speed_indicator"),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
                         .background(palette.accent.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center,
@@ -367,14 +367,14 @@ fun PlayerGesturesOverlay(
                         contentDescription = "Fast playback",
                         tint = hudAccent,
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(12.dp)
                             .alpha(pulseAlpha),
                     )
                 }
                 Text(
                     text = "${lpSpeedState}x SPEED",
                     color = Color.White,
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                 )
             }

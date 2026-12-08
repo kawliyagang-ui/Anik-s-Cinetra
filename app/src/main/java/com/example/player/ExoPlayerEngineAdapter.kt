@@ -181,6 +181,16 @@ class ExoPlayerEngineAdapter(
         applyPlayerViewConfiguration(view)
     }
 
+    fun detachPlayerView(view: PlayerView) {
+        if (currentPlayerView === view) {
+            view.player = null
+            currentPlayerView = null
+        }
+    }
+
+    fun hasVideoTrack(): Boolean =
+        exoPlayer?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_VIDEO } == true
+
     private fun applyPlayerViewConfiguration(view: PlayerView?) {
         if (view == null) return
         view.resizeMode = when (latestScaleMode) {
