@@ -24,6 +24,11 @@ interface DownloadsDao {
     @Query("SELECT * FROM downloaded_media WHERE status IN ('PROBING', 'DOWNLOADING', 'VERIFYING')")
     suspend fun getInFlightDownloads(): List<DownloadedMediaEntity>
 
+    @Query(
+        "SELECT * FROM downloaded_media WHERE status IN ('QUEUED', 'PROBING', 'DOWNLOADING', 'VERIFYING') ORDER BY CASE WHEN queuedAtMs > 0 THEN queuedAtMs ELSE createdAtMs END ASC, createdAtMs ASC"
+    )
+    suspend fun getRunnableDownloadsFifo(): List<DownloadedMediaEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDownload(entity: DownloadedMediaEntity)
 

@@ -74,4 +74,26 @@ class DownloadPipelineTest {
         assertTrue(completed.isCompletedPlayable)
         assertEquals(1.0f, completed.progressFraction, 0.001f)
     }
+
+    @Test
+    fun `queued entity retains persistent headers and final path for service resume`() {
+        val queued = DownloadedMediaEntity(
+            id = "mv_550",
+            mediaType = "movie",
+            contentId = "550",
+            title = "Fight Club",
+            sourceUrl = "https://cdn.example.com/fightclub.mp4",
+            finalFilePath = "/storage/emulated/0/Android/data/com.cinetra.app/files/Download/Cinetra/movies/Fight_Club.mp4",
+            tempFilePath = "/storage/emulated/0/Android/data/com.cinetra.app/files/Download/Cinetra/movies/Fight_Club.mp4.part",
+            userAgent = "CinetraAgent/1.0",
+            cookieHeader = "session=abc",
+            referer = "https://streamrip.fun/",
+            status = DownloadStatus.QUEUED,
+            queuedAtMs = 1_700_000_000_000L,
+        )
+        assertEquals(DownloadStatus.QUEUED, queued.status)
+        assertFalse(queued.isCompletedPlayable)
+        assertEquals("CinetraAgent/1.0", queued.userAgent)
+        assertEquals(1_700_000_000_000L, queued.queuedAtMs)
+    }
 }

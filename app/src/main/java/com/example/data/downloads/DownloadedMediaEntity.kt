@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 object DownloadStatus {
+    const val QUEUED = "QUEUED"
     const val PROBING = "PROBING"
     const val DOWNLOADING = "DOWNLOADING"
     const val PAUSED = "PAUSED"
@@ -33,6 +34,10 @@ data class DownloadedMediaEntity(
     val mimeType: String = "video/mp4",
     val localFilePath: String = "",
     val tempFilePath: String = "",
+    val finalFilePath: String = "",
+    val userAgent: String? = null,
+    val cookieHeader: String? = null,
+    val referer: String? = null,
     val status: String = DownloadStatus.PROBING,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = -1L,
@@ -43,6 +48,7 @@ data class DownloadedMediaEntity(
     val errorMessage: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis(),
+    val queuedAtMs: Long = 0L,
     val lastWatchedAtMs: Long? = null,
 ) {
     val progressFraction: Float

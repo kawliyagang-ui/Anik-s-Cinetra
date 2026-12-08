@@ -1,5 +1,6 @@
 package com.example.data.downloads
 
+import android.app.Notification
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.os.Environment
@@ -9,11 +10,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -50,18 +54,55 @@ sealed interface DownloadStartOutcome {
 }
 
 class CinetraDownloadManager(
-    private val context: Context,
+    context: Context,
     private val repository: DownloadsRepository,
 ) {
-    private companion object {
-        const val TAG = "CinetraDownloadMgr"
-        const val BUFFER_SIZE = 64 * 1024
-        const val MIN_VALID_VIDEO_BYTES = 10_000L
-        const val PROGRESS_UPDATE_INTERVAL_MS = 350L
+    private val appContext = context.applicationContext
+    val notificationHelper = DownloadNotificationHelper(appContext)
+
+    private enum class StopReason {
+        PAUSE,
+        CANCEL,
+    }
+
+    companion object {
+        private const val TAG = "CinetraDownloadMgr"
+        private const val BUFFER_SIZE = 64 * 1024
+        private const val MIN_VALID_VIDEO_BYTES = 10_000L
+        private const val PROGRESS_UPDATE_INTERVAL_MS = 350L
+        private const val NOTIF_UPDATE_MIN_INTERVAL_MS = 750L
+        private const val NOTIF_HEARTBEAT_INTERVAL_MS = 1200L
+
+        @Volatile
+        private var instance: CinetraDownloadManager? = null
+
+        fun getInstance(context: Context): CinetraDownloadManager =
+            instance ?: synchronized(this) {
+                instance ?: CinetraDownloadManager(
+                    context.applicationContext,
+                    DownloadsRepository(CinetraDatabase.getInstance(context.applicationContext).downloadsDao()),
+                ).also { instance = it }
+            }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val queueSignals = Channel<Unit>(Channel.CONFLATED)
+    private val stopReasons = ConcurrentHashMap<String, StopReason>()
+
+    @Volatile
+    private var activeDownloadId: String? = null
+
+    @Volatile
+    private var activeTransferJob: Job? = null
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    @Volatile
+    private var onPromoteForeground: ((Notification) -> Unit)? = null
+
+    @Volatile
+    private var onStopService: (() -> Unit)? = null
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -71,25 +112,75 @@ class CinetraDownloadManager(
         .build()
 
     init {
+        notificationHelper.ensureChannel()
+        startQueueWorker()
+    }
+
+    fun attachServiceController(
+        onPromoteForeground: (Notification) -> Unit,
+        onStopService: () -> Unit,
+    ) {
+        this.onPromoteForeground = onPromoteForeground
+        this.onStopService = onStopService
+    }
+
+    fun detachServiceController() {
+        this.onPromoteForeground = null
+        this.onStopService = null
+    }
+
+    /**
+     * Checks Room on app start for any downloads interrupted by a process kill.
+     * Any interrupted active/queued entries automatically restart in CinetraDownloadService.
+     */
+    fun recoverInterruptedIfAny() {
         scope.launch {
-            // If app process restarted while downloads were running, convert them cleanly to PAUSED
-            repository.getInFlightDownloads().forEach { stale ->
-                if (!activeJobs.containsKey(stale.id)) {
-                    repository.upsert(
-                        stale.copy(
-                            status = DownloadStatus.PAUSED,
-                            updatedAtMs = System.currentTimeMillis(),
-                        )
-                    )
+            val runnable = repository.getRunnableDownloadsFifo()
+            if (runnable.isNotEmpty() && activeDownloadId == null) {
+                CinetraDownloadService.startOrSync(appContext)
+                queueSignals.trySend(Unit)
+            }
+        }
+    }
+
+    fun syncQueueFromService(autoResumeInterrupted: Boolean = true) {
+        scope.launch {
+            if (autoResumeInterrupted) {
+                val runnable = repository.getRunnableDownloadsFifo()
+                val now = System.currentTimeMillis()
+                runnable.forEach { stale ->
+                    if (stale.id != activeDownloadId && stale.status != DownloadStatus.QUEUED) {
+                        val partBytes = stale.tempFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() }
+                            ?: stale.downloadedBytes
+                        if (UrlValidator.isValidHttpsUrl(stale.sourceUrl)) {
+                            repository.upsert(
+                                stale.copy(
+                                    status = DownloadStatus.QUEUED,
+                                    downloadedBytes = partBytes,
+                                    queuedAtMs = if (stale.queuedAtMs > 0L) stale.queuedAtMs else stale.createdAtMs,
+                                    updatedAtMs = now,
+                                )
+                            )
+                        } else {
+                            repository.upsert(
+                                stale.copy(
+                                    status = DownloadStatus.FAILED,
+                                    errorMessage = "Missing direct HTTPS video URL.",
+                                    updatedAtMs = now,
+                                )
+                            )
+                        }
+                    }
                 }
             }
+            queueSignals.trySend(Unit)
         }
     }
 
     /**
      * Probes candidate HTTPS URLs in order.
      * - If any URL responds with a direct downloadable video file (non-HTML, valid video MIME/bytes),
-     *   immediately starts the resumable in-app download into Cinetra's local storage.
+     *   enqueues the resumable in-app download in FIFO order inside CinetraDownloadService.
      * - If a candidate returns an interactive HTML webpage (such as streamrip.fun),
      *   never saves HTML as a video; returns RequiresInteractiveBrowser so the UI can show
      *   the in-app StreamRip resolver or explain the limitation transparently.
@@ -107,7 +198,7 @@ class CinetraDownloadManager(
         for (candidateUrl in validUrls) {
             when (val probe = probeHttpsUrl(candidateUrl, spec.userAgent, spec.cookieHeader, spec.referer)) {
                 is ProbeOutcome.DirectMedia -> {
-                    startTransfer(spec, probe)
+                    enqueueTransfer(spec, probe)
                     return@withContext DownloadStartOutcome.Started(spec.id, probe.finalUrl)
                 }
 
@@ -136,38 +227,70 @@ class CinetraDownloadManager(
     }
 
     fun pauseDownload(id: String) {
-        activeJobs.remove(id)?.cancel()
+        stopReasons[id] = StopReason.PAUSE
+        if (id == activeDownloadId) {
+            activeTransferJob?.cancel()
+            try {
+                activeCall?.cancel()
+            } catch (_: Exception) {
+            }
+            return
+        }
         scope.launch {
             val current = repository.getDownload(id) ?: return@launch
-            if (current.status != DownloadStatus.COMPLETED) {
-                val partBytes = current.tempFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() } ?: current.downloadedBytes
-                repository.upsert(
-                    current.copy(
-                        status = DownloadStatus.PAUSED,
-                        downloadedBytes = partBytes,
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
+            if (current.status != DownloadStatus.COMPLETED && current.status != DownloadStatus.PAUSED) {
+                val partBytes = current.tempFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() }
+                    ?: current.downloadedBytes
+                val pausedEntity = current.copy(
+                    status = DownloadStatus.PAUSED,
+                    downloadedBytes = partBytes,
+                    updatedAtMs = System.currentTimeMillis(),
                 )
+                repository.upsert(pausedEntity)
+                if (repository.getRunnableDownloadsFifo().isEmpty() && activeDownloadId == null) {
+                    notificationHelper.notifyPaused(pausedEntity)
+                    onStopService?.invoke()
+                } else {
+                    queueSignals.trySend(Unit)
+                }
             }
+            stopReasons.remove(id)
         }
     }
 
     fun resumeDownload(id: String) {
-        if (activeJobs[id]?.isActive == true) return
+        stopReasons.remove(id)
+        notificationHelper.cancelItemNotification(id)
         scope.launch {
             val current = repository.getDownload(id) ?: return@launch
             if (current.isCompletedPlayable && File(current.localFilePath).exists()) return@launch
             if (!UrlValidator.isValidHttpsUrl(current.sourceUrl)) {
-                repository.upsert(
-                    current.copy(
-                        status = DownloadStatus.FAILED,
-                        errorMessage = "Missing direct HTTPS video URL.",
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
+                val failed = current.copy(
+                    status = DownloadStatus.FAILED,
+                    errorMessage = "Missing direct HTTPS video URL.",
+                    updatedAtMs = System.currentTimeMillis(),
                 )
+                repository.upsert(failed)
+                notificationHelper.notifyFailed(failed, failed.errorMessage ?: "Missing direct HTTPS video URL.")
                 return@launch
             }
-            launchTransferJob(current, userAgent = null, cookieHeader = null, referer = null)
+            if (current.id == activeDownloadId && activeTransferJob?.isActive == true) {
+                return@launch
+            }
+            val partBytes = current.tempFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() }
+                ?: current.downloadedBytes
+            val now = System.currentTimeMillis()
+            repository.upsert(
+                current.copy(
+                    status = DownloadStatus.QUEUED,
+                    downloadedBytes = partBytes,
+                    errorMessage = null,
+                    queuedAtMs = now,
+                    updatedAtMs = now,
+                )
+            )
+            CinetraDownloadService.startOrSync(appContext)
+            queueSignals.trySend(Unit)
         }
     }
 
@@ -176,7 +299,16 @@ class CinetraDownloadManager(
     }
 
     fun cancelDownload(id: String) {
-        activeJobs.remove(id)?.cancel()
+        stopReasons[id] = StopReason.CANCEL
+        notificationHelper.cancelItemNotification(id)
+        if (id == activeDownloadId) {
+            activeTransferJob?.cancel()
+            try {
+                activeCall?.cancel()
+            } catch (_: Exception) {
+            }
+            return
+        }
         scope.launch {
             val current = repository.getDownload(id)
             if (current != null) {
@@ -185,11 +317,25 @@ class CinetraDownloadManager(
                     repository.deleteById(id)
                 }
             }
+            stopReasons.remove(id)
+            if (repository.getRunnableDownloadsFifo().isEmpty() && activeDownloadId == null) {
+                onStopService?.invoke()
+            } else {
+                queueSignals.trySend(Unit)
+            }
         }
     }
 
     fun deleteCompletedOrAny(id: String) {
-        activeJobs.remove(id)?.cancel()
+        stopReasons[id] = StopReason.CANCEL
+        notificationHelper.cancelItemNotification(id)
+        if (id == activeDownloadId) {
+            activeTransferJob?.cancel()
+            try {
+                activeCall?.cancel()
+            } catch (_: Exception) {
+            }
+        }
         scope.launch {
             val current = repository.getDownload(id)
             if (current != null) {
@@ -197,6 +343,66 @@ class CinetraDownloadManager(
                 deleteFileQuietly(current.tempFilePath)
                 repository.deleteById(id)
             }
+            stopReasons.remove(id)
+            if (repository.getRunnableDownloadsFifo().isEmpty() && activeDownloadId == null) {
+                onStopService?.invoke()
+            }
+        }
+    }
+
+    private fun startQueueWorker() {
+        scope.launch {
+            for (signal in queueSignals) {
+                drainQueueFifo()
+            }
+        }
+    }
+
+    private suspend fun drainQueueFifo() {
+        while (true) {
+            val runnable = repository.getRunnableDownloadsFifo()
+            if (runnable.isEmpty()) {
+                activeDownloadId = null
+                onStopService?.invoke()
+                break
+            }
+
+            val next = runnable.first()
+            if (stopReasons[next.id] == StopReason.CANCEL) {
+                stopReasons.remove(next.id)
+                deleteFileQuietly(next.tempFilePath)
+                if (!next.isCompletedPlayable) {
+                    repository.deleteById(next.id)
+                }
+                notificationHelper.cancelItemNotification(next.id)
+                continue
+            }
+            if (stopReasons[next.id] == StopReason.PAUSE) {
+                stopReasons.remove(next.id)
+                val partBytes = next.tempFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() }
+                    ?: next.downloadedBytes
+                val paused = next.copy(
+                    status = DownloadStatus.PAUSED,
+                    downloadedBytes = partBytes,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                repository.upsert(paused)
+                if (runnable.size == 1) {
+                    notificationHelper.notifyPaused(paused)
+                }
+                continue
+            }
+
+            val queuedRemaining = (runnable.size - 1).coerceAtLeast(0)
+            activeDownloadId = next.id
+            val job = scope.launch {
+                executeSingleTransfer(next, queuedRemaining)
+            }
+            activeTransferJob = job
+            job.join()
+            activeTransferJob = null
+            activeCall = null
+            activeDownloadId = null
         }
     }
 
@@ -282,7 +488,10 @@ class CinetraDownloadManager(
         }
     }
 
-    private suspend fun startTransfer(spec: DownloadRequestSpec, probe: ProbeOutcome.DirectMedia) {
+    private suspend fun enqueueTransfer(spec: DownloadRequestSpec, probe: ProbeOutcome.DirectMedia) {
+        stopReasons.remove(spec.id)
+        notificationHelper.cancelItemNotification(spec.id)
+
         val targetDir = resolveMediaDirectory(spec)
         targetDir.mkdirs()
 
@@ -320,7 +529,11 @@ class CinetraDownloadManager(
             mimeType = probe.mimeType,
             localFilePath = existing?.localFilePath.orEmpty(),
             tempFilePath = tempFile.absolutePath,
-            status = DownloadStatus.DOWNLOADING,
+            finalFilePath = finalFile.absolutePath,
+            userAgent = spec.userAgent,
+            cookieHeader = spec.cookieHeader,
+            referer = spec.referer,
+            status = DownloadStatus.QUEUED,
             downloadedBytes = resumeBytes,
             totalBytes = probe.contentLength,
             supportsRange = probe.supportsRange,
@@ -330,177 +543,267 @@ class CinetraDownloadManager(
             errorMessage = null,
             createdAtMs = existing?.createdAtMs ?: now,
             updatedAtMs = now,
+            queuedAtMs = now,
             lastWatchedAtMs = existing?.lastWatchedAtMs,
         )
         repository.upsert(entity)
-        launchTransferJob(
-            entity = entity,
-            finalPath = finalFile.absolutePath,
-            userAgent = spec.userAgent,
-            cookieHeader = spec.cookieHeader,
-            referer = spec.referer,
-        )
+        CinetraDownloadService.startOrSync(appContext)
+        queueSignals.trySend(Unit)
     }
 
-    private fun launchTransferJob(
-        entity: DownloadedMediaEntity,
-        finalPath: String? = null,
-        userAgent: String?,
-        cookieHeader: String?,
-        referer: String?,
+    private suspend fun executeSingleTransfer(
+        initialEntity: DownloadedMediaEntity,
+        initialQueuedCount: Int,
     ) {
-        activeJobs.remove(entity.id)?.cancel()
-        val job = scope.launch {
-            val partFile = File(entity.tempFilePath.ifBlank {
-                resolveDefaultPartPath(entity)
-            })
-            partFile.parentFile?.mkdirs()
+        val partFile = File(initialEntity.tempFilePath.ifBlank { resolveDefaultPartPath(initialEntity) })
+        partFile.parentFile?.mkdirs()
+        val resolvedFinalFile = File(
+            initialEntity.finalFilePath.ifBlank { partFile.absolutePath.removeSuffix(".part") }
+        )
 
-            val resolvedFinalFile = File(finalPath ?: partFile.absolutePath.removeSuffix(".part"))
-            try {
-                var offset = if (entity.supportsRange && partFile.exists()) partFile.length() else 0L
-                val reqBuilder = Request.Builder().url(entity.sourceUrl).get()
-                if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
-                if (!cookieHeader.isNullOrBlank()) reqBuilder.header("Cookie", cookieHeader)
-                if (!referer.isNullOrBlank()) reqBuilder.header("Referer", referer)
-                if (offset > 0L) {
-                    reqBuilder.header("Range", "bytes=$offset-")
-                    entity.eTag?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Range", it) }
+        var currentEntity = initialEntity
+        var queuedRemaining = initialQueuedCount
+
+        try {
+            notificationHelper.cancelItemNotification(currentEntity.id)
+
+            var offset = if (currentEntity.supportsRange && partFile.exists()) partFile.length() else 0L
+            val reqBuilder = Request.Builder().url(currentEntity.sourceUrl).get()
+            currentEntity.userAgent?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("User-Agent", it) }
+            currentEntity.cookieHeader?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Cookie", it) }
+            currentEntity.referer?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Referer", it) }
+            if (offset > 0L) {
+                reqBuilder.header("Range", "bytes=$offset-")
+                currentEntity.eTag?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Range", it) }
+            }
+
+            val startNotification = notificationHelper.buildActiveNotification(
+                currentEntity.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = offset),
+                queuedRemaining,
+            )
+            promoteOrNotifyProgress(currentEntity.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = offset), queuedRemaining, startNotification)
+
+            val call = httpClient.newCall(reqBuilder.build())
+            activeCall = call
+
+            call.execute().use { response ->
+                val finalUrl = response.request.url.toString()
+                if (!UrlValidator.isValidHttpsUrl(finalUrl)) {
+                    throw IllegalStateException("Redirected to insecure non-HTTPS URL.")
                 }
-
-                httpClient.newCall(reqBuilder.build()).execute().use { response ->
-                    val finalUrl = response.request.url.toString()
-                    if (!UrlValidator.isValidHttpsUrl(finalUrl)) {
-                        throw IllegalStateException("Redirected to insecure non-HTTPS URL.")
-                    }
-                    if (!response.isSuccessful && response.code != 206) {
-                        if (response.code == 416 && offset > 0L) {
-                            // Partial file size mismatch; restart clean
-                            partFile.delete()
-                            offset = 0L
-                            throw IllegalStateException("Download range expired; tap Retry to restart cleanly.")
-                        }
-                        throw IllegalStateException("Download failed with HTTP ${response.code}.")
-                    }
-
-                    val body = response.body ?: throw IllegalStateException("Empty download response body.")
-                    val isPartial = response.code == 206
-                    if (!isPartial && offset > 0L) {
-                        // Server ignored Range header; start from byte 0
+                if (!response.isSuccessful && response.code != 206) {
+                    if (response.code == 416 && offset > 0L) {
                         partFile.delete()
                         offset = 0L
+                        throw IllegalStateException("Download range expired; tap Retry to restart cleanly.")
                     }
+                    throw IllegalStateException("Download failed with HTTP ${response.code}.")
+                }
 
-                    val contentLengthHeader = body.contentLength()
-                    val expectedTotal = when {
-                        isPartial && contentLengthHeader > 0L -> offset + contentLengthHeader
-                        contentLengthHeader > 0L -> contentLengthHeader
-                        else -> entity.totalBytes
-                    }
+                val body = response.body ?: throw IllegalStateException("Empty download response body.")
+                val isPartial = response.code == 206
+                if (!isPartial && offset > 0L) {
+                    partFile.delete()
+                    offset = 0L
+                }
 
-                    val supportsRange = isPartial ||
-                        response.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                    val responseContentType = response.header("Content-Type")
+                val contentLengthHeader = body.contentLength()
+                val expectedTotal = when {
+                    isPartial && contentLengthHeader > 0L -> offset + contentLengthHeader
+                    contentLengthHeader > 0L -> contentLengthHeader
+                    else -> currentEntity.totalBytes
+                }
 
-                    repository.upsert(
-                        entity.copy(
-                            status = DownloadStatus.DOWNLOADING,
-                            downloadedBytes = offset,
-                            totalBytes = expectedTotal,
-                            supportsRange = supportsRange,
-                            tempFilePath = partFile.absolutePath,
-                            errorMessage = null,
-                            updatedAtMs = System.currentTimeMillis(),
-                        )
-                    )
+                val supportsRange = isPartial ||
+                    response.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                val responseContentType = response.header("Content-Type")
 
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var totalWritten = offset
-                    var lastProgressUpdate = System.currentTimeMillis()
-                    var verifiedFirstChunk = offset > 0L
+                currentEntity = currentEntity.copy(
+                    status = DownloadStatus.DOWNLOADING,
+                    downloadedBytes = offset,
+                    totalBytes = expectedTotal,
+                    supportsRange = supportsRange,
+                    tempFilePath = partFile.absolutePath,
+                    finalFilePath = resolvedFinalFile.absolutePath,
+                    errorMessage = null,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                repository.upsert(currentEntity)
+                promoteOrNotifyProgress(currentEntity, queuedRemaining)
 
-                    body.byteStream().use { input ->
-                        RandomAccessFile(partFile, "rw").use { raf ->
-                            raf.seek(offset)
-                            if (offset == 0L) {
-                                raf.setLength(0L)
+                val buffer = ByteArray(BUFFER_SIZE)
+                var totalWritten = offset
+                var lastProgressUpdate = System.currentTimeMillis()
+                var lastNotifUpdate = System.currentTimeMillis()
+                var lastNotifPercent = if (expectedTotal > 0L) ((offset * 100L) / expectedTotal).toInt() else -1
+                var verifiedFirstChunk = offset > 0L
+
+                body.byteStream().use { input ->
+                    RandomAccessFile(partFile, "rw").use { raf ->
+                        raf.seek(offset)
+                        if (offset == 0L) {
+                            raf.setLength(0L)
+                        }
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            if (!verifiedFirstChunk && read > 0) {
+                                verifiedFirstChunk = true
+                                val head = buffer.copyOf(read.coerceAtMost(512))
+                                if (DownloadValidator.isHtmlOrTextPayload(responseContentType, head)) {
+                                    partFile.delete()
+                                    throw IllegalStateException("Provider returned an HTML webpage instead of a playable video file.")
+                                }
                             }
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                if (!verifiedFirstChunk && read > 0) {
-                                    verifiedFirstChunk = true
-                                    val head = buffer.copyOf(read.coerceAtMost(512))
-                                    if (DownloadValidator.isHtmlOrTextPayload(responseContentType, head)) {
-                                        partFile.delete()
-                                        throw IllegalStateException("Provider returned an HTML webpage instead of a playable video file.")
-                                    }
-                                }
-                                raf.write(buffer, 0, read)
-                                totalWritten += read
-                                val now = System.currentTimeMillis()
-                                if (now - lastProgressUpdate >= PROGRESS_UPDATE_INTERVAL_MS) {
-                                    lastProgressUpdate = now
-                                    repository.updateProgress(
-                                        id = entity.id,
-                                        status = DownloadStatus.DOWNLOADING,
-                                        downloadedBytes = totalWritten,
-                                        totalBytes = expectedTotal,
-                                    )
-                                }
+                            raf.write(buffer, 0, read)
+                            totalWritten += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressUpdate >= PROGRESS_UPDATE_INTERVAL_MS) {
+                                lastProgressUpdate = now
+                                repository.updateProgress(
+                                    id = currentEntity.id,
+                                    status = DownloadStatus.DOWNLOADING,
+                                    downloadedBytes = totalWritten,
+                                    totalBytes = expectedTotal,
+                                )
+                            }
+
+                            val currentPct = if (expectedTotal > 0L) {
+                                ((totalWritten * 100L) / expectedTotal).toInt().coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
+                            val shouldUpdateNotif = (currentPct != lastNotifPercent && now - lastNotifUpdate >= NOTIF_UPDATE_MIN_INTERVAL_MS) ||
+                                (now - lastNotifUpdate >= NOTIF_HEARTBEAT_INTERVAL_MS)
+
+                            if (shouldUpdateNotif) {
+                                lastNotifUpdate = now
+                                lastNotifPercent = currentPct
+                                queuedRemaining = (repository.getRunnableDownloadsFifo().size - 1).coerceAtLeast(0)
+                                val snapshot = currentEntity.copy(
+                                    status = DownloadStatus.DOWNLOADING,
+                                    downloadedBytes = totalWritten,
+                                    totalBytes = expectedTotal,
+                                )
+                                promoteOrNotifyProgress(snapshot, queuedRemaining)
                             }
                         }
                     }
+                }
 
-                    // Verification phase before marking COMPLETED
-                    repository.updateProgress(
-                        id = entity.id,
-                        status = DownloadStatus.VERIFYING,
-                        downloadedBytes = totalWritten,
-                        totalBytes = expectedTotal,
-                    )
+                // Verification phase before marking COMPLETED
+                val verifyingEntity = currentEntity.copy(
+                    status = DownloadStatus.VERIFYING,
+                    downloadedBytes = totalWritten,
+                    totalBytes = expectedTotal,
+                )
+                repository.updateProgress(
+                    id = currentEntity.id,
+                    status = DownloadStatus.VERIFYING,
+                    downloadedBytes = totalWritten,
+                    totalBytes = expectedTotal,
+                )
+                promoteOrNotifyProgress(verifyingEntity, queuedRemaining)
 
-                    val verifiedDurationMs = verifyVideoFile(partFile, expectedTotal)
-                    if (resolvedFinalFile.exists()) resolvedFinalFile.delete()
-                    if (!partFile.renameTo(resolvedFinalFile)) {
-                        partFile.copyTo(resolvedFinalFile, overwrite = true)
-                        partFile.delete()
+                val verifiedDurationMs = verifyVideoFile(partFile, expectedTotal)
+                if (resolvedFinalFile.exists()) resolvedFinalFile.delete()
+                if (!partFile.renameTo(resolvedFinalFile)) {
+                    partFile.copyTo(resolvedFinalFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                val completedNow = System.currentTimeMillis()
+                val finalBytes = resolvedFinalFile.length()
+                val completedEntity = currentEntity.copy(
+                    status = DownloadStatus.COMPLETED,
+                    localFilePath = resolvedFinalFile.absolutePath,
+                    tempFilePath = "",
+                    finalFilePath = resolvedFinalFile.absolutePath,
+                    downloadedBytes = finalBytes,
+                    totalBytes = finalBytes,
+                    durationMs = verifiedDurationMs.coerceAtLeast(currentEntity.durationMs),
+                    errorMessage = null,
+                    updatedAtMs = completedNow,
+                )
+                repository.upsert(completedEntity)
+                notificationHelper.notifyCompleted(completedEntity)
+            }
+        } catch (ce: CancellationException) {
+            withContext(NonCancellable) {
+                val reason = stopReasons.remove(currentEntity.id)
+                val latestStatus = repository.getDownload(currentEntity.id)?.status
+                if (latestStatus == DownloadStatus.COMPLETED) {
+                    return@withContext
+                }
+                val currentBytes = if (partFile.exists()) partFile.length() else currentEntity.downloadedBytes
+                when (reason) {
+                    StopReason.PAUSE -> {
+                        val pausedEntity = currentEntity.copy(
+                            status = DownloadStatus.PAUSED,
+                            downloadedBytes = currentBytes,
+                            tempFilePath = partFile.absolutePath,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                        repository.upsert(pausedEntity)
+                        if (repository.getRunnableDownloadsFifo().isEmpty()) {
+                            notificationHelper.notifyPaused(pausedEntity)
+                        }
                     }
 
-                    val completedNow = System.currentTimeMillis()
-                    repository.upsert(
-                        entity.copy(
-                            status = DownloadStatus.COMPLETED,
-                            localFilePath = resolvedFinalFile.absolutePath,
-                            tempFilePath = "",
-                            downloadedBytes = resolvedFinalFile.length(),
-                            totalBytes = resolvedFinalFile.length(),
-                            durationMs = verifiedDurationMs.coerceAtLeast(entity.durationMs),
-                            errorMessage = null,
-                            updatedAtMs = completedNow,
+                    StopReason.CANCEL -> {
+                        deleteFileQuietly(partFile.absolutePath)
+                        if (!currentEntity.isCompletedPlayable) {
+                            repository.deleteById(currentEntity.id)
+                        }
+                        notificationHelper.cancelItemNotification(currentEntity.id)
+                    }
+
+                    null -> {
+                        // Interrupted externally (e.g. service/process cancellation): keep byte offset queued for resume
+                        repository.upsert(
+                            currentEntity.copy(
+                                status = DownloadStatus.QUEUED,
+                                downloadedBytes = currentBytes,
+                                tempFilePath = partFile.absolutePath,
+                                updatedAtMs = System.currentTimeMillis(),
+                            )
                         )
-                    )
+                    }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.w(TAG, "Download error for ${entity.id}", e)
-                val currentBytes = if (partFile.exists()) partFile.length() else 0L
-                repository.upsert(
-                    entity.copy(
-                        status = DownloadStatus.FAILED,
-                        downloadedBytes = currentBytes,
-                        tempFilePath = partFile.absolutePath,
-                        errorMessage = e.localizedMessage ?: "Download failed.",
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
-                )
-            } finally {
-                activeJobs.remove(entity.id)
             }
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Download error for ${currentEntity.id}", e)
+            val currentBytes = if (partFile.exists()) partFile.length() else 0L
+            val reason = e.localizedMessage ?: "Download failed."
+            val failedEntity = currentEntity.copy(
+                status = DownloadStatus.FAILED,
+                downloadedBytes = currentBytes,
+                tempFilePath = partFile.absolutePath,
+                errorMessage = reason,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            repository.upsert(failedEntity)
+            notificationHelper.notifyFailed(failedEntity, reason)
+        } finally {
+            activeCall = null
         }
-        activeJobs[entity.id] = job
+    }
+
+    private fun promoteOrNotifyProgress(
+        entity: DownloadedMediaEntity,
+        queuedCount: Int,
+        preBuilt: Notification? = null,
+    ) {
+        val notification = preBuilt ?: notificationHelper.buildActiveNotification(entity, queuedCount)
+        val promoter = onPromoteForeground
+        if (promoter != null) {
+            promoter(notification)
+        } else {
+            notificationHelper.postActiveProgress(entity, queuedCount)
+        }
     }
 
     private fun verifyVideoFile(file: File, expectedTotalBytes: Long): Long {
@@ -549,9 +852,9 @@ class CinetraDownloadManager(
     }
 
     private fun resolveMediaDirectory(spec: DownloadRequestSpec): File {
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?.let { File(it, "Cinetra") }
-            ?: File(context.filesDir, "downloads/Cinetra")
+            ?: File(appContext.filesDir, "downloads/Cinetra")
         return if (spec.mediaType == "episode" && !spec.seriesId.isNullOrBlank()) {
             val seasonFolder = "season_${spec.seasonNumber ?: 1}"
             File(baseDir, "series/${DownloadValidator.sanitizeFileName(spec.seriesId)}/$seasonFolder")
@@ -561,16 +864,21 @@ class CinetraDownloadManager(
     }
 
     private fun resolveDefaultPartPath(entity: DownloadedMediaEntity): String {
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?.let { File(it, "Cinetra") }
-            ?: File(context.filesDir, "downloads/Cinetra")
+            ?: File(appContext.filesDir, "downloads/Cinetra")
         val ext = DownloadValidator.resolveExtension(entity.mimeType, null, entity.sourceUrl)
         val dir = if (entity.mediaType == "episode" && !entity.seriesId.isNullOrBlank()) {
             File(baseDir, "series/${DownloadValidator.sanitizeFileName(entity.seriesId)}/season_${entity.seasonNumber ?: 1}")
         } else {
             File(baseDir, "movies")
         }
-        return File(dir, "${DownloadValidator.sanitizeFileName(entity.title)}.$ext.part").absolutePath
+        val fileStem = if (entity.mediaType == "episode" && entity.seasonNumber != null && entity.episodeNumber != null) {
+            "s${entity.seasonNumber}e${entity.episodeNumber}_${DownloadValidator.sanitizeFileName(entity.title)}"
+        } else {
+            DownloadValidator.sanitizeFileName(entity.title)
+        }
+        return File(dir, "$fileStem.$ext.part").absolutePath
     }
 
     private fun deleteFileQuietly(path: String?) {

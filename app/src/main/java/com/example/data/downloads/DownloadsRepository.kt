@@ -16,6 +16,8 @@ class DownloadsRepository(private val dao: DownloadsDao) {
 
     suspend fun getInFlightDownloads(): List<DownloadedMediaEntity> = dao.getInFlightDownloads()
 
+    suspend fun getRunnableDownloadsFifo(): List<DownloadedMediaEntity> = dao.getRunnableDownloadsFifo()
+
     suspend fun upsert(entity: DownloadedMediaEntity) = dao.upsertDownload(entity)
 
     suspend fun updateProgress(

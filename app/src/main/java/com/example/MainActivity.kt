@@ -1,8 +1,11 @@
 package com.example
 
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -90,6 +93,7 @@ import com.example.data.CinetraMainRepository
 import com.example.data.LocalLibraryStore
 import com.example.data.downloads.CinetraDatabase
 import com.example.data.downloads.CinetraDownloadManager
+import com.example.data.downloads.DownloadNotificationHelper
 import com.example.data.downloads.DownloadedMediaEntity
 import com.example.data.downloads.DownloadsRepository
 import com.example.data.localmedia.LocalMediaRepository
@@ -148,10 +152,12 @@ private enum class MainTab(
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
+    private var openDownloadsSignal by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeOpenDownloadsIntent(intent)
         val themeStore = ThemePreferencesStore(applicationContext)
         val initialTheme = themeStore.readInitialSync()
         setContent {
@@ -175,8 +181,22 @@ class MainActivity : ComponentActivity() {
                 CinetraMainRoot(
                     isInPipMode = isInPipModeState,
                     themePreferencesStore = themeStore,
+                    openDownloadsSignal = openDownloadsSignal,
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeOpenDownloadsIntent(intent)
+    }
+
+    private fun consumeOpenDownloadsIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(DownloadNotificationHelper.EXTRA_OPEN_DOWNLOADS, false) == true) {
+            intent.removeExtra(DownloadNotificationHelper.EXTRA_OPEN_DOWNLOADS)
+            openDownloadsSignal += 1
         }
     }
 
@@ -193,6 +213,7 @@ class MainActivity : ComponentActivity() {
 fun CinetraMainRoot(
     isInPipMode: Boolean = false,
     themePreferencesStore: ThemePreferencesStore? = null,
+    openDownloadsSignal: Int = 0,
 ) {
     val context = LocalContext.current
     val palette = CinetraTheme.palette
@@ -212,6 +233,7 @@ fun CinetraMainRoot(
         CinetraMainShell(
             isInPipMode = isInPipMode,
             themePreferencesStore = resolvedThemeStore,
+            openDownloadsSignal = openDownloadsSignal,
         )
     }
 }
@@ -220,6 +242,7 @@ fun CinetraMainRoot(
 private fun CinetraMainShell(
     isInPipMode: Boolean,
     themePreferencesStore: ThemePreferencesStore,
+    openDownloadsSignal: Int = 0,
 ) {
     val viewModel: MainViewModel = viewModel(
         factory = viewModelFactory {
@@ -228,7 +251,7 @@ private fun CinetraMainShell(
                 val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 val roomDb = CinetraDatabase.getInstance(app.applicationContext)
                 val downloadsRepo = DownloadsRepository(roomDb.downloadsDao())
-                val downloadMgr = CinetraDownloadManager(app.applicationContext, downloadsRepo)
+                val downloadMgr = CinetraDownloadManager.getInstance(app.applicationContext)
                 val localMediaRepo = LocalMediaRepository(app.applicationContext, roomDb.localMediaDao())
                 val playerSettingsStore = PlayerSettingsStore(app.applicationContext)
                 MainViewModel(
@@ -271,14 +294,39 @@ private fun CinetraMainShell(
     var activeUniversalPlayer by remember { mutableStateOf<UniversalPlaybackItem?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
 
-    val notificationPromptShown by viewModel.notificationPromptShown.collectAsStateWithLifecycle()
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0) {
+            selectedMovie = null
+            selectedTv = null
+            showLocalLibrary = false
+            showSearchScreen = false
+            showPlayerSettings = false
+            showAppearanceSettings = false
+            showPrivacyPolicy = false
+            showTermsAndConditions = false
+            showSecurityPolicy = false
+            showDownloadsScreen = false
+            currentTab = MainTab.DOWNLOADS
+        }
+    }
+
     var showFirstLaunchDialog by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* handled */ }
+    ) { _ ->
+        viewModel.setNotificationPromptShown(true)
+    }
 
-    LaunchedEffect(notificationPromptShown) {
-        if (!notificationPromptShown) {
+    LaunchedEffect(Unit) {
+        val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (permissionAlreadyGranted) {
+            viewModel.setNotificationPromptShown(true)
+            showFirstLaunchDialog = false
+        } else if (viewModel.shouldShowNotificationPrompt()) {
             showFirstLaunchDialog = true
         }
     }

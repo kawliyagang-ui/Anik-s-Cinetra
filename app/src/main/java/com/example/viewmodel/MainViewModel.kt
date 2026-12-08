@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -169,7 +170,11 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0L)
 
     val notificationPromptShown: StateFlow<Boolean> = localLibrary.notificationPromptShown
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = localLibrary.isNotificationPromptCompletedSync(),
+        )
 
     val wifiOnlyDownloads: StateFlow<Boolean> = localLibrary.wifiOnlyDownloads
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
@@ -187,7 +192,20 @@ class MainViewModel(
         }
     }
 
+    suspend fun shouldShowNotificationPrompt(): Boolean {
+        if (localLibrary.isNotificationPromptCompletedSync()) return false
+        val persistedInDataStore = localLibrary.notificationPromptShown.first()
+        if (persistedInDataStore) {
+            localLibrary.markNotificationPromptCompletedSync()
+            return false
+        }
+        return true
+    }
+
     fun setNotificationPromptShown(shown: Boolean) {
+        if (shown) {
+            localLibrary.markNotificationPromptCompletedSync()
+        }
         viewModelScope.launch {
             localLibrary.setNotificationPromptShown(shown)
         }
@@ -256,6 +274,7 @@ class MainViewModel(
 
     init {
         refreshTmdb()
+        downloadManager.recoverInterruptedIfAny()
     }
 
     fun refreshTmdb() {

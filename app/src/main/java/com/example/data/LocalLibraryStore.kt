@@ -31,6 +31,10 @@ data class NotificationPreferences(
  */
 class LocalLibraryStore(private val context: Context) {
 
+    private val bootstrapPrefs by lazy {
+        context.applicationContext.getSharedPreferences(BOOTSTRAP_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
     private object Keys {
         val FAVORITES_JSON = stringPreferencesKey("favorites_json")
         val WATCHLIST_JSON = stringPreferencesKey("watchlist_json")
@@ -43,6 +47,13 @@ class LocalLibraryStore(private val context: Context) {
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         val AD_UNLOCK_UNTIL_MS = androidx.datastore.preferences.core.longPreferencesKey("ad_unlock_until_ms")
         val NOTIFICATION_PROMPT_SHOWN = booleanPreferencesKey("notification_prompt_shown")
+    }
+
+    fun isNotificationPromptCompletedSync(): Boolean =
+        bootstrapPrefs.getBoolean(KEY_NOTIFICATION_PROMPT_COMPLETED, false)
+
+    fun markNotificationPromptCompletedSync() {
+        bootstrapPrefs.edit().putBoolean(KEY_NOTIFICATION_PROMPT_COMPLETED, true).apply()
     }
 
     val wifiOnlyDownloads: Flow<Boolean> = context.cinetraLibraryDataStore.data.map { prefs ->
@@ -60,7 +71,7 @@ class LocalLibraryStore(private val context: Context) {
     }
 
     val notificationPromptShown: Flow<Boolean> = context.cinetraLibraryDataStore.data.map { prefs ->
-        prefs[Keys.NOTIFICATION_PROMPT_SHOWN] ?: false
+        (prefs[Keys.NOTIFICATION_PROMPT_SHOWN] == true) || isNotificationPromptCompletedSync()
     }
 
     suspend fun setAdUnlockUntilMs(untilMs: Long) {
@@ -70,6 +81,11 @@ class LocalLibraryStore(private val context: Context) {
     }
 
     suspend fun setNotificationPromptShown(shown: Boolean) {
+        if (shown) {
+            markNotificationPromptCompletedSync()
+        } else {
+            bootstrapPrefs.edit().putBoolean(KEY_NOTIFICATION_PROMPT_COMPLETED, false).apply()
+        }
         context.cinetraLibraryDataStore.edit { prefs ->
             prefs[Keys.NOTIFICATION_PROMPT_SHOWN] = shown
         }
@@ -292,5 +308,10 @@ class LocalLibraryStore(private val context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private companion object {
+        const val BOOTSTRAP_PREFS_NAME = "cinetra_library_bootstrap"
+        const val KEY_NOTIFICATION_PROMPT_COMPLETED = "notification_prompt_completed"
     }
 }
