@@ -969,14 +969,7 @@ private fun HeroMovieBanner(
 }
 
 @Composable
-private fun HeroSlideContent(
-    movie: Movie,
-    badge: String,
-    onWatchClick: () -> Unit,
-    onDetailsClick: () -> Unit,
-) {
-    val palette = CinetraTheme.palette
-    // Subtle Ken Burns slow zoom animation
+private fun KenBurnsBackdropImage(url: String, title: String) {
     val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "ken_burns")
     val scale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
@@ -987,17 +980,33 @@ private fun HeroSlideContent(
         ),
         label = "kb_scale",
     )
+    AsyncImage(
+        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+            .data(url)
+            .crossfade(false)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .build(),
+        contentDescription = title,
+        modifier = Modifier
+            .fillMaxSize()
+            .scale(scale),
+        contentScale = ContentScale.Crop,
+    )
+}
+
+@Composable
+private fun HeroSlideContent(
+    movie: Movie,
+    badge: String,
+    onWatchClick: () -> Unit,
+    onDetailsClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (movie.backdropUrl.isNotBlank()) {
-            AsyncImage(
-                model = movie.backdropUrl,
-                contentDescription = movie.title,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scale(scale),
-                contentScale = ContentScale.Crop,
-            )
+            KenBurnsBackdropImage(url = movie.backdropUrl, title = movie.title)
         } else {
             Image(
                 painter = painterResource(id = SharedR.drawable.img_hero_fallback),

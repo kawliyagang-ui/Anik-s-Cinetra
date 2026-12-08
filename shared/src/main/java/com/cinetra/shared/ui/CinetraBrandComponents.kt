@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,107 +80,72 @@ fun CinetraGlassBackground(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = CinetraTheme.palette
+    val darkBase = remember(palette) { Color(0xFF050507) }
+    val lightBase = remember { Color(0xFFF7F7FA) }
+    val accent = palette.accent
+    val accentDeep = palette.accentDeep
+    val isDark = palette.isDark
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
-                if (palette.isDark) {
-                    // Deep black base
-                    drawRect(color = Color(0xFF050507))
-
-                    // 1. Top-left corner crimson smoke bloom
+                val w = size.width
+                val h = size.height
+                if (isDark) {
+                    drawRect(color = darkBase)
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.42f),
-                                palette.accentDeep.copy(alpha = 0.18f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.04f, size.height * 0.06f),
-                            radius = size.width * 0.85f,
+                            listOf(accent.copy(alpha = 0.42f), accentDeep.copy(alpha = 0.18f), Color.Transparent),
+                            center = Offset(w * 0.04f, h * 0.06f),
+                            radius = w * 0.85f,
                         )
                     )
-
-                    // 2. Top-right intense crimson glowing smoke cloud
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.50f),
-                                palette.accentDeep.copy(alpha = 0.22f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.94f, size.height * 0.10f),
-                            radius = size.width * 0.92f,
+                            listOf(accent.copy(alpha = 0.50f), accentDeep.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(w * 0.94f, h * 0.10f),
+                            radius = w * 0.92f,
                         )
                     )
-
-                    // 3. Mid-left edge glowing red smoke plume
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.34f),
-                                Color(0xFF6E040B).copy(alpha = 0.15f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(0f, size.height * 0.44f),
-                            radius = size.width * 0.82f,
+                            listOf(accent.copy(alpha = 0.34f), Color(0xFF6E040B).copy(alpha = 0.15f), Color.Transparent),
+                            center = Offset(0f, h * 0.44f),
+                            radius = w * 0.82f,
                         )
                     )
-
-                    // 4. Mid-right edge crimson glow plume
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.28f),
-                                palette.accentDeep.copy(alpha = 0.11f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width, size.height * 0.58f),
-                            radius = size.width * 0.72f,
+                            listOf(accent.copy(alpha = 0.28f), accentDeep.copy(alpha = 0.11f), Color.Transparent),
+                            center = Offset(w, h * 0.58f),
+                            radius = w * 0.72f,
                         )
                     )
-
-                    // 5. Bottom-left corner crimson smoke behind bottom nav
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.40f),
-                                palette.accentDeep.copy(alpha = 0.16f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.08f, size.height * 0.92f),
-                            radius = size.width * 0.88f,
+                            listOf(accent.copy(alpha = 0.40f), accentDeep.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(w * 0.08f, h * 0.92f),
+                            radius = w * 0.88f,
                         )
                     )
-
-                    // 6. Bottom-right corner rich crimson smoke cloud
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.48f),
-                                palette.accentDeep.copy(alpha = 0.20f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.90f, size.height * 0.90f),
-                            radius = size.width * 0.95f,
+                            listOf(accent.copy(alpha = 0.48f), accentDeep.copy(alpha = 0.20f), Color.Transparent),
+                            center = Offset(w * 0.90f, h * 0.90f),
+                            radius = w * 0.95f,
                         )
                     )
-
-                    // Optional soft scrim for text readability where a screen needs it
                     if (scrimAlpha > 0f) {
                         drawRect(color = Color.Black.copy(alpha = scrimAlpha))
                     }
                 } else {
-                    // Light mode: Clean, elegant daylight with subtle top accent tint
-                    drawRect(color = Color(0xFFF7F7FA))
+                    drawRect(color = lightBase)
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.08f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.10f),
-                            radius = size.width * 0.85f,
+                            listOf(accent.copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(w * 0.85f, h * 0.10f),
+                            radius = w * 0.85f,
                         )
                     )
                     if (scrimAlpha > 0f) {
@@ -511,7 +477,12 @@ fun PosterCard(
         ) {
             if (posterUrl.isNotBlank()) {
                 AsyncImage(
-                    model = posterUrl,
+                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                        .data(posterUrl)
+                        .crossfade(false)
+                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                        .build(),
                     contentDescription = title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
