@@ -84,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -173,6 +174,7 @@ fun CinetraUniversalPlayerScreen(
     val uiState by controller.uiState.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var hudInteractionNonce by remember { mutableIntStateOf(0) }
     var isLocked by remember { mutableStateOf(false) }
     var activeDialog by remember { mutableStateOf(ActivePlayerDialog.NONE) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -228,7 +230,7 @@ fun CinetraUniversalPlayerScreen(
             } else {
                 bufferedPositionMs = 0L
             }
-            delay(500L)
+            delay(250L)
         }
     }
 
@@ -314,10 +316,10 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
-    // Auto-hide HUD while playing
-    LaunchedEffect(controlsVisible, uiState.isPlaying, activeDialog, isLocked, isScrubbing) {
+    // Auto-hide HUD after ~3s while playing; stays visible while paused or actively interacting
+    LaunchedEffect(controlsVisible, uiState.isPlaying, activeDialog, isLocked, isScrubbing, hudInteractionNonce) {
         if (controlsVisible && uiState.isPlaying && activeDialog == ActivePlayerDialog.NONE && !isScrubbing) {
-            delay(4000L)
+            delay(3000L)
             controlsVisible = false
         }
     }
@@ -325,8 +327,10 @@ fun CinetraUniversalPlayerScreen(
     BackHandler {
         if (activeDialog != ActivePlayerDialog.NONE) {
             activeDialog = ActivePlayerDialog.NONE
+            hudInteractionNonce++
         } else if (isLocked) {
             controlsVisible = !controlsVisible
+            hudInteractionNonce++
         } else {
             controller.endTemporarySpeed()
             controller.persistProgressNow()
@@ -429,9 +433,19 @@ fun CinetraUniversalPlayerScreen(
                 onSetVolumeRatio = controller::setVolumeRatio,
                 onLongPressStart = { controller.beginTemporarySpeed(settings.longPressSpeed) },
                 onLongPressEnd = { controller.endTemporarySpeed() },
-                onSingleTap = { controlsVisible = !controlsVisible },
-                onDoubleTapSeek = { delta -> controller.seekBy(delta) },
-                onSwipeSeekCommit = { target -> controller.seekTo(target) },
+                onSingleTap = {
+                    controlsVisible = !controlsVisible
+                    hudInteractionNonce++
+                },
+                onDoubleTapSeek = { delta ->
+                    controller.seekBy(delta)
+                    hudInteractionNonce++
+                },
+                onSwipeSeekCommit = { target ->
+                    controller.seekTo(target)
+                    hudInteractionNonce++
+                },
+                onAnyInteraction = { hudInteractionNonce++ },
             )
         }
 
@@ -447,7 +461,7 @@ fun CinetraUniversalPlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC160A10))
+                    .background(Color(0xCC0E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
@@ -481,7 +495,7 @@ fun CinetraUniversalPlayerScreen(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xD9160A10))
+                    .background(Color(0xD90E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
                     .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
@@ -526,9 +540,9 @@ fun CinetraUniversalPlayerScreen(
                         .background(
                             Brush.verticalGradient(
                                 if (palette.isDark) {
-                                    listOf(Color(0xF21E0E16), Color(0xF510080D))
+                                    listOf(Color(0xF2141418), Color(0xF50B0B0E))
                                 } else {
-                                    listOf(Color(0xFAFFFFFF), Color(0xF2FFF5F7))
+                                    listOf(Color(0xFAFFFFFF), Color(0xF2F7F7FA))
                                 }
                             )
                         )
@@ -620,11 +634,12 @@ fun CinetraUniversalPlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC160A10))
+                    .background(Color(0xCC0E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
                     .clickable {
                         isLocked = false
                         controlsVisible = true
+                        hudInteractionNonce++
                     }
                     .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -708,7 +723,7 @@ fun CinetraUniversalPlayerScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x99160A10))
+                                .background(Color(0x990E0E12))
                                 .border(1.dp, hudAccent.copy(alpha = 0.40f), CircleShape)
                                 .testTag("universal_player_back"),
                         ) {
@@ -750,7 +765,7 @@ fun CinetraUniversalPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x99160A10))
+                            .background(Color(0x990E0E12))
                             .border(1.dp, hudAccent.copy(alpha = 0.40f), RoundedCornerShape(999.dp))
                             .padding(start = 10.dp, end = 2.dp),
                     ) {
@@ -764,6 +779,7 @@ fun CinetraUniversalPlayerScreen(
                                     else palette.accent.copy(alpha = 0.22f)
                                 )
                                 .clickable {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     activeDialog = ActivePlayerDialog.SETTINGS
                                 }
@@ -780,6 +796,7 @@ fun CinetraUniversalPlayerScreen(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
                             IconButton(
                                 onClick = {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     runCatching {
                                         activity.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
@@ -798,6 +815,7 @@ fun CinetraUniversalPlayerScreen(
 
                         IconButton(
                             onClick = {
+                                hudInteractionNonce++
                                 controller.endTemporarySpeed()
                                 activeDialog = ActivePlayerDialog.SETTINGS
                             },
@@ -822,18 +840,27 @@ fun CinetraUniversalPlayerScreen(
                     CenterTransportCircleButton(
                         icon = Icons.Default.Replay10,
                         contentDescription = "Rewind 10s",
-                        onClick = { controller.seekBy(-10_000L) },
+                        onClick = {
+                            hudInteractionNonce++
+                            controller.seekBy(-10_000L)
+                        },
                     )
 
                     CenterPrimaryPlayButton(
                         isPlaying = uiState.isPlaying,
-                        onClick = { controller.togglePlayPause() },
+                        onClick = {
+                            hudInteractionNonce++
+                            controller.togglePlayPause()
+                        },
                     )
 
                     CenterTransportCircleButton(
                         icon = Icons.Default.Forward10,
                         contentDescription = "Forward 10s",
-                        onClick = { controller.seekBy(10_000L) },
+                        onClick = {
+                            hudInteractionNonce++
+                            controller.seekBy(10_000L)
+                        },
                     )
                 }
 
@@ -846,10 +873,11 @@ fun CinetraUniversalPlayerScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val hasValidDuration = uiState.durationMs > 0L
                     val safeDur = uiState.durationMs.coerceAtLeast(1L)
                     val shownPos = if (isScrubbing) scrubPositionMs else uiState.currentPositionMs
-                    val progressFraction = (shownPos.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
-                    val bufferedFraction = (bufferedPositionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+                    val progressFraction = if (hasValidDuration) (shownPos.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
+                    val bufferedFraction = if (hasValidDuration) (bufferedPositionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
 
                     // Time Stamps + Active Seek Pill + Fullscreen Toggle
                     Row(
@@ -891,7 +919,7 @@ fun CinetraUniversalPlayerScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xD9160A10))
+                                    .background(Color(0xD90E0E12))
                                     .border(1.dp, hudAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                                     .padding(horizontal = 10.dp, vertical = 3.dp),
                             )
@@ -908,20 +936,21 @@ fun CinetraUniversalPlayerScreen(
                                     color = hudAccent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x99160A10))
+                                        .background(Color(0x990E0E12))
                                         .border(1.dp, hudAccent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
                             IconButton(
                                 onClick = {
+                                    hudInteractionNonce++
                                     useAutoSensor = false
                                     isLandscape = !isLandscape
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x99160A10))
+                                    .background(Color(0x990E0E12))
                                     .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
                             ) {
                                 Icon(
@@ -939,8 +968,9 @@ fun CinetraUniversalPlayerScreen(
                         progress = progressFraction,
                         buffered = bufferedFraction,
                         isScrubbing = isScrubbing,
-                        durationMs = safeDur,
+                        durationMs = uiState.durationMs,
                         onScrubStart = { pos ->
+                            hudInteractionNonce++
                             isScrubbing = true
                             scrubPositionMs = pos
                         },
@@ -951,11 +981,12 @@ fun CinetraUniversalPlayerScreen(
                         onScrubCommit = { target ->
                             controller.seekTo(target)
                             isScrubbing = false
+                            hudInteractionNonce++
                             controller.persistProgressNow()
                         },
                     )
 
-                    // Floating Frosted Quick Settings Bar + Optional Next Episode Pill
+                    // Transparent Quick Settings Row + Optional Next Episode Pill (no outer box)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -964,15 +995,7 @@ fun CinetraUniversalPlayerScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0xB81C0C14), Color(0xCC10080D))
-                                    )
-                                )
-                                .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -983,6 +1006,7 @@ fun CinetraUniversalPlayerScreen(
                                     controller.endTemporarySpeed()
                                     isLocked = true
                                     controlsVisible = true
+                                    hudInteractionNonce++
                                 },
                             )
                             QuickBarChip(
@@ -990,6 +1014,7 @@ fun CinetraUniversalPlayerScreen(
                                 label = "${uiState.normalSpeed}x",
                                 highlighted = uiState.normalSpeed != 1.0f,
                                 onClick = {
+                                    hudInteractionNonce++
                                     val speeds = PlayerSettingsState.ALLOWED_SPEEDS
                                     val next = speeds[(speeds.indexOf(uiState.normalSpeed) + 1) % speeds.size]
                                     controller.setNormalSpeed(next)
@@ -1000,6 +1025,7 @@ fun CinetraUniversalPlayerScreen(
                                 label = "Subtitles",
                                 highlighted = uiState.subtitleTracks.any { it.isSelected },
                                 onClick = {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     activeDialog = ActivePlayerDialog.SUBTITLES
                                 },
@@ -1008,6 +1034,7 @@ fun CinetraUniversalPlayerScreen(
                                 icon = Icons.AutoMirrored.Filled.VolumeUp,
                                 label = "Audio",
                                 onClick = {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     activeDialog = ActivePlayerDialog.AUDIO
                                 },
@@ -1015,12 +1042,16 @@ fun CinetraUniversalPlayerScreen(
                             QuickBarChip(
                                 icon = Icons.Default.AspectRatio,
                                 label = uiState.scaleMode.label,
-                                onClick = { controller.cycleScaleMode() },
+                                onClick = {
+                                    hudInteractionNonce++
+                                    controller.cycleScaleMode()
+                                },
                             )
                             QuickBarChip(
                                 icon = Icons.Default.Settings,
                                 label = if (uiState.activeEngine == PlaybackEngineType.LIBVLC) "LibVLC" else "ExoPlayer",
                                 onClick = {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     activeDialog = ActivePlayerDialog.SETTINGS
                                 },
@@ -1030,6 +1061,7 @@ fun CinetraUniversalPlayerScreen(
                         if (nextPlaylistItem != null) {
                             GlassButton(
                                 onClick = {
+                                    hudInteractionNonce++
                                     controller.endTemporarySpeed()
                                     controller.persistProgressNow()
                                     onSelectNextItem(nextPlaylistItem)
@@ -1071,7 +1103,10 @@ fun CinetraUniversalPlayerScreen(
                 activeDialog = ActivePlayerDialog.NONE
                 controller.switchEngineManual(PlaybackEngineType.LIBVLC)
             },
-            onDismiss = { activeDialog = ActivePlayerDialog.NONE },
+            onDismiss = {
+                activeDialog = ActivePlayerDialog.NONE
+                hudInteractionNonce++
+            },
         )
 
         ActivePlayerDialog.AUDIO -> AudioManagementDialog(
@@ -1083,7 +1118,10 @@ fun CinetraUniversalPlayerScreen(
                 activeDialog = ActivePlayerDialog.NONE
                 controller.switchEngineManual(PlaybackEngineType.LIBVLC)
             },
-            onDismiss = { activeDialog = ActivePlayerDialog.NONE },
+            onDismiss = {
+                activeDialog = ActivePlayerDialog.NONE
+                hudInteractionNonce++
+            },
         )
 
         ActivePlayerDialog.SETTINGS -> PlayerQuickSettingsDialog(
@@ -1107,7 +1145,10 @@ fun CinetraUniversalPlayerScreen(
             onSelectScaleMode = controller::setScaleMode,
             onOpenSubtitles = { activeDialog = ActivePlayerDialog.SUBTITLES },
             onOpenAudio = { activeDialog = ActivePlayerDialog.AUDIO },
-            onDismiss = { activeDialog = ActivePlayerDialog.NONE },
+            onDismiss = {
+                activeDialog = ActivePlayerDialog.NONE
+                hudInteractionNonce++
+            },
         )
 
         ActivePlayerDialog.NONE -> Unit
@@ -1135,7 +1176,7 @@ private fun CenterTransportCircleButton(
             .size(56.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(Color(0x9E160A10))
+            .background(Color(0x9E0E0E12))
             .border(1.dp, hudAccent.copy(alpha = 0.35f), CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1236,6 +1277,7 @@ private fun CinetraCinemaTimeline(
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (safeDur <= 0L) return@awaitEachGesture
                     val widthPx = size.width.toFloat().coerceAtLeast(1f)
                     val startX = down.position.x
                     var isDragging = false
@@ -1330,13 +1372,9 @@ private fun QuickBarChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (highlighted) palette.accent.copy(alpha = 0.22f)
-                else Color.Transparent
-            )
             .clickable(onClick = onClick)
             .defaultMinSize(minHeight = 48.dp)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Icon(
             imageVector = icon,

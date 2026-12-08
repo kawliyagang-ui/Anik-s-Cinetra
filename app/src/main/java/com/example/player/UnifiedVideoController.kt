@@ -185,6 +185,8 @@ class UnifiedVideoController(
                 decoderModeLabel = decoderLabel,
                 capabilities = capabilities,
                 isPreparing = true,
+                isBuffering = false,
+                isPlaying = false,
                 isLongPressBoostActive = false,
                 activeSpeed = activeSpeed,
                 fatalErrorTitle = null,
@@ -251,11 +253,11 @@ class UnifiedVideoController(
                 if (pos > 0L || dur > 0L) {
                     _uiState.update { it.copy(currentPositionMs = pos, durationMs = dur) }
                 }
-                if (state.isPlaying && ticks % 4 == 0) {
+                if (state.isPlaying && ticks % 10 == 0) {
                     persistProgressNow()
                 }
                 ticks++
-                delay(500L)
+                delay(200L)
             }
         }
     }

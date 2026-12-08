@@ -107,11 +107,14 @@ class ExoPlayerEngineAdapter(
                 sink.onBuffering(playbackState == Player.STATE_BUFFERING)
                 if (playbackState == Player.STATE_READY) {
                     sink.onPreparing(false)
+                    sink.onIsPlayingChanged(player.isPlaying)
                     val dur = player.duration
                     if (dur > 0L) {
                         sink.onPositionUpdated(player.currentPosition.coerceAtLeast(0L), dur)
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
+                    sink.onBuffering(false)
+                    sink.onIsPlayingChanged(false)
                     sink.onCompleted()
                 }
             }
@@ -133,6 +136,7 @@ class ExoPlayerEngineAdapter(
             override fun onTracksChanged(tracks: Tracks) {
                 lastTracks = tracks
                 publishTracks(tracks, settings)
+                sink.onIsPlayingChanged(player.isPlaying)
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -213,7 +217,11 @@ class ExoPlayerEngineAdapter(
     }
 
     fun play() {
-        exoPlayer?.play()
+        val player = exoPlayer ?: return
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0L)
+        }
+        player.play()
     }
 
     fun pause() {

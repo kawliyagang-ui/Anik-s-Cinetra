@@ -184,7 +184,13 @@ class LibVlcEngineAdapter(
 
                 MediaPlayer.Event.EndReached -> {
                     sink.onIsPlayingChanged(false)
+                    sink.onBuffering(false)
                     sink.onCompleted()
+                }
+
+                MediaPlayer.Event.Stopped -> {
+                    sink.onIsPlayingChanged(false)
+                    sink.onBuffering(false)
                 }
 
                 MediaPlayer.Event.EncounteredError -> {

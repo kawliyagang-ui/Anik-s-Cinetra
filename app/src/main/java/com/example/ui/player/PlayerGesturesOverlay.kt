@@ -89,6 +89,7 @@ fun PlayerGesturesOverlay(
     onSingleTap: () -> Unit,
     onDoubleTapSeek: (deltaMs: Long) -> Unit,
     onSwipeSeekCommit: (targetMs: Long) -> Unit,
+    onAnyInteraction: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val palette = CinetraTheme.palette
@@ -99,6 +100,15 @@ fun PlayerGesturesOverlay(
     val posState by rememberUpdatedState(currentPositionMs)
     val durState by rememberUpdatedState(durationMs)
     val lpSpeedState by rememberUpdatedState(longPressSpeed)
+    val getVolumeRatioState by rememberUpdatedState(getVolumeRatio)
+    val onSetBrightnessState by rememberUpdatedState(onSetBrightness)
+    val onSetVolumeRatioState by rememberUpdatedState(onSetVolumeRatio)
+    val onLongPressStartState by rememberUpdatedState(onLongPressStart)
+    val onLongPressEndState by rememberUpdatedState(onLongPressEnd)
+    val onSingleTapState by rememberUpdatedState(onSingleTap)
+    val onDoubleTapSeekState by rememberUpdatedState(onDoubleTapSeek)
+    val onSwipeSeekCommitState by rememberUpdatedState(onSwipeSeekCommit)
+    val onAnyInteractionState by rememberUpdatedState(onAnyInteraction)
 
     var hudText by remember { mutableStateOf<String?>(null) }
     var hudSecondaryText by remember { mutableStateOf<String?>(null) }
@@ -127,12 +137,12 @@ fun PlayerGesturesOverlay(
     // Safety guarantee: cancel long-press whenever screen locks or a menu/dialog opens
     LaunchedEffect(isLocked, modalOpen) {
         if (isLocked || modalOpen) {
-            onLongPressEnd()
+            onLongPressEndState()
         }
     }
 
     var singleTapJob by remember { mutableStateOf<Job?>(null) }
-    var lastTapMs by remember { mutableLongStateOf(0L) }
+    var lastTapMs by remember { mutableLongStateOf(-10_000L) }
     var lastTapWasRight by remember { mutableStateOf(false) }
 
     Box(
@@ -151,8 +161,9 @@ fun PlayerGesturesOverlay(
                     var gestureKind = ActiveGestureKind.NONE
                     var startPosAtDrag = posState
                     var targetSeekMs = posState
-                    var volTracker = getVolumeRatio()
+                    var volTracker = getVolumeRatioState()
                     var lpJob: Job? = null
+                    var lastEventUptime = downTime
 
                     if (!lockedState && !modalState) {
                         lpJob = scope.launch {
@@ -160,7 +171,7 @@ fun PlayerGesturesOverlay(
                             if (!lockedState && !modalState && gestureKind == ActiveGestureKind.NONE) {
                                 gestureKind = ActiveGestureKind.LONG_PRESS_SPEED
                                 singleTapJob?.cancel()
-                                onLongPressStart()
+                                onLongPressStartState()
                             }
                         }
                     }
@@ -177,12 +188,15 @@ fun PlayerGesturesOverlay(
                             multiTouchAborted = true
                             lpJob?.cancel()
                             if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
-                                onLongPressEnd()
+                                onLongPressEndState()
                                 gestureKind = ActiveGestureKind.NONE
                             }
                         }
 
                         val primary = event.changes.firstOrNull { it.id == firstDown.id } ?: event.changes.firstOrNull()
+                        if (primary != null) {
+                            lastEventUptime = primary.uptimeMillis
+                        }
                         if (primary == null || !primary.pressed) {
                             break
                         }
@@ -234,7 +248,7 @@ fun PlayerGesturesOverlay(
                                 primary.consume()
                                 val deltaY = -(primary.position.y - primary.previousPosition.y) / (heightPx * 0.65f)
                                 brightnessTracker = (brightnessTracker + deltaY).coerceIn(0.05f, 1.0f)
-                                onSetBrightness(brightnessTracker)
+                                onSetBrightnessState(brightnessTracker)
                                 hudIconKind = ActiveGestureKind.BRIGHTNESS
                                 hudText = "${(brightnessTracker * 100).toInt()}%"
                                 hudSecondaryText = "Brightness"
@@ -245,7 +259,7 @@ fun PlayerGesturesOverlay(
                                 primary.consume()
                                 val deltaY = -(primary.position.y - primary.previousPosition.y) / (heightPx * 0.65f)
                                 volTracker = (volTracker + deltaY).coerceIn(0f, 1f)
-                                val actual = onSetVolumeRatio(volTracker)
+                                val actual = onSetVolumeRatioState(volTracker)
                                 hudIconKind = ActiveGestureKind.VOLUME
                                 hudText = "${(actual * 100).toInt()}%"
                                 hudSecondaryText = "Volume"
@@ -263,30 +277,37 @@ fun PlayerGesturesOverlay(
                     // Pointer UP / CANCEL: ALWAYS terminate temporary 2x cleanly
                     lpJob?.cancel()
                     if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
-                        onLongPressEnd()
+                        onLongPressEndState()
+                        onAnyInteractionState()
                     } else if (gestureKind == ActiveGestureKind.HORIZONTAL_SEEK && !multiTouchAborted) {
-                        onSwipeSeekCommit(targetSeekMs)
-                    } else if (!movedBeyondSlop && !multiTouchAborted && gestureKind == ActiveGestureKind.NONE) {
-                        val now = System.currentTimeMillis()
-                        val tapElapsed = now - downTime
+                        onSwipeSeekCommitState(targetSeekMs)
+                        onAnyInteractionState()
+                    } else if (gestureKind == ActiveGestureKind.BRIGHTNESS || gestureKind == ActiveGestureKind.VOLUME) {
+                        onAnyInteractionState()
+                    } else if (!modalState && !movedBeyondSlop && !multiTouchAborted && gestureKind == ActiveGestureKind.NONE) {
+                        val upTime = lastEventUptime
+                        val tapElapsed = upTime - downTime
                         if (tapElapsed < 320L) {
                             if (lockedState) {
-                                onSingleTap()
+                                onSingleTapState()
+                                onAnyInteractionState()
                             } else {
                                 val tapRight = downX >= widthPx * 0.5f
-                                if (now - lastTapMs < 270L && lastTapWasRight == tapRight) {
+                                if (upTime - lastTapMs < 270L && lastTapWasRight == tapRight) {
                                     singleTapJob?.cancel()
-                                    lastTapMs = 0L
+                                    lastTapMs = -10_000L
                                     val delta = if (tapRight) 10_000L else -10_000L
-                                    onDoubleTapSeek(delta)
-                                    doubleTapBurst = tapRight to now
+                                    onDoubleTapSeekState(delta)
+                                    onAnyInteractionState()
+                                    doubleTapBurst = tapRight to upTime
                                 } else {
-                                    lastTapMs = now
+                                    lastTapMs = upTime
                                     lastTapWasRight = tapRight
                                     singleTapJob?.cancel()
                                     singleTapJob = scope.launch {
                                         delay(240L)
-                                        onSingleTap()
+                                        onSingleTapState()
+                                        onAnyInteractionState()
                                     }
                                 }
                             }
@@ -320,7 +341,7 @@ fun PlayerGesturesOverlay(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xD9160A10))
+                    .background(Color(0xD90E0E12))
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
@@ -372,7 +393,7 @@ fun PlayerGesturesOverlay(
                 modifier = Modifier
                     .width(196.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xD9160A10))
+                    .background(Color(0xD90E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                     .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
@@ -444,7 +465,7 @@ fun PlayerGesturesOverlay(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xCC160A10))
+                    .background(Color(0xCC0E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
                     .padding(horizontal = 18.dp, vertical = 12.dp),
             ) {
