@@ -1,4 +1,4 @@
-name: Publish Cinetra v1.0 release
+name: Publish Cinetra v1.1 release
 
 on:
   workflow_dispatch:
@@ -13,25 +13,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
-
       - name: Build main app debug APK
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
-
-      - name: Create release v1.0 with main APK
+      - name: Create release v1.1 with main APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -l app/build/outputs/apk/debug/
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
-          gh release create v1.0 --title "Cinetra v1.0" --notes "Cinetra Android app — first public release. Download cinetra-main-debug.apk below and install." cinetra-main-debug.apk
+          gh release create v1.1 --title "Cinetra v1.1" --notes "Cinetra v1.1 — downloads now keep running in the background with live notification progress, notification pop-up shows only once, smaller 2.0x speed indicator, LibVLC player fixes, new app logo, smoother scrolling." --latest cinetra-main-debug.apk
