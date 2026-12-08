@@ -1,4 +1,4 @@
-name: Publish Cinetra v1.1 release
+name: Publish Cinetra v1.2 release
 
 on:
   workflow_dispatch:
@@ -24,10 +24,10 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
-      - name: Create release v1.1 with main APK
+      - name: Create release v1.2 with main APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -l app/build/outputs/apk/debug/
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
-          gh release create v1.1 --title "Cinetra v1.1" --notes "Cinetra v1.1 — downloads now keep running in the background with live notification progress, notification pop-up shows only once, smaller 2.0x speed indicator, LibVLC player fixes, new app logo, smoother scrolling." --latest cinetra-main-debug.apk
+          gh release create v1.2 --title "Cinetra v1.2" --notes "Cinetra v1.2 — ad gate fixed: the Smart Link ad now actually appears before Play and Download (10 seconds, then 6 hours ad-free)."
