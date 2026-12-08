@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,17 +16,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.unit.sp
+import com.cinetra.shared.model.OttPlatform
+import com.cinetra.shared.tmdb.TmdbGenreDto
+import com.cinetra.shared.util.ReleaseEligibilityGate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
@@ -33,18 +43,29 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.FamilyRestroom
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Theaters
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,28 +74,63 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.CinetraLogoBadge
 import com.cinetra.shared.ui.EmptyStateView
+import com.cinetra.shared.ui.GlassButton
+import com.cinetra.shared.ui.GlassChip
+import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.UiState
 import com.example.viewmodel.MainViewModel
 import java.util.Locale
+
+// 15 static genres for Section 2 (Categories & Genres) — independent of network data
+private val STATIC_GENRES = listOf(
+    TmdbGenreDto(28, "Action"),
+    TmdbGenreDto(12, "Adventure"),
+    TmdbGenreDto(16, "Animation"),
+    TmdbGenreDto(35, "Comedy"),
+    TmdbGenreDto(80, "Crime"),
+    TmdbGenreDto(99, "Documentary"),
+    TmdbGenreDto(18, "Drama"),
+    TmdbGenreDto(10751, "Family"),
+    TmdbGenreDto(14, "Fantasy"),
+    TmdbGenreDto(27, "Horror"),
+    TmdbGenreDto(9648, "Mystery"),
+    TmdbGenreDto(10749, "Romance"),
+    TmdbGenreDto(878, "Science Fiction"),
+    TmdbGenreDto(53, "Thriller"),
+    TmdbGenreDto(10752, "War"),
+)
 
 @Composable
 fun HomeScreen(
@@ -86,6 +142,7 @@ fun HomeScreen(
     onOpenLocalLibrary: () -> Unit,
     onOpenMoviesTab: () -> Unit,
     onOpenTvTab: () -> Unit,
+    onOpenSearchTab: () -> Unit,
 ) {
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
@@ -107,24 +164,39 @@ fun HomeScreen(
     val downloadsBadgeCount = downloadsList.size
 
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
-    val tmdbTrendingMovies = remember(tmdb.trending, genreMap) {
-        tmdb.trending.filter { it.resolvedMediaType == "movie" }.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-    }
-    val tmdbPopularMovies = remember(tmdb.popularMovies, genreMap) {
-        tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-    }
-    val tmdbLatestMovies = remember(tmdb.latestMovies, genreMap) {
-        tmdb.latestMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-    }
-    val tmdbTopRatedMovies = remember(tmdb.topRatedMovies, genreMap) {
-        tmdb.topRatedMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-    }
-    val tmdbPopularTv = remember(tmdb.popularTv, genreMap) {
-        tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
+    val today = remember { java.time.LocalDate.now() }
+    val todayIso = remember(today) { today.toString() }
+    val unreleasedUpcomingTmdbIds = remember(tmdb.upcomingMovies, today) {
+        tmdb.upcomingMovies
+            .filter { !ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            .map { it.id }
+            .toSet()
     }
 
-    val allGenres = remember(firestoreGenres, tmdb.genres) {
-        (firestoreGenres.map { it.name } + tmdb.genres.map { it.name }).distinct().take(16)
+    val tmdbTrendingMovies = remember(tmdb.trending, genreMap, today) {
+        tmdb.trending
+            .filter { it.resolvedMediaType == "movie" && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+    }
+    val tmdbPopularMovies = remember(tmdb.popularMovies, genreMap, today) {
+        tmdb.popularMovies
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+    }
+    val tmdbLatestMovies = remember(tmdb.latestMovies, genreMap, today) {
+        tmdb.latestMovies
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+    }
+    val tmdbTopRatedMovies = remember(tmdb.topRatedMovies, genreMap, today) {
+        tmdb.topRatedMovies
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+    }
+    val tmdbPopularTv = remember(tmdb.popularTv, genreMap, today) {
+        tmdb.popularTv
+            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+            .map { viewModel.tmdbDtoToTv(it, genreMap) }
     }
 
     fun filterMovies(list: List<Movie>): List<Movie> =
@@ -133,22 +205,41 @@ fun HomeScreen(
     fun filterTv(list: List<TvSeries>): List<TvSeries> =
         if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
 
-    val heroBanner = banners.firstOrNull()
-    val heroMovie = remember(heroBanner, firestoreMovies, tmdbTrendingMovies, tmdbPopularMovies) {
-        if (heroBanner?.mediaType == "movie") {
-            firestoreMovies.find { it.id == heroBanner.targetId }
-        } else {
-            firestoreMovies.firstOrNull { it.featured }
-                ?: firestoreMovies.firstOrNull()
-                ?: tmdbTrendingMovies.firstOrNull()
-                ?: tmdbPopularMovies.firstOrNull()
-        }
+    var selectedOttPlatform by remember { mutableStateOf("netflix") }
+    val selectedLanguage by viewModel.selectedLanguageFilter.collectAsStateWithLifecycle()
+    val rawLangMovies by viewModel.languageMoviesState.collectAsStateWithLifecycle()
+    val rawLangTv by viewModel.languageTvState.collectAsStateWithLifecycle()
+
+    val languageList = remember {
+        listOf(
+            "en" to "English",
+            "hi" to "Hindi",
+            "bn" to "Bengali",
+            "ta" to "Tamil",
+            "te" to "Telugu",
+            "ml" to "Malayalam",
+            "kn" to "Kannada",
+            "ko" to "Korean",
+            "ja" to "Japanese",
+            "es" to "Spanish",
+            "fr" to "French",
+            "zh" to "Chinese",
+            "ar" to "Arabic",
+        )
     }
 
+    val palette = CinetraTheme.palette
+    val pillBrush = Brush.verticalGradient(
+        colors = if (palette.isDark) {
+            listOf(Color(0xB3160A10), Color(0xCC0D0609))
+        } else {
+            listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.78f))
+        }
+    )
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian),
+            .background(Color.Transparent),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item {
@@ -157,67 +248,79 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val brandTitle = settings.appName.trim().let {
+                    if (it.isBlank() || it.equals("CINETRA", ignoreCase = true)) "Cinetra" else it
+                }
                 CinetraLogoBadge(
-                    title = settings.appName.ifBlank { "CINETRA" },
+                    title = brandTitle,
                     subtitle = "STREAMING",
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Dark glass pill Search Bar in top header
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillBrush)
+                        .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenSearchTab)
+                        .padding(horizontal = 12.dp)
+                        .testTag("header_search_bar"),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = "Search movies & series",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onOpenLocalLibrary,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(CinetraColors.GlassSurface)
-                            .border(1.dp, CinetraColors.GlassBorder, CircleShape)
+                            .background(pillBrush)
+                            .border(1.dp, palette.glassBorder, CircleShape)
                             .testTag("home_local_player_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.VideoLibrary,
                             contentDescription = "Local Video Player",
-                            tint = CinetraColors.CrimsonBright,
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(19.dp),
                         )
-                    }
-                    IconButton(
-                        onClick = onOpenDownloads,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(CinetraColors.GlassSurface)
-                            .border(1.dp, CinetraColors.GlassBorder, CircleShape)
-                            .testTag("home_downloads_button"),
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (downloadsBadgeCount > 0) {
-                                    Badge(containerColor = CinetraColors.Emerald) {
-                                        Text(downloadsBadgeCount.coerceAtMost(99).toString(), color = Color.White)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "My Downloads",
-                                tint = CinetraColors.Chalk,
-                            )
-                        }
                     }
                     IconButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(CinetraColors.GlassSurface)
-                            .border(1.dp, CinetraColors.GlassBorder, CircleShape)
+                            .background(pillBrush)
+                            .border(1.dp, palette.glassBorder, CircleShape)
                             .testTag("notifications_button"),
                     ) {
                         BadgedBox(
                             badge = {
                                 if (notificationCount > 0) {
-                                    Badge(containerColor = CinetraColors.Crimson) {
+                                    Badge(containerColor = palette.accent) {
                                         Text(notificationCount.coerceAtMost(99).toString(), color = Color.White)
                                     }
                                 }
@@ -226,7 +329,8 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Notifications,
                                 contentDescription = "Notifications",
-                                tint = CinetraColors.Chalk,
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
@@ -234,129 +338,104 @@ fun HomeScreen(
             }
         }
 
-        if (settings.heroEnabled) {
-            item {
-                HeroMovieBanner(
-                    title = heroBanner?.title ?: heroMovie?.title ?: "Cinetra Cinema",
-                    subtitle = heroBanner?.subtitle?.ifBlank { heroMovie?.overview.orEmpty() }
-                        ?: heroMovie?.overview.orEmpty().ifBlank { "Stream curated cinema and trending series." },
-                    imageUrl = heroBanner?.imageUrl?.ifBlank { heroMovie?.backdropUrl.orEmpty() }
-                        ?: heroMovie?.backdropUrl.orEmpty(),
-                    rating = heroMovie?.rating ?: 8.5,
-                    onWatchClick = {
-                        if (heroBanner?.mediaType == "tv") {
-                            val tv = firestoreTv.find { it.id == heroBanner.targetId }
-                            if (tv != null) onOpenTv(tv)
-                        } else if (heroMovie != null) {
-                            onOpenMovie(heroMovie)
-                        }
-                    },
-                    onDetailsClick = {
-                        if (heroBanner?.mediaType == "tv") {
-                            val tv = firestoreTv.find { it.id == heroBanner.targetId }
-                            if (tv != null) onOpenTv(tv)
-                        } else if (heroMovie != null) {
-                            onOpenMovie(heroMovie)
-                        }
-                    },
-                )
-            }
-        }
-
-        if (allGenres.isNotEmpty()) {
-            item {
-                Column(modifier = Modifier.padding(top = 16.dp)) {
-                    Text(
-                        text = "Categories & Genres",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = CinetraColors.Chalk,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(categories, key = { "cat_${it.id}" }) { cat ->
-                            StatusPill(label = cat.name, color = CinetraColors.CrimsonBright)
-                        }
-                        items(allGenres, key = { "genre_$it" }) { genre ->
-                            val selected = selectedGenre.equals(genre, ignoreCase = true)
-                            FilterChip(
-                                selected = selected,
-                                onClick = { viewModel.setGenreFilter(genre) },
-                                label = { Text(genre) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CinetraColors.Crimson,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = CinetraColors.GlassSurface,
-                                    labelColor = CinetraColors.Chalk,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        val sectionKeys = settings.sectionOrder.ifEmpty {
-            listOf("trending", "popular_movies", "latest", "popular_tv", "top_rated", "recommended")
-        }
+        // Ordered Sections: 1. Hero, 2. Categories/Genres, 3. Latest, 4. Popular, 5. OTT, 6. Top 10 Movies, 7. Top 10 Series, 8. Language, 9. Upcoming
+        val effectiveSettings = settings.normalized()
+        val sectionKeys = effectiveSettings.sectionOrder
 
         sectionKeys.forEach { sectionKey ->
             when (sectionKey) {
-                "trending" -> if (settings.trendingEnabled) {
-                    val items = filterMovies((firestoreMovies.filter { it.trending } + tmdbTrendingMovies).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_trending") {
-                            MovieRowSection(
-                                title = "Trending Now",
-                                movies = items,
-                                badgeLabel = "HOT",
+                // Section 1: Hero Banner (always position 1, keeps place with loading placeholder)
+                "hero" -> if (effectiveSettings.heroEnabled) {
+                    item(key = "sec_hero") {
+                        val heroCollection = remember(
+                            firestoreMovies,
+                            tmdbTrendingMovies,
+                            tmdbPopularMovies,
+                            tmdbLatestMovies,
+                            tmdbTopRatedMovies,
+                            unreleasedUpcomingTmdbIds,
+                            today,
+                        ) {
+                            val adminReleased = firestoreMovies
+                                .filter { ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
+                                .sortedByDescending { it.featured }
+                            val tmdbReleased = (tmdbTrendingMovies + tmdbPopularMovies + tmdbLatestMovies + tmdbTopRatedMovies)
+                                .filter { ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
+                            (adminReleased + tmdbReleased)
+                                .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+                        }
+                        HeroMovieBanner(
+                            movies = heroCollection,
+                            unreleasedUpcomingTmdbIds = unreleasedUpcomingTmdbIds,
+                            onWatchClick = { movie -> onOpenMovie(movie) },
+                            onDetailsClick = { movie -> onOpenMovie(movie) },
+                        )
+                    }
+                }
+
+                // Section 2: Categories & Genres (dark frosted-glass rounded square tiles)
+                "categories" -> {
+                    item(key = "sec_categories") {
+                        Column(modifier = Modifier.padding(top = 20.dp)) {
+                            HomeSectionHeader(
+                                title = "Categories & Genres",
                                 onSeeAll = onOpenMoviesTab,
-                                onOpenMovie = onOpenMovie,
                             )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (categories.isNotEmpty()) {
+                                    items(categories, key = { "cat_${it.id}" }) { cat ->
+                                        StatusPill(label = cat.name, color = palette.accent)
+                                    }
+                                }
+                                items(STATIC_GENRES, key = { "genre_${it.id}" }) { genre ->
+                                    val isSelected = selectedGenre.equals(genre.name, ignoreCase = true)
+                                    GenreSquareGlassTile(
+                                        label = genre.name,
+                                        icon = genreIconFor(genre.name),
+                                        selected = isSelected,
+                                        onClick = {
+                                            viewModel.setGenreFilter(genre.name)
+                                            onOpenMoviesTab()
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                "popular_movies" -> {
-                    val items = filterMovies((firestoreMovies + tmdbPopularMovies).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_popular_movies") {
-                            MovieRowSection(
-                                title = "Popular Movies",
-                                movies = items,
-                                badgeLabel = null,
-                                onSeeAll = onOpenMoviesTab,
-                                onOpenMovie = onOpenMovie,
-                            )
-                        }
-                    }
-                }
-
-                "latest" -> if (settings.latestEnabled) {
-                    val items = filterMovies((firestoreMovies.filter { it.latest } + tmdbLatestMovies).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_latest") {
+                // Section 3: Latest Releases (released titles only, newest first, with separate TV subsection)
+                "latest" -> if (effectiveSettings.latestEnabled) {
+                    val latestReleasedMovies = filterMovies(
+                        (firestoreMovies.filter { it.latest && ReleaseEligibilityGate.isReleased(it.releaseDate, today) } + tmdbLatestMovies)
+                            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+                            .sortedByDescending { it.releaseDate }
+                    )
+                    val latestReleasedTv = filterTv(
+                        (firestoreTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) } + tmdbPopularTv)
+                            .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: tv.id }
+                            .sortedByDescending { it.firstAirDate }
+                    )
+                    if (latestReleasedMovies.isNotEmpty()) {
+                        item(key = "sec_latest_movies") {
                             MovieRowSection(
                                 title = "Latest Releases",
-                                movies = items,
+                                movies = latestReleasedMovies,
                                 badgeLabel = "NEW",
                                 onSeeAll = onOpenMoviesTab,
                                 onOpenMovie = onOpenMovie,
                             )
                         }
                     }
-                }
-
-                "popular_tv" -> if (settings.popularTvEnabled) {
-                    val items = filterTv((firestoreTv + tmdbPopularTv).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_popular_tv") {
+                    if (latestReleasedTv.isNotEmpty()) {
+                        item(key = "sec_latest_tv") {
                             TvRowSection(
-                                title = "Popular TV Series",
-                                seriesList = items,
+                                title = "Latest TV Series",
+                                seriesList = latestReleasedTv,
                                 onSeeAll = onOpenTvTab,
                                 onOpenTv = onOpenTv,
                             )
@@ -364,14 +443,158 @@ fun HomeScreen(
                     }
                 }
 
-                "top_rated" -> if (settings.topRatedEnabled) {
-                    val items = filterMovies((firestoreMovies.sortedByDescending { it.rating } + tmdbTopRatedMovies).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_top_rated") {
+                // Section 4: Popular Movies and Popular TV Series as two separate labelled collections
+                "popular_movies_series", "trending", "popular_movies", "popular_tv" -> if (effectiveSettings.trendingEnabled) {
+                    val popularMovies = filterMovies(
+                        (firestoreMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) } + tmdbPopularMovies)
+                            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+                    )
+                    val popularTv = filterTv(
+                        (firestoreTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) } + tmdbPopularTv)
+                            .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: tv.id }
+                    )
+                    if (popularMovies.isNotEmpty()) {
+                        item(key = "sec_popular_movies") {
                             MovieRowSection(
-                                title = "Top Rated Movies",
-                                movies = items,
-                                badgeLabel = "TOP",
+                                title = "Popular Movies",
+                                movies = popularMovies,
+                                badgeLabel = "HOT",
+                                onSeeAll = onOpenMoviesTab,
+                                onOpenMovie = onOpenMovie,
+                            )
+                        }
+                    }
+                    if (popularTv.isNotEmpty()) {
+                        item(key = "sec_popular_tv_series") {
+                            TvRowSection(
+                                title = "Popular TV Series",
+                                seriesList = popularTv,
+                                onSeeAll = onOpenTvTab,
+                                onOpenTv = onOpenTv,
+                            )
+                        }
+                    }
+                }
+
+                // Section 5: Trending on OTT (TMDB watch-provider availability + Admin curation across 9 platforms)
+                "ott_trending" -> if (effectiveSettings.ottTrendingEnabled) {
+                    val activePlatform = OttPlatform.fromKey(selectedOttPlatform) ?: OttPlatform.NETFLIX
+                    val adminOttMovies = filterMovies(
+                        firestoreMovies.filter {
+                            it.ottPlatform.equals(activePlatform.key, ignoreCase = true) &&
+                                ReleaseEligibilityGate.isReleased(it.releaseDate, today)
+                        }
+                    )
+                    val adminOttTv = filterTv(
+                        firestoreTv.filter {
+                            it.ottPlatform.equals(activePlatform.key, ignoreCase = true) &&
+                                ReleaseEligibilityGate.isReleased(it.firstAirDate, today)
+                        }
+                    )
+                    val rawTmdbOttMovies = tmdb.ottMoviesByPlatform[activePlatform.key] ?: when (activePlatform.key) {
+                        OttPlatform.NETFLIX.key -> tmdb.netflixMovies
+                        OttPlatform.PRIME.key -> tmdb.primeMovies
+                        OttPlatform.DISNEY.key -> tmdb.disneyMovies
+                        else -> emptyList()
+                    }
+                    val tmdbOttMovies = filterMovies(
+                        rawTmdbOttMovies
+                            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                            .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+                    )
+                    val tmdbOttTv = filterTv(
+                        tmdb.ottTvByPlatform[activePlatform.key].orEmpty()
+                            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                            .map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    )
+
+                    val mergedOttMovies = (adminOttMovies + tmdbOttMovies)
+                        .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+                    val mergedOttTv = (adminOttTv + tmdbOttTv)
+                        .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: tv.id }
+
+                    val ottItems: List<OttMediaEntry> = buildList {
+                        val maxCount = maxOf(mergedOttMovies.size, mergedOttTv.size)
+                        for (i in 0 until maxCount) {
+                            mergedOttMovies.getOrNull(i)?.let { add(OttMediaEntry.MovieItem(it)) }
+                            mergedOttTv.getOrNull(i)?.let { add(OttMediaEntry.TvItem(it)) }
+                        }
+                    }
+
+                    item(key = "sec_ott_trending") {
+                        Column(modifier = Modifier.padding(top = 22.dp)) {
+                            HomeSectionHeader(
+                                title = "Trending on OTT",
+                                subtitle = "Popular streaming provider availability • Curated for Cinetra",
+                                onSeeAll = onOpenMoviesTab,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(OttPlatform.all, key = { it.key }) { platform ->
+                                    OttPlatformGlassTile(
+                                        platformKey = platform.key,
+                                        selected = activePlatform.key == platform.key,
+                                        onClick = { selectedOttPlatform = platform.key },
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            if (ottItems.isNotEmpty()) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(ottItems, key = { "ott_${activePlatform.key}_${it.uniqueKey}" }) { entry ->
+                                        when (entry) {
+                                            is OttMediaEntry.MovieItem -> {
+                                                PosterCard(
+                                                    title = entry.movie.title,
+                                                    posterUrl = entry.movie.posterUrl,
+                                                    rating = entry.movie.rating,
+                                                    badgeLabel = activePlatform.badgeLabel,
+                                                    year = entry.movie.releaseDate.take(4).ifBlank { null },
+                                                    onClick = { onOpenMovie(entry.movie) },
+                                                )
+                                            }
+                                            is OttMediaEntry.TvItem -> {
+                                                PosterCard(
+                                                    title = entry.series.title,
+                                                    posterUrl = entry.series.posterUrl,
+                                                    rating = entry.series.rating,
+                                                    badgeLabel = activePlatform.badgeLabel,
+                                                    year = entry.series.firstAirDate.take(4).ifBlank { null },
+                                                    onClick = { onOpenTv(entry.series) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (!tmdb.isLoading) {
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    EmptyStateView(
+                                        title = "No ${activePlatform.displayName} Titles",
+                                        subtitle = "No available titles found on ${activePlatform.displayName} for your region or filter.",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 6: Top 10 Movies (numbered 1–10, oversized ranking numbers, admin-curated taking precedence)
+                "top_10_movies", "top_rated" -> if (effectiveSettings.top10MoviesEnabled) {
+                    val adminTop10 = firestoreMovies.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.sortedBy { it.top10Rank }
+                    val sourceFallback = (tmdbTopRatedMovies + tmdbTrendingMovies).filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.distinctBy { it.id }
+                    val top10Items = (adminTop10 + sourceFallback).distinctBy { it.id }.take(10)
+                    if (top10Items.isNotEmpty()) {
+                        item(key = "sec_top_10_movies") {
+                            Top10RowSection(
+                                title = "Top 10 Movies Today",
+                                subtitle = "Top ranked cinema on Cinetra",
+                                movies = top10Items,
                                 onSeeAll = onOpenMoviesTab,
                                 onOpenMovie = onOpenMovie,
                             )
@@ -379,17 +602,147 @@ fun HomeScreen(
                     }
                 }
 
-                "recommended" -> if (settings.recommendedEnabled) {
-                    val items = filterMovies((firestoreMovies.filter { it.featured } + tmdbTopRatedMovies.reversed()).distinctBy { it.title })
-                    if (items.isNotEmpty()) {
-                        item(key = "sec_recommended") {
-                            MovieRowSection(
-                                title = "Recommended For You",
-                                movies = items,
-                                badgeLabel = null,
-                                onSeeAll = onOpenMoviesTab,
-                                onOpenMovie = onOpenMovie,
+                // Section 7: Top 10 Series (numbered 1–10, oversized ranking numbers)
+                "top_10_series", "recommended" -> if (effectiveSettings.top10TvEnabled) {
+                    val adminTop10Tv = firestoreTv.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.sortedBy { it.top10Rank }
+                    val sourceFallback = (tmdb.topRatedTv.map { viewModel.tmdbDtoToTv(it, genreMap) } + tmdbPopularTv).filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.distinctBy { it.id }
+                    val top10TvItems = (adminTop10Tv + sourceFallback).distinctBy { it.id }.take(10)
+                    if (top10TvItems.isNotEmpty()) {
+                        item(key = "sec_top_10_series") {
+                            Top10TvRowSection(
+                                title = "Top 10 TV Shows Today",
+                                subtitle = "Top ranked series on Cinetra",
+                                seriesList = top10TvItems,
+                                onSeeAll = onOpenTvTab,
+                                onOpenTv = onOpenTv,
                             )
+                        }
+                    }
+                }
+
+                // Section 8: Browse by Language (Bengali, Hindi, English, Tamil, Telugu, Malayalam, Kannada, Korean, Japanese, Spanish, French, Chinese, Arabic)
+                "browse_language" -> if (effectiveSettings.languageBrowseEnabled) {
+                    val langMovies = rawLangMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+                    val langTv = rawLangTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    val combinedLangItems = (langMovies + langTv.map { tv ->
+                        Movie(
+                            id = tv.id,
+                            tmdbId = tv.tmdbId,
+                            title = tv.title,
+                            overview = tv.overview,
+                            posterUrl = tv.posterUrl,
+                            backdropUrl = tv.backdropUrl,
+                            rating = tv.rating,
+                            releaseDate = tv.firstAirDate,
+                            genres = tv.genres,
+                            published = true,
+                        )
+                    }).distinctBy { it.title }
+
+                    item(key = "sec_browse_language") {
+                        Column(modifier = Modifier.padding(top = 22.dp)) {
+                            HomeSectionHeader(
+                                title = "Browse by Language",
+                                subtitle = "Explore cinema from across the globe",
+                                onSeeAll = onOpenMoviesTab,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(languageList, key = { it.first }) { (code, name) ->
+                                    val isSelected = selectedLanguage == code
+                                    GlassChip(
+                                        selected = isSelected,
+                                        onClick = { viewModel.setLanguageFilter(code) },
+                                        label = name,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (combinedLangItems.isNotEmpty()) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(combinedLangItems, key = { "lang_${selectedLanguage}_${it.id}" }) { movie ->
+                                        PosterCard(
+                                            title = movie.title,
+                                            posterUrl = movie.posterUrl,
+                                            rating = movie.rating,
+                                            badgeLabel = selectedLanguage.uppercase(),
+                                            year = movie.releaseDate.take(4).ifBlank { null },
+                                            onClick = { onOpenMovie(movie) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 9: Upcoming Movies & Series (chronological, release dates shown; includes Admin unreleased titles)
+                "upcoming" -> if (effectiveSettings.upcomingEnabled) {
+                    val adminUpcomingMovies = firestoreMovies.filter { ReleaseEligibilityGate.isUpcoming(it.releaseDate, today) }
+                    val adminUpcomingTv = firestoreTv.filter { ReleaseEligibilityGate.isUpcoming(it.firstAirDate, today) }
+                    val upM = tmdb.upcomingMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+                    val upT = tmdb.upcomingTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    val upcomingEntries = (
+                        (adminUpcomingMovies + upM).filter { ReleaseEligibilityGate.isUpcoming(it.releaseDate, today) }
+                            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+                            .map { OttMediaEntry.MovieItem(it) } +
+                            (adminUpcomingTv + upT).filter { ReleaseEligibilityGate.isUpcoming(it.firstAirDate, today) }
+                                .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: tv.id }
+                                .map { OttMediaEntry.TvItem(it) }
+                        ).sortedBy { entry ->
+                            when (entry) {
+                                is OttMediaEntry.MovieItem -> entry.movie.releaseDate.ifBlank { "9999-99-99" }
+                                is OttMediaEntry.TvItem -> entry.series.firstAirDate.ifBlank { "9999-99-99" }
+                            }
+                        }
+
+                    if (upcomingEntries.isNotEmpty()) {
+                        item(key = "sec_upcoming") {
+                            Column(modifier = Modifier.padding(top = 22.dp)) {
+                                HomeSectionHeader(
+                                    title = "Upcoming Movies & Series",
+                                    subtitle = "Coming soon to theaters & streaming • Chronological order",
+                                    onSeeAll = onOpenMoviesTab,
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(upcomingEntries, key = { "up_${it.uniqueKey}" }) { entry ->
+                                        when (entry) {
+                                            is OttMediaEntry.MovieItem -> {
+                                                val displayBadge = entry.movie.releaseDate.take(10).ifBlank { "COMING SOON" }
+                                                PosterCard(
+                                                    title = entry.movie.title,
+                                                    posterUrl = entry.movie.posterUrl,
+                                                    rating = entry.movie.rating,
+                                                    badgeLabel = displayBadge,
+                                                    year = entry.movie.releaseDate.take(4).ifBlank { null },
+                                                    onClick = { onOpenMovie(entry.movie) },
+                                                )
+                                            }
+                                            is OttMediaEntry.TvItem -> {
+                                                val displayBadge = entry.series.firstAirDate.take(10).ifBlank { "COMING SOON" }
+                                                PosterCard(
+                                                    title = entry.series.title,
+                                                    posterUrl = entry.series.posterUrl,
+                                                    rating = entry.series.rating,
+                                                    badgeLabel = displayBadge,
+                                                    year = entry.series.firstAirDate.take(4).ifBlank { null },
+                                                    onClick = { onOpenTv(entry.series) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -410,33 +763,397 @@ fun HomeScreen(
 }
 
 @Composable
+private fun HeroLoadingPlaceholder() {
+    val palette = CinetraTheme.palette
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "hero_shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.65f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "hero_shimmer_alpha",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(350.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(palette.glassSurface)
+            .border(1.2.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(24.dp))
+            .testTag("hero_loading_placeholder"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = alpha * 0.14f),
+                            Color(0xF208080A),
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(bottom = 24.dp, start = 18.dp, end = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(100.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.accent.copy(alpha = alpha))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.60f)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = alpha * 0.4f))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = alpha * 0.25f))
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.accent.copy(alpha = alpha * 0.75f))
+                )
+                Box(
+                    modifier = Modifier
+                        .width(100.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, Color.White.copy(alpha = alpha * 0.35f), RoundedCornerShape(14.dp))
+                )
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
 private fun HeroMovieBanner(
-    title: String,
-    subtitle: String,
-    imageUrl: String,
-    rating: Double,
+    movies: List<Movie>,
+    unreleasedUpcomingTmdbIds: Set<Long> = emptySet(),
+    onWatchClick: (Movie) -> Unit,
+    onDetailsClick: (Movie) -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val today = remember { java.time.LocalDate.now() }
+    // Strict RELEASE GATE: Filter out unreleased, upcoming, or TBA titles across ALL sources
+    val releasedMovies = remember(movies, unreleasedUpcomingTmdbIds, today) {
+        movies
+            .filter { ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
+            .filter { it.backdropUrl.isNotBlank() }
+            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
+            .take(10)
+    }
+
+    if (releasedMovies.isEmpty()) {
+        // Never fall back to unfiltered/unreleased items — keep position 1 with shimmer placeholder
+        HeroLoadingPlaceholder()
+        return
+    }
+
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { releasedMovies.size })
+    var isUserInteracting by remember { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    // Auto-slide timer: 6 seconds per slide, paused on interaction or when lifecycle is not resumed
+    androidx.compose.runtime.LaunchedEffect(pagerState.currentPage, isUserInteracting, releasedMovies.size) {
+        if (releasedMovies.size <= 1) return@LaunchedEffect
+        if (isUserInteracting) return@LaunchedEffect
+        kotlinx.coroutines.delay(6000L)
+        if (!isUserInteracting && lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            val next = (pagerState.currentPage + 1) % releasedMovies.size
+            runCatching { pagerState.animateScrollToPage(next) }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(340.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.2.dp, palette.accent.copy(alpha = 0.78f), RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(false)
+                        isUserInteracting = true
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            // Resume auto-slide after brief inactivity
+                            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                                kotlinx.coroutines.delay(8000L)
+                                isUserInteracting = false
+                            }
+                        } else {
+                            isUserInteracting = false
+                        }
+                    }
+                },
+        ) {
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val movie = releasedMovies[page]
+                HeroSlideContent(
+                    movie = movie,
+                    badge = "FEATURED",
+                    onWatchClick = { onWatchClick(movie) },
+                    onDetailsClick = { onDetailsClick(movie) },
+                )
+            }
+        }
+
+        // Small red/white page dots cleanly UNDER the hero card
+        if (releasedMovies.size > 1) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                releasedMovies.indices.forEach { index ->
+                    val selected = pagerState.currentPage == index
+                    val dotWidth by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = if (selected) 20.dp else 7.dp,
+                        animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+                        label = "dot_width",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .height(7.dp)
+                            .width(dotWidth)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (selected) palette.accent
+                                else if (palette.isDark) Color.White.copy(alpha = 0.45f) else palette.textMuted.copy(alpha = 0.45f)
+                            )
+                            .clickable {
+                                isUserInteracting = true
+                                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                                    pagerState.animateScrollToPage(index)
+                                    kotlinx.coroutines.delay(6000L)
+                                    isUserInteracting = false
+                                }
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroSlideContent(
+    movie: Movie,
+    badge: String,
     onWatchClick: () -> Unit,
     onDetailsClick: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
+    // Subtle Ken Burns slow zoom animation
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "ken_burns")
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.06f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(6000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "kb_scale",
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (movie.backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = movie.backdropUrl,
+                contentDescription = movie.title,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(scale),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Image(
+                painter = painterResource(id = SharedR.drawable.img_hero_fallback),
+                contentDescription = movie.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.45f),
+                            Color(0xF50A0608),
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(20.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.accent)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (palette.isDark) Color.White else palette.onAccent,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = palette.accentBright,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f", movie.rating),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+                if (movie.releaseDate.isNotBlank()) {
+                    Text(
+                        text = "• ${movie.releaseDate.take(4)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.84f),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = movie.title,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = movie.overview.ifBlank { "Stream curated cinema and trending masterpieces on Cinetra." },
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFD6D6E0),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onWatchClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = watchContentColor,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("hero_watch_button"),
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Watch Now", fontWeight = FontWeight.Bold, color = watchContentColor)
+                }
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x9E140B10))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onDetailsClick)
+                        .padding(horizontal = 18.dp)
+                        .testTag("hero_details_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Details", fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleHeroCard(
+    movie: Movie,
+    badge: String,
+    onWatchClick: () -> Unit,
+    onDetailsClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .height(340.dp)
             .clip(RoundedCornerShape(24.dp))
-            .border(1.dp, CinetraColors.GlassBorder, RoundedCornerShape(24.dp)),
+            .border(1.2.dp, palette.accent.copy(alpha = 0.78f), RoundedCornerShape(24.dp)),
     ) {
-        if (imageUrl.isNotBlank()) {
+        if (movie.backdropUrl.isNotBlank()) {
             AsyncImage(
-                model = imageUrl,
-                contentDescription = title,
+                model = movie.backdropUrl,
+                contentDescription = movie.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
         } else {
             Image(
                 painter = painterResource(id = SharedR.drawable.img_hero_fallback),
-                contentDescription = title,
+                contentDescription = movie.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -449,7 +1166,7 @@ private fun HeroMovieBanner(
                         colors = listOf(
                             Color.Transparent,
                             Color.Black.copy(alpha = 0.45f),
-                            CinetraColors.Obsidian.copy(alpha = 0.96f),
+                            Color(0xF50A0608),
                         )
                     )
                 )
@@ -457,71 +1174,413 @@ private fun HeroMovieBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(18.dp),
+                .padding(20.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StatusPill(label = "FEATURED", color = CinetraColors.Crimson)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.accent)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (palette.isDark) Color.White else palette.onAccent,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = CinetraColors.GoldStar,
+                        tint = palette.accentBright,
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = String.format(Locale.US, "%.1f", rating),
+                        text = String.format(Locale.US, "%.1f", movie.rating),
                         style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White,
+                    )
+                }
+                if (movie.releaseDate.isNotBlank()) {
+                    Text(
+                        text = "• ${movie.releaseDate.take(4)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.84f),
                     )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = CinetraColors.Chalk,
+                text = movie.title,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = subtitle,
+                text = movie.overview.ifBlank { "Stream curated cinema and trending masterpieces on Cinetra." },
                 style = MaterialTheme.typography.bodyMedium,
-                color = CinetraColors.Ash,
+                color = Color(0xFFD6D6E0),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(14.dp))
+            val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onWatchClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
-                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = watchContentColor,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("hero_watch_button"),
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Watch Now", color = Color.White)
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Watch Now", fontWeight = FontWeight.Bold, color = watchContentColor)
                 }
-                OutlinedButton(
-                    onClick = onDetailsClick,
-                    shape = RoundedCornerShape(12.dp),
+                Box(
                     modifier = Modifier
                         .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x9E140B10))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onDetailsClick)
+                        .padding(horizontal = 18.dp)
                         .testTag("hero_details_button"),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = CinetraColors.Chalk)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Details", color = CinetraColors.Chalk)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Details", fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    onSeeAll: (() -> Unit)? = null,
+) {
+    val palette = CinetraTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(if (subtitle.isNullOrBlank()) 20.dp else 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.accent),
+            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (onSeeAll != null) {
+            Text(
+                text = "See All ›",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.accentBright,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onSeeAll)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+private fun genreIconFor(name: String): ImageVector = when (name.lowercase(Locale.US)) {
+    "action" -> Icons.Outlined.LocalFireDepartment
+    "adventure" -> Icons.Outlined.Explore
+    "animation" -> Icons.Outlined.AutoAwesome
+    "comedy" -> Icons.Outlined.SentimentSatisfied
+    "crime" -> Icons.Outlined.Gavel
+    "documentary" -> Icons.Outlined.MenuBook
+    "drama" -> Icons.Outlined.Theaters
+    "family" -> Icons.Outlined.FamilyRestroom
+    "fantasy" -> Icons.Outlined.Bolt
+    "horror" -> Icons.Outlined.NightsStay
+    "mystery" -> Icons.Outlined.Psychology
+    "romance" -> Icons.Outlined.FavoriteBorder
+    "science fiction" -> Icons.Outlined.RocketLaunch
+    "thriller" -> Icons.Outlined.FlashOn
+    "war" -> Icons.Outlined.Shield
+    else -> Icons.Outlined.Theaters
+}
+
+@Composable
+private fun GenreSquareGlassTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val shape = RoundedCornerShape(18.dp)
+    val bgBrush = Brush.verticalGradient(
+        colors = if (selected) {
+            listOf(
+                palette.accent.copy(alpha = if (palette.isDark) 0.42f else 0.22f),
+                palette.accentDeep.copy(alpha = if (palette.isDark) 0.55f else 0.14f),
+            )
+        } else if (palette.isDark) {
+            listOf(Color(0x9E1C0E14), Color(0xBD0E070A))
+        } else {
+            listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.78f))
+        }
+    )
+    val borderColor = if (selected) palette.accentBright else palette.glassBorderAccent.copy(alpha = 0.42f)
+    Column(
+        modifier = Modifier
+            .size(88.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) palette.accentBright else if (palette.isDark) Color.White else palette.textPrimary,
+            modifier = Modifier.size(26.dp),
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private sealed interface OttMediaEntry {
+    val uniqueKey: String
+
+    data class MovieItem(val movie: Movie) : OttMediaEntry {
+        override val uniqueKey: String
+            get() = movie.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${movie.id}"
+    }
+
+    data class TvItem(val series: TvSeries) : OttMediaEntry {
+        override val uniqueKey: String
+            get() = series.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${series.id}"
+    }
+}
+
+@Composable
+private fun OttPlatformGlassTile(
+    platformKey: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val shape = RoundedCornerShape(18.dp)
+    val bgBrush = Brush.verticalGradient(
+        colors = if (selected) {
+            listOf(
+                palette.accent.copy(alpha = if (palette.isDark) 0.30f else 0.16f),
+                Color(if (palette.isDark) 0xCC12080D else 0xE6FFFFFF),
+            )
+        } else if (palette.isDark) {
+            listOf(Color(0xA6190C12), Color(0xBF0E070A))
+        } else {
+            listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.78f))
+        }
+    )
+    val borderColor = if (selected) palette.accent else palette.glassBorderAccent.copy(alpha = 0.45f)
+
+    Row(
+        modifier = Modifier
+            .width(168.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            when (platformKey) {
+                "netflix" -> Text(
+                    text = "NETFLIX",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    color = Color(0xFFE50914),
+                    maxLines = 1,
+                )
+                "prime" -> Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color(0xFF00A8E1), fontWeight = FontWeight.ExtraBold)) {
+                            append("prime ")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = if (palette.isDark) Color.White else palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        ) {
+                            append("video")
+                        }
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                )
+                "disney" -> Text(
+                    text = "Disney+",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                    ),
+                    color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+                    maxLines = 1,
+                )
+                "max" -> Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF002BE7),
+                                fontWeight = FontWeight.Black,
+                            )
+                        ) {
+                            append("max")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                            )
+                        ) {
+                            append(" • HBO")
+                        }
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                )
+                "apple_tv" -> Text(
+                    text = "Apple TV+",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = if (palette.isDark) Color.White else palette.textPrimary,
+                    maxLines = 1,
+                )
+                "hulu" -> Text(
+                    text = "hulu",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp,
+                    ),
+                    color = Color(0xFF1CE783),
+                    maxLines = 1,
+                )
+                "paramount" -> Text(
+                    text = "Paramount+",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                    ),
+                    color = if (palette.isDark) Color(0xFF4C9AFF) else Color(0xFF0064FF),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                "peacock" -> Text(
+                    text = "peacock",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.3.sp,
+                    ),
+                    color = if (palette.isDark) Color(0xFFFACC15) else Color(0xFFD97706),
+                    maxLines = 1,
+                )
+                "crunchyroll" -> Text(
+                    text = "Crunchyroll",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                    ),
+                    color = Color(0xFFF47521),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                else -> Text(
+                    text = OttPlatform.fromKey(platformKey)?.displayName ?: platformKey,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "Trending",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) palette.accentBright else palette.textSecondary,
+                maxLines = 1,
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = if (selected) palette.accentBright else palette.textSecondary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -534,24 +1593,7 @@ private fun MovieRowSection(
     onOpenMovie: (Movie) -> Unit,
 ) {
     Column(modifier = Modifier.padding(top = 22.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-            Text(
-                text = "See all",
-                style = MaterialTheme.typography.labelLarge,
-                color = CinetraColors.CrimsonBright,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onSeeAll)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
+        HomeSectionHeader(title = title, onSeeAll = onSeeAll)
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -563,6 +1605,7 @@ private fun MovieRowSection(
                     posterUrl = movie.posterUrl,
                     rating = movie.rating,
                     badgeLabel = badgeLabel,
+                    year = movie.releaseDate.take(4).ifBlank { null },
                     onClick = { onOpenMovie(movie) },
                 )
             }
@@ -578,24 +1621,7 @@ private fun TvRowSection(
     onOpenTv: (TvSeries) -> Unit,
 ) {
     Column(modifier = Modifier.padding(top = 22.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-            Text(
-                text = "See all",
-                style = MaterialTheme.typography.labelLarge,
-                color = CinetraColors.CrimsonBright,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onSeeAll)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
+        HomeSectionHeader(title = title, onSeeAll = onSeeAll)
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -607,8 +1633,150 @@ private fun TvRowSection(
                     posterUrl = series.posterUrl,
                     rating = series.rating,
                     badgeLabel = "TV",
+                    year = series.firstAirDate.take(4).ifBlank { null },
                     onClick = { onOpenTv(series) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Top10RowSection(
+    title: String,
+    subtitle: String? = null,
+    movies: List<Movie>,
+    onSeeAll: (() -> Unit)? = null,
+    onOpenMovie: (Movie) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 22.dp)) {
+        HomeSectionHeader(title = title, subtitle = subtitle, onSeeAll = onSeeAll)
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            itemsIndexed(movies.take(10), key = { index, m -> "${title}_${index}_${m.id}" }) { index, movie ->
+                Top10Card(
+                    rank = index + 1,
+                    title = movie.title,
+                    posterUrl = movie.posterUrl,
+                    rating = movie.rating,
+                    onClick = { onOpenMovie(movie) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Top10TvRowSection(
+    title: String,
+    subtitle: String? = null,
+    seriesList: List<TvSeries>,
+    onSeeAll: (() -> Unit)? = null,
+    onOpenTv: (TvSeries) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 22.dp)) {
+        HomeSectionHeader(title = title, subtitle = subtitle, onSeeAll = onSeeAll)
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            itemsIndexed(seriesList.take(10), key = { index, tv -> "${title}_${index}_${tv.id}" }) { index, series ->
+                Top10Card(
+                    rank = index + 1,
+                    title = series.title,
+                    posterUrl = series.posterUrl,
+                    rating = series.rating,
+                    onClick = { onOpenTv(series) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Top10Card(
+    rank: Int,
+    title: String,
+    posterUrl: String,
+    rating: Double,
+    onClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    Box(
+        modifier = Modifier
+            .width(172.dp)
+            .height(210.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = rank.toString(),
+            style = MaterialTheme.typography.displayLarge.copy(
+                fontSize = 86.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-4).sp,
+                color = palette.accentBright.copy(alpha = 0.90f),
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-4).dp, y = 14.dp),
+        )
+        Box(
+            modifier = Modifier
+                .width(132.dp)
+                .height(190.dp)
+                .align(Alignment.TopEnd)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp))
+                .background(palette.glassSurface),
+        ) {
+            if (posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = posterUrl,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = title,
+                        color = palette.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.70f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = palette.goldStar,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f", rating),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }
@@ -625,24 +1793,37 @@ fun MoviesScreen(
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
-    val combined = remember(firestoreMovies, tmdb.popularMovies, tmdb.topRatedMovies, genreMap, selectedGenre) {
+    val today = remember { java.time.LocalDate.now() }
+    val combined = remember(
+        firestoreMovies,
+        tmdb.popularMovies,
+        tmdb.topRatedMovies,
+        tmdb.moviesCatalogExtra,
+        genreMap,
+        selectedGenre,
+        today,
+    ) {
         val list = (firestoreMovies +
             tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
-            tmdb.topRatedMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-        ).distinctBy { it.title }
+            tmdb.topRatedMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
+            tmdb.moviesCatalogExtra.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+        )
+            .filter { m -> ReleaseEligibilityGate.isReleased(m.releaseDate, today) }
+            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
         if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
     }
 
+    val palette = CinetraTheme.palette
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .statusBarsPadding(),
     ) {
         Text(
             text = "Movies",
             style = MaterialTheme.typography.headlineMedium,
-            color = CinetraColors.Chalk,
+            color = palette.textPrimary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
         LazyRow(
@@ -650,21 +1831,15 @@ fun MoviesScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(tmdb.genres.take(12), key = { it.id }) { g ->
-                FilterChip(
+                GlassChip(
                     selected = selectedGenre.equals(g.name, true),
                     onClick = { viewModel.setGenreFilter(g.name) },
-                    label = { Text(g.name) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CinetraColors.Crimson,
-                        selectedLabelColor = Color.White,
-                        containerColor = CinetraColors.GlassSurface,
-                        labelColor = CinetraColors.Chalk,
-                    ),
+                    label = g.name,
                 )
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        if (combined.isEmpty()) {
+        if (combined.isEmpty() && !tmdb.isLoadingMoreMovies) {
             Box(modifier = Modifier.padding(16.dp)) {
                 EmptyStateView(
                     title = "No Movies Found",
@@ -678,13 +1853,30 @@ fun MoviesScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(combined, key = { it.id }) { movie ->
+                items(
+                    items = combined,
+                    key = { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" },
+                ) { movie ->
                     PosterCard(
                         title = movie.title,
                         posterUrl = movie.posterUrl,
                         rating = movie.rating,
+                        year = movie.releaseDate.take(4).ifBlank { null },
                         onClick = { onOpenMovie(movie) },
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item(
+                    key = "movies_load_more_footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    CatalogLoadMoreFooter(
+                        isLoading = tmdb.isLoadingMoreMovies,
+                        hasMore = tmdb.hasMoreMovies,
+                        currentPage = tmdb.moviesPage,
+                        errorMessage = tmdb.moviesLoadMoreError,
+                        onLoadMore = viewModel::loadMoreMovies,
+                        testTag = "movies_load_more_button",
                     )
                 }
             }
@@ -703,21 +1895,35 @@ fun TvShowsScreen(
 
     val firestoreTv = (tvState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
-    val combined = remember(firestoreTv, tmdb.popularTv, genreMap, selectedGenre) {
-        val list = (firestoreTv + tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) }).distinctBy { it.title }
+    val today = remember { java.time.LocalDate.now() }
+    val combined = remember(
+        firestoreTv,
+        tmdb.popularTv,
+        tmdb.tvCatalogExtra,
+        genreMap,
+        selectedGenre,
+        today,
+    ) {
+        val list = (firestoreTv +
+            tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) } +
+            tmdb.tvCatalogExtra.map { viewModel.tmdbDtoToTv(it, genreMap) }
+        )
+            .filter { tv -> ReleaseEligibilityGate.isReleased(tv.firstAirDate, today) }
+            .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
         if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
     }
 
+    val palette = CinetraTheme.palette
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .statusBarsPadding(),
     ) {
         Text(
             text = "TV Shows",
             style = MaterialTheme.typography.headlineMedium,
-            color = CinetraColors.Chalk,
+            color = palette.textPrimary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
         LazyRow(
@@ -725,21 +1931,15 @@ fun TvShowsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(tmdb.genres.take(12), key = { it.id }) { g ->
-                FilterChip(
+                GlassChip(
                     selected = selectedGenre.equals(g.name, true),
                     onClick = { viewModel.setGenreFilter(g.name) },
-                    label = { Text(g.name) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CinetraColors.Crimson,
-                        selectedLabelColor = Color.White,
-                        containerColor = CinetraColors.GlassSurface,
-                        labelColor = CinetraColors.Chalk,
-                    ),
+                    label = g.name,
                 )
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        if (combined.isEmpty()) {
+        if (combined.isEmpty() && !tmdb.isLoadingMoreTv) {
             Box(modifier = Modifier.padding(16.dp)) {
                 EmptyStateView(
                     title = "No TV Series Found",
@@ -753,17 +1953,115 @@ fun TvShowsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(combined, key = { it.id }) { series ->
+                items(
+                    items = combined,
+                    key = { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" },
+                ) { series ->
                     PosterCard(
                         title = series.title,
                         posterUrl = series.posterUrl,
                         rating = series.rating,
                         badgeLabel = "TV",
+                        year = series.firstAirDate.take(4).ifBlank { null },
                         onClick = { onOpenTv(series) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                item(
+                    key = "tv_load_more_footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    CatalogLoadMoreFooter(
+                        isLoading = tmdb.isLoadingMoreTv,
+                        hasMore = tmdb.hasMoreTv,
+                        currentPage = tmdb.tvPage,
+                        errorMessage = tmdb.tvLoadMoreError,
+                        onLoadMore = viewModel::loadMoreTv,
+                        testTag = "tv_load_more_button",
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CatalogLoadMoreFooter(
+    isLoading: Boolean,
+    hasMore: Boolean,
+    currentPage: Int,
+    errorMessage: String?,
+    onLoadMore: () -> Unit,
+    testTag: String,
+) {
+    val palette = CinetraTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = "$errorMessage Tap More to retry.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.accentBright,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (hasMore || isLoading) {
+            val shape = RoundedCornerShape(16.dp)
+            val buttonBrush = Brush.verticalGradient(
+                colors = listOf(
+                    palette.accent.copy(alpha = if (palette.isDark) 0.34f else 0.18f),
+                    palette.accentDeep.copy(alpha = if (palette.isDark) 0.50f else 0.12f),
+                )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clip(shape)
+                    .background(buttonBrush)
+                    .border(1.2.dp, palette.accent.copy(alpha = if (isLoading) 0.45f else 0.85f), shape)
+                    .clickable(enabled = !isLoading, onClick = onLoadMore)
+                    .testTag(testTag),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accentBright,
+                        )
+                        Text(
+                            text = "Loading more...",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "More",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentBright,
+                    )
+                }
+            }
+        } else if (currentPage > 1) {
+            Text(
+                text = "No more titles",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
         }
     }
 }
@@ -773,6 +2071,7 @@ fun SearchScreen(
     viewModel: MainViewModel,
     onOpenMovie: (Movie) -> Unit,
     onOpenTv: (TvSeries) -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val tmdbResults by viewModel.tmdbSearchResults.collectAsStateWithLifecycle()
@@ -814,66 +2113,68 @@ fun SearchScreen(
         }
     }
 
+    val palette = CinetraTheme.palette
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
-        Text(
-            text = "Search",
-            style = MaterialTheme.typography.headlineMedium,
-            color = CinetraColors.Chalk,
-            modifier = Modifier.padding(vertical = 12.dp),
-        )
-        OutlinedTextField(
-            value = query,
-            onValueChange = viewModel::updateSearchQuery,
-            placeholder = { Text("Search movies, TV series, titles...", color = CinetraColors.Ash) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CinetraColors.CrimsonBright) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = CinetraColors.Crimson,
-                unfocusedBorderColor = CinetraColors.GlassBorder,
-                focusedContainerColor = CinetraColors.GlassSurface,
-                unfocusedContainerColor = CinetraColors.GlassSurface,
-                focusedTextColor = CinetraColors.Chalk,
-                unfocusedTextColor = CinetraColors.Chalk,
-            ),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("search_input"),
+                .padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Search",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary,
+            )
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(palette.glassSurface)
+                        .border(1.dp, palette.glassBorder, CircleShape),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Search",
+                        tint = palette.textPrimary,
+                    )
+                }
+            }
+        }
+        GlassSearchBar(
+            query = query,
+            onQueryChange = viewModel::updateSearchQuery,
+            onClear = { viewModel.updateSearchQuery("") },
+            placeholder = "Search movies, TV series, titles...",
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "search_input",
         )
         Spacer(modifier = Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("All", "Movies", "TV Shows").forEach { type ->
-                FilterChip(
+                GlassChip(
                     selected = filterType == type,
                     onClick = { filterType = type },
-                    label = { Text(type) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CinetraColors.Crimson,
-                        selectedLabelColor = Color.White,
-                        containerColor = CinetraColors.GlassSurface,
-                        labelColor = CinetraColors.Chalk,
-                    ),
+                    label = type,
                 )
             }
         }
+        Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(tmdb.genres.take(10), key = { it.id }) { g ->
-                FilterChip(
+                GlassChip(
                     selected = genreFilter.equals(g.name, true),
                     onClick = { genreFilter = if (genreFilter == g.name) null else g.name },
-                    label = { Text(g.name) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CinetraColors.CrimsonDeep,
-                        selectedLabelColor = Color.White,
-                        containerColor = CinetraColors.Charcoal,
-                        labelColor = CinetraColors.Ash,
-                    ),
+                    label = g.name,
                 )
             }
         }
@@ -896,6 +2197,7 @@ fun SearchScreen(
                         title = movie.title,
                         posterUrl = movie.posterUrl,
                         rating = movie.rating,
+                        year = movie.releaseDate.take(4).ifBlank { null },
                         onClick = { onOpenMovie(movie) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -906,6 +2208,7 @@ fun SearchScreen(
                         posterUrl = tv.posterUrl,
                         rating = tv.rating,
                         badgeLabel = "TV",
+                        year = tv.firstAirDate.take(4).ifBlank { null },
                         onClick = { onOpenTv(tv) },
                         modifier = Modifier.fillMaxWidth(),
                     )

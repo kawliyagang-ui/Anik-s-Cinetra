@@ -97,8 +97,8 @@ class CinetraMainRepository(private val db: FirebaseFirestore) {
         db.collection("app_settings").document("global")
             .snapshots()
             .map { snap ->
-                snap.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: AppSettings()
+                (snap.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: AppSettings()).normalized()
             }
             .catch { error ->
                 handleFlowError(error, OperationType.GET, "app_settings/global")

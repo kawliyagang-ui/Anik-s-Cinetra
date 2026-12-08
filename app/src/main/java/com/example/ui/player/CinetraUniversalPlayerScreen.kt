@@ -74,13 +74,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -124,7 +121,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
+import com.cinetra.shared.ui.GlassButton
 import com.example.player.DecoderPreference
 import com.example.player.PlaybackEngineType
 import com.example.player.PlayerSettingsState
@@ -134,6 +132,7 @@ import com.example.player.UniversalPlaybackItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.videolan.libvlc.util.VLCVideoLayout
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -161,6 +160,8 @@ fun CinetraUniversalPlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
 
     val controller = remember(context) {
         UnifiedVideoController(
@@ -254,9 +255,11 @@ fun CinetraUniversalPlayerScreen(
         }
         onDispose {
             insets?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            activity?.window?.attributes = activity?.window?.attributes?.apply {
-                screenBrightness = -1f
+            activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                act.window?.attributes = act.window?.attributes?.apply {
+                    screenBrightness = -1f
+                }
             }
         }
     }
@@ -444,12 +447,12 @@ fun CinetraUniversalPlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC101016))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                    .background(Color(0xCC160A10))
+                    .border(1.dp, hudAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 CircularProgressIndicator(
-                    color = CinetraColors.CrimsonBright,
+                    color = hudAccent,
                     strokeWidth = 2.5.dp,
                     modifier = Modifier.size(20.dp),
                 )
@@ -478,26 +481,26 @@ fun CinetraUniversalPlayerScreen(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xD9101016))
-                    .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .background(Color(0xD9160A10))
+                    .border(1.dp, hudAccent.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
                     .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(CinetraColors.CrimsonBright),
+                        .background(hudAccent),
                 )
                 Text(
                     text = bannerMsg.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = CinetraColors.Chalk,
+                    color = Color(0xFFF5F5F7),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 TextButton(onClick = controller::dismissBanner) {
-                    Text("OK", color = CinetraColors.CrimsonBright, fontWeight = FontWeight.SemiBold)
+                    Text("OK", color = hudAccent, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -520,8 +523,16 @@ fun CinetraUniversalPlayerScreen(
                     modifier = Modifier
                         .widthIn(max = 440.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xF0121218))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                if (palette.isDark) {
+                                    listOf(Color(0xF21E0E16), Color(0xF510080D))
+                                } else {
+                                    listOf(Color(0xFAFFFFFF), Color(0xF2FFF5F7))
+                                }
+                            )
+                        )
+                        .border(1.dp, palette.glassBorderAccent, RoundedCornerShape(24.dp))
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -530,27 +541,27 @@ fun CinetraUniversalPlayerScreen(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(CinetraColors.Crimson.copy(alpha = 0.16f))
-                            .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.4f), CircleShape),
+                            .background(palette.accent.copy(alpha = 0.16f))
+                            .border(1.dp, palette.accentBright.copy(alpha = 0.4f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Default.ErrorOutline,
                             contentDescription = "Playback Error",
-                            tint = CinetraColors.CrimsonBright,
+                            tint = palette.accentBright,
                             modifier = Modifier.size(28.dp),
                         )
                     }
                     Text(
                         text = errTitle,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         text = uiState.fatalErrorDetail.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = CinetraColors.Ash,
+                        color = palette.textSecondary,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -558,24 +569,25 @@ fun CinetraUniversalPlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        OutlinedButton(
+                        GlassButton(
                             onClick = { controller.switchEngineManual(uiState.activeEngine) },
+                            accentGlow = false,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(46.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Chalk, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Retry", color = CinetraColors.Chalk)
+                            Text("Retry", color = palette.textPrimary)
                         }
-                        Button(
+                        GlassButton(
                             onClick = { controller.switchEngineManual(altEngine, DecoderPreference.SOFTWARE) },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                            accentGlow = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1.35f).height(46.dp),
+                            modifier = Modifier.weight(1.35f).defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text(
                                 text = "Try ${altEngine.displayName} (SW)",
-                                color = Color.White,
+                                color = if (palette.isDark) Color.White else palette.onAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -588,7 +600,7 @@ fun CinetraUniversalPlayerScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Exit Player", color = CinetraColors.Ash)
+                        Text("Exit Player", color = palette.textSecondary)
                     }
                 }
             }
@@ -608,8 +620,8 @@ fun CinetraUniversalPlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC101016))
-                    .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                    .background(Color(0xCC160A10))
+                    .border(1.dp, hudAccent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
                     .clickable {
                         isLocked = false
                         controlsVisible = true
@@ -621,7 +633,7 @@ fun CinetraUniversalPlayerScreen(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Unlock Controls",
-                    tint = CinetraColors.CrimsonBright,
+                    tint = hudAccent,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
@@ -696,8 +708,8 @@ fun CinetraUniversalPlayerScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x88121218))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .background(Color(0x99160A10))
+                                .border(1.dp, hudAccent.copy(alpha = 0.40f), CircleShape)
                                 .testTag("universal_player_back"),
                         ) {
                             Icon(
@@ -738,17 +750,18 @@ fun CinetraUniversalPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x88121218))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                            .background(Color(0x99160A10))
+                            .border(1.dp, hudAccent.copy(alpha = 0.40f), RoundedCornerShape(999.dp))
                             .padding(start = 10.dp, end = 2.dp),
                     ) {
                         val isVlc = uiState.activeEngine == PlaybackEngineType.LIBVLC
+                        val vlcBadgeColor = Color(0xFFF59E0B)
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
-                                    if (isVlc) CinetraColors.Amber.copy(alpha = 0.18f)
-                                    else CinetraColors.Crimson.copy(alpha = 0.22f)
+                                    if (isVlc) vlcBadgeColor.copy(alpha = 0.18f)
+                                    else palette.accent.copy(alpha = 0.22f)
                                 )
                                 .clickable {
                                     controller.endTemporarySpeed()
@@ -760,7 +773,7 @@ fun CinetraUniversalPlayerScreen(
                                 text = if (isVlc) "VLC" else "EXO",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isVlc) CinetraColors.Amber else CinetraColors.CrimsonBright,
+                                color = if (isVlc) vlcBadgeColor else hudAccent,
                             )
                         }
 
@@ -772,7 +785,7 @@ fun CinetraUniversalPlayerScreen(
                                         activity.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
                                     }
                                 },
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.PictureInPictureAlt,
@@ -788,7 +801,7 @@ fun CinetraUniversalPlayerScreen(
                                 controller.endTemporarySpeed()
                                 activeDialog = ActivePlayerDialog.SETTINGS
                             },
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
@@ -874,12 +887,12 @@ fun CinetraUniversalPlayerScreen(
                             Text(
                                 text = formatDurationMs(scrubPositionMs),
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = CinetraColors.CrimsonBright,
+                                color = hudAccent,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xD9101016))
-                                    .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    .background(Color(0xD9160A10))
+                                    .border(1.dp, hudAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                                     .padding(horizontal = 10.dp, vertical = 3.dp),
                             )
                         }
@@ -892,10 +905,11 @@ fun CinetraUniversalPlayerScreen(
                                 Text(
                                     text = "${sleepTimerMinutes}m",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CinetraColors.CrimsonBright,
+                                    color = hudAccent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x99121218))
+                                        .background(Color(0x99160A10))
+                                        .border(1.dp, hudAccent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
@@ -905,9 +919,10 @@ fun CinetraUniversalPlayerScreen(
                                     isLandscape = !isLandscape
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x66121218)),
+                                    .background(Color(0x99160A10))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
                             ) {
                                 Icon(
                                     imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -950,8 +965,12 @@ fun CinetraUniversalPlayerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0x9E101016))
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xB81C0C14), Color(0xCC10080D))
+                                    )
+                                )
+                                .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1009,22 +1028,23 @@ fun CinetraUniversalPlayerScreen(
                         }
 
                         if (nextPlaylistItem != null) {
-                            Button(
+                            GlassButton(
                                 onClick = {
                                     controller.endTemporarySpeed()
                                     controller.persistProgressNow()
                                     onSelectNextItem(nextPlaylistItem)
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                                accentGlow = true,
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.height(48.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             ) {
-                                Text("Next", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                val nextFg = if (palette.isDark) Color.White else palette.onAccent
+                                Text("Next", color = nextFg, fontWeight = FontWeight.SemiBold)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
                                     imageVector = Icons.Default.SkipNext,
                                     contentDescription = "Next Episode",
-                                    tint = Color.White,
+                                    tint = nextFg,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -1108,13 +1128,15 @@ private fun CenterTransportCircleButton(
         label = "transport_btn_scale",
     )
 
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
     Box(
         modifier = Modifier
             .size(56.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(Color(0x9412121A))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .background(Color(0x9E160A10))
+            .border(1.dp, hudAccent.copy(alpha = 0.35f), CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(bounded = true, color = Color.White),
@@ -1136,6 +1158,8 @@ private fun CenterPrimaryPlayButton(
     isPlaying: Boolean,
     onClick: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -1149,8 +1173,8 @@ private fun CenterPrimaryPlayButton(
             .size(82.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(Color(0x30E50914))
-            .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.42f), CircleShape),
+            .background(palette.accent.copy(alpha = 0.20f))
+            .border(1.dp, hudAccent.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -1159,12 +1183,12 @@ private fun CenterPrimaryPlayButton(
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(CinetraColors.Crimson, CinetraColors.CrimsonBright)
+                        colors = listOf(palette.accent, hudAccent)
                     )
                 )
                 .clickable(
                     interactionSource = interactionSource,
-                    indication = androidx.compose.material3.ripple(bounded = true, color = Color.White),
+                    indication = androidx.compose.material3.ripple(bounded = true, color = palette.onAccent),
                     onClick = onClick,
                 )
                 .testTag("universal_player_play_pause"),
@@ -1173,7 +1197,7 @@ private fun CenterPrimaryPlayButton(
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White,
+                tint = palette.onAccent,
                 modifier = Modifier.size(38.dp),
             )
         }
@@ -1190,6 +1214,8 @@ private fun CinetraCinemaTimeline(
     onScrubUpdate: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
     val safeDur by rememberUpdatedState(durationMs)
     val trackHeight by animateDpAsState(
         targetValue = if (isScrubbing) 6.dp else 4.dp,
@@ -1270,7 +1296,7 @@ private fun CinetraCinemaTimeline(
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         Brush.horizontalGradient(
-                            colors = listOf(CinetraColors.Crimson, CinetraColors.CrimsonBright)
+                            colors = listOf(palette.accent, hudAccent)
                         )
                     ),
             )
@@ -1284,7 +1310,7 @@ private fun CinetraCinemaTimeline(
                 .offset { IntOffset(x = thumbOffsetX, y = 0) }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(CinetraColors.CrimsonBright)
+                .background(hudAccent)
                 .border(2.dp, Color.White, CircleShape),
         )
     }
@@ -1297,29 +1323,31 @@ private fun QuickBarChip(
     highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (highlighted) CinetraColors.Crimson.copy(alpha = 0.22f)
+                if (highlighted) palette.accent.copy(alpha = 0.22f)
                 else Color.Transparent
             )
             .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 40.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) CinetraColors.CrimsonBright else Color.White,
+            tint = if (highlighted) hudAccent else Color.White,
             modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (highlighted) CinetraColors.CrimsonBright else CinetraColors.Chalk,
+            color = if (highlighted) hudAccent else Color(0xFFF5F5F7),
             fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
         )
@@ -1348,4 +1376,17 @@ private fun Context.findActivity(): Activity? {
         ctx = ctx.baseContext
     }
     return null
+}
+
+internal fun formatDurationMs(ms: Long): String {
+    if (ms <= 0L) return "00:00"
+    val totalSec = ms / 1000L
+    val hours = totalSec / 3600L
+    val minutes = (totalSec % 3600L) / 60L
+    val seconds = totalSec % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
 }

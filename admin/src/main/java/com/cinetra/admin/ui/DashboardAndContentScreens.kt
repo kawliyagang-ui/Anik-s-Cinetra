@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,6 +65,7 @@ import coil.compose.AsyncImage
 import com.cinetra.admin.viewmodel.AdminViewModel
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Movie
+import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.model.Season
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.theme.CinetraColors
@@ -318,6 +321,7 @@ fun AdminMoviesScreen(viewModel: AdminViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MovieEditorDialog(
     initial: Movie,
@@ -340,6 +344,8 @@ private fun MovieEditorDialog(
     var published by remember { mutableStateOf(initial.published) }
     var streamEnabled by remember { mutableStateOf(initial.streamEnabled) }
     var downloadEnabled by remember { mutableStateOf(initial.downloadEnabled) }
+    var ottPlatform by remember { mutableStateOf(initial.ottPlatform) }
+    var top10RankText by remember { mutableStateOf(if (initial.top10Rank > 0) initial.top10Rank.toString() else "") }
     var selectedLocalPreview by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -389,6 +395,29 @@ private fun MovieEditorDialog(
                 }
                 OutlinedTextField(value = releaseDate, onValueChange = { releaseDate = it }, label = { Text("Release Date (YYYY-MM-DD)") }, singleLine = true)
                 OutlinedTextField(value = genres, onValueChange = { genres = it }, label = { Text("Genres (comma separated)") }, singleLine = true)
+
+                Text("Curated OTT Platform & Top 10 Ranking", style = MaterialTheme.typography.titleSmall, color = CinetraColors.CrimsonBright)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val platformOptions = listOf("" to "None") + OttPlatform.all.map { it.key to it.displayName }
+                    platformOptions.forEach { (key, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = ottPlatform.equals(key, ignoreCase = true),
+                            onClick = { ottPlatform = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = top10RankText,
+                    onValueChange = { top10RankText = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = { Text("Top 10 Rank (1-10, leave blank for none)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
                 ToggleLine("Published (Visible in Main App)", published) { published = it }
                 ToggleLine("Watch Now / Streaming Enabled", streamEnabled) { streamEnabled = it }
                 ToggleLine("Download Button Enabled", downloadEnabled) { downloadEnabled = it }
@@ -418,6 +447,8 @@ private fun MovieEditorDialog(
                             published = published,
                             streamEnabled = streamEnabled,
                             downloadEnabled = downloadEnabled,
+                            ottPlatform = ottPlatform,
+                            top10Rank = top10RankText.toIntOrNull() ?: 0,
                         )
                     )
                 },
@@ -559,6 +590,7 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvEditorDialog(initial: TvSeries, onDismiss: () -> Unit, onSave: (TvSeries) -> Unit) {
     var title by remember { mutableStateOf(initial.title) }
@@ -575,6 +607,8 @@ private fun TvEditorDialog(initial: TvSeries, onDismiss: () -> Unit, onSave: (Tv
     var published by remember { mutableStateOf(initial.published) }
     var streamEnabled by remember { mutableStateOf(initial.streamEnabled) }
     var downloadEnabled by remember { mutableStateOf(initial.downloadEnabled) }
+    var ottPlatform by remember { mutableStateOf(initial.ottPlatform) }
+    var top10RankText by remember { mutableStateOf(if (initial.top10Rank > 0) initial.top10Rank.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -605,6 +639,29 @@ private fun TvEditorDialog(initial: TvSeries, onDismiss: () -> Unit, onSave: (Tv
                 OutlinedTextField(value = rating, onValueChange = { rating = it }, label = { Text("Rating (0-10)") }, singleLine = true)
                 OutlinedTextField(value = firstAirDate, onValueChange = { firstAirDate = it }, label = { Text("First Air Date") }, singleLine = true)
                 OutlinedTextField(value = genres, onValueChange = { genres = it }, label = { Text("Genres") }, singleLine = true)
+
+                Text("Curated OTT Platform & Top 10 Ranking", style = MaterialTheme.typography.titleSmall, color = CinetraColors.CrimsonBright)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val platformOptions = listOf("" to "None") + OttPlatform.all.map { it.key to it.displayName }
+                    platformOptions.forEach { (key, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = ottPlatform.equals(key, ignoreCase = true),
+                            onClick = { ottPlatform = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = top10RankText,
+                    onValueChange = { top10RankText = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = { Text("Top 10 Rank (1-10, leave blank for none)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
                 ToggleLine("Published", published) { published = it }
                 ToggleLine("Series Streaming Enabled", streamEnabled) { streamEnabled = it }
                 ToggleLine("Series Downloads Enabled", downloadEnabled) { downloadEnabled = it }
@@ -631,6 +688,8 @@ private fun TvEditorDialog(initial: TvSeries, onDismiss: () -> Unit, onSave: (Tv
                             published = published,
                             streamEnabled = streamEnabled,
                             downloadEnabled = downloadEnabled,
+                            ottPlatform = ottPlatform,
+                            top10Rank = top10RankText.toIntOrNull() ?: 0,
                         )
                     )
                 },

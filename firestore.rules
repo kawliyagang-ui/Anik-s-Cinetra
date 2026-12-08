@@ -94,12 +94,15 @@ service cloud.firestore {
         data.keys().hasOnly([
           'tmdbId', 'anilistId', 'title', 'overview', 'posterUrl', 'backdropUrl', 'rating',
           'releaseDate', 'runtimeMinutes', 'genres', 'featured', 'trending', 'latest',
-          'published', 'streamEnabled', 'downloadEnabled', 'createdAt', 'updatedAt'
+          'published', 'streamEnabled', 'downloadEnabled', 'createdAt', 'updatedAt',
+          'ottPlatform', 'top10Rank'
         ]) &&
         (!('tmdbId' in data) || (data.tmdbId is int && data.tmdbId >= 0)) &&
         (!('anilistId' in data) || (data.anilistId is int && data.anilistId >= 0)) &&
         (!('streamEnabled' in data) || data.streamEnabled is bool) &&
         (!('downloadEnabled' in data) || data.downloadEnabled is bool) &&
+        (!('ottPlatform' in data) || (data.ottPlatform is string && data.ottPlatform.size() <= 40)) &&
+        (!('top10Rank' in data) || (data.top10Rank is int && data.top10Rank >= 0 && data.top10Rank <= 20)) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.overview is string && data.overview.size() <= 2500 &&
         isValidOptionalUrl(data.posterUrl) &&
@@ -125,12 +128,15 @@ service cloud.firestore {
         data.keys().hasOnly([
           'tmdbId', 'anilistId', 'title', 'overview', 'posterUrl', 'backdropUrl', 'rating',
           'firstAirDate', 'genres', 'featured', 'popular', 'published', 'seasonCount',
-          'streamEnabled', 'downloadEnabled', 'createdAt', 'updatedAt'
+          'streamEnabled', 'downloadEnabled', 'createdAt', 'updatedAt',
+          'ottPlatform', 'top10Rank'
         ]) &&
         (!('tmdbId' in data) || (data.tmdbId is int && data.tmdbId >= 0)) &&
         (!('anilistId' in data) || (data.anilistId is int && data.anilistId >= 0)) &&
         (!('streamEnabled' in data) || data.streamEnabled is bool) &&
         (!('downloadEnabled' in data) || data.downloadEnabled is bool) &&
+        (!('ottPlatform' in data) || (data.ottPlatform is string && data.ottPlatform.size() <= 40)) &&
+        (!('top10Rank' in data) || (data.top10Rank is int && data.top10Rank >= 0 && data.top10Rank <= 20)) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.overview is string && data.overview.size() <= 2500 &&
         isValidOptionalUrl(data.posterUrl) &&
@@ -287,7 +293,8 @@ service cloud.firestore {
           'appName', 'logoUrl', 'accentColorHex', 'heroEnabled', 'trendingEnabled',
           'latestEnabled', 'popularTvEnabled', 'topRatedEnabled', 'recommendedEnabled',
           'sectionOrder', 'streamripEnabled', 'vidriftEnabled',
-          'notificationsEnabled', 'catalogPublic', 'updatedAt'
+          'notificationsEnabled', 'catalogPublic', 'updatedAt',
+          'ottTrendingEnabled', 'top10MoviesEnabled', 'top10TvEnabled', 'languageBrowseEnabled', 'upcomingEnabled'
         ]) &&
         data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60 &&
         isValidOptionalUrl(data.logoUrl) &&
@@ -298,7 +305,12 @@ service cloud.firestore {
         data.popularTvEnabled is bool &&
         data.topRatedEnabled is bool &&
         data.recommendedEnabled is bool &&
-        data.sectionOrder is list && data.sectionOrder.size() <= 12 && (data.sectionOrder.size() == 0 || data.sectionOrder[0] is string) &&
+        (!('ottTrendingEnabled' in data) || data.ottTrendingEnabled is bool) &&
+        (!('top10MoviesEnabled' in data) || data.top10MoviesEnabled is bool) &&
+        (!('top10TvEnabled' in data) || data.top10TvEnabled is bool) &&
+        (!('languageBrowseEnabled' in data) || data.languageBrowseEnabled is bool) &&
+        (!('upcomingEnabled' in data) || data.upcomingEnabled is bool) &&
+        data.sectionOrder is list && data.sectionOrder.size() <= 16 && (data.sectionOrder.size() == 0 || data.sectionOrder[0] is string) &&
         data.streamripEnabled is bool &&
         data.vidriftEnabled is bool &&
         data.notificationsEnabled is bool &&

@@ -12,6 +12,7 @@ import com.cinetra.shared.model.DownloadLink
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Genre
 import com.cinetra.shared.model.Movie
+import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.model.ProviderSettings
 import com.cinetra.shared.model.RecentlyViewedEntry
 import com.cinetra.shared.model.Season
@@ -22,11 +23,15 @@ import com.cinetra.shared.tmdb.TmdbGenreDto
 import com.cinetra.shared.tmdb.TmdbImageUrl
 import com.cinetra.shared.tmdb.TmdbMediaDto
 import com.cinetra.shared.tmdb.TmdbMovieDetailDto
+import com.cinetra.shared.tmdb.TmdbPagedResult
 import com.cinetra.shared.tmdb.TmdbRepository
 import com.cinetra.shared.tmdb.TmdbSeasonDetailDto
 import com.cinetra.shared.tmdb.TmdbTvDetailDto
+import com.cinetra.shared.theme.CinetraThemeMode
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
+import com.example.theme.AppThemeState
+import com.example.theme.ThemePreferencesStore
 import com.example.data.CinetraMainRepository
 import com.example.data.LocalLibraryStore
 import com.example.data.NotificationPreferences
@@ -49,6 +54,9 @@ import com.example.player.UniversalPlaybackItem
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -66,9 +74,30 @@ data class TmdbDiscoveryState(
     val latestMovies: List<TmdbMediaDto> = emptyList(),
     val topRatedMovies: List<TmdbMediaDto> = emptyList(),
     val popularTv: List<TmdbMediaDto> = emptyList(),
+    val netflixMovies: List<TmdbMediaDto> = emptyList(),
+    val primeMovies: List<TmdbMediaDto> = emptyList(),
+    val disneyMovies: List<TmdbMediaDto> = emptyList(),
+    val ottMoviesByPlatform: Map<String, List<TmdbMediaDto>> = emptyMap(),
+    val ottTvByPlatform: Map<String, List<TmdbMediaDto>> = emptyMap(),
+    val topRatedTv: List<TmdbMediaDto> = emptyList(),
+    val upcomingMovies: List<TmdbMediaDto> = emptyList(),
+    val upcomingTv: List<TmdbMediaDto> = emptyList(),
     val genres: List<TmdbGenreDto> = emptyList(),
+    val moviesPage: Int = 1,
+    val moviesTotalPages: Int = 1,
+    val moviesCatalogExtra: List<TmdbMediaDto> = emptyList(),
+    val isLoadingMoreMovies: Boolean = false,
+    val moviesLoadMoreError: String? = null,
+    val tvPage: Int = 1,
+    val tvTotalPages: Int = 1,
+    val tvCatalogExtra: List<TmdbMediaDto> = emptyList(),
+    val isLoadingMoreTv: Boolean = false,
+    val tvLoadMoreError: String? = null,
     val error: String? = null,
-)
+) {
+    val hasMoreMovies: Boolean get() = moviesPage < moviesTotalPages
+    val hasMoreTv: Boolean get() = tvPage < tvTotalPages
+}
 
 data class PendingStreamRipResolver(
     val spec: DownloadRequestSpec,
@@ -83,6 +112,7 @@ class MainViewModel(
     private val downloadManager: CinetraDownloadManager,
     private val localMediaRepository: LocalMediaRepository,
     private val playerSettingsStore: PlayerSettingsStore,
+    private val themePreferencesStore: ThemePreferencesStore,
     private val tmdbRepository: TmdbRepository,
 ) : ViewModel() {
 
@@ -135,6 +165,34 @@ class MainViewModel(
     val notificationPrefs: StateFlow<NotificationPreferences> = localLibrary.notificationPreferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), NotificationPreferences())
 
+    val adUnlockUntilMs: StateFlow<Long> = localLibrary.adUnlockUntilMs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0L)
+
+    val notificationPromptShown: StateFlow<Boolean> = localLibrary.notificationPromptShown
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val wifiOnlyDownloads: StateFlow<Boolean> = localLibrary.wifiOnlyDownloads
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        viewModelScope.launch {
+            localLibrary.setWifiOnlyDownloads(enabled)
+        }
+    }
+
+    fun markAdUnlocked() {
+        viewModelScope.launch {
+            val unlockUntil = System.currentTimeMillis() + (6 * 60 * 60 * 1000L) // 6 hours
+            localLibrary.setAdUnlockUntilMs(unlockUntil)
+        }
+    }
+
+    fun setNotificationPromptShown(shown: Boolean) {
+        viewModelScope.launch {
+            localLibrary.setNotificationPromptShown(shown)
+        }
+    }
+
     val allDownloads: StateFlow<List<DownloadedMediaEntity>> = downloadsRepository.allDownloads
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -153,6 +211,10 @@ class MainViewModel(
     val playerSettings: StateFlow<PlayerSettingsState> = playerSettingsStore.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PlayerSettingsState())
 
+    private val initialThemeSnapshot: AppThemeState = themePreferencesStore.readInitialSync()
+    val themeState: StateFlow<AppThemeState> = themePreferencesStore.themeState
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialThemeSnapshot)
+
     private val _activeResolverRequest = MutableStateFlow<PendingStreamRipResolver?>(null)
     val activeResolverRequest: StateFlow<PendingStreamRipResolver?> = _activeResolverRequest.asStateFlow()
 
@@ -167,6 +229,27 @@ class MainViewModel(
 
     private val _selectedGenreFilter = MutableStateFlow<String?>(null)
     val selectedGenreFilter: StateFlow<String?> = _selectedGenreFilter.asStateFlow()
+
+    private val _selectedLanguageFilter = MutableStateFlow("en")
+    val selectedLanguageFilter: StateFlow<String> = _selectedLanguageFilter.asStateFlow()
+
+    private val _languageMoviesState = MutableStateFlow<List<TmdbMediaDto>>(emptyList())
+    val languageMoviesState: StateFlow<List<TmdbMediaDto>> = _languageMoviesState.asStateFlow()
+
+    private val _languageTvState = MutableStateFlow<List<TmdbMediaDto>>(emptyList())
+    val languageTvState: StateFlow<List<TmdbMediaDto>> = _languageTvState.asStateFlow()
+
+    fun setLanguageFilter(langCode: String) {
+        _selectedLanguageFilter.value = langCode
+        if (tmdbRepository.isConfigured()) {
+            viewModelScope.launch {
+                val m = tmdbRepository.discoverMoviesByLanguage(langCode).getOrElse { emptyList() }
+                val t = tmdbRepository.discoverTvByLanguage(langCode).getOrElse { emptyList() }
+                _languageMoviesState.value = m
+                _languageTvState.value = t
+            }
+        }
+    }
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -184,21 +267,149 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            _tmdbState.value = _tmdbState.value.copy(isLoading = true, error = null)
-            val trending = tmdbRepository.fetchTrending().getOrElse { emptyList() }
-            val popular = tmdbRepository.fetchPopularMovies().getOrElse { emptyList() }
-            val latest = tmdbRepository.fetchLatestMovies().getOrElse { emptyList() }
-            val topRated = tmdbRepository.fetchTopRatedMovies().getOrElse { emptyList() }
-            val popularTv = tmdbRepository.fetchPopularTv().getOrElse { emptyList() }
-            val genres = tmdbRepository.fetchAllGenres().getOrElse { emptyList() }
-            _tmdbState.value = TmdbDiscoveryState(
-                isLoading = false,
-                trending = trending,
-                popularMovies = popular,
-                latestMovies = latest,
-                topRatedMovies = topRated,
-                popularTv = popularTv,
-                genres = genres,
+            _tmdbState.value = _tmdbState.value.copy(
+                isLoading = true,
+                error = null,
+                moviesLoadMoreError = null,
+                tvLoadMoreError = null,
+            )
+            coroutineScope {
+                val trendingDeferred = async { tmdbRepository.fetchTrending().getOrElse { emptyList() } }
+                val popularMoviesDeferred = async {
+                    tmdbRepository.fetchPopularMoviesPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
+                }
+                val latestDeferred = async { tmdbRepository.fetchLatestMovies().getOrElse { emptyList() } }
+                val topRatedDeferred = async { tmdbRepository.fetchTopRatedMovies().getOrElse { emptyList() } }
+                val popularTvDeferred = async {
+                    tmdbRepository.fetchPopularTvPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
+                }
+                val topTvDeferred = async { tmdbRepository.fetchTopRatedTv().getOrElse { emptyList() } }
+                val upMoviesDeferred = async { tmdbRepository.fetchUpcomingMovies().getOrElse { emptyList() } }
+                val upTvDeferred = async { tmdbRepository.fetchUpcomingTv().getOrElse { emptyList() } }
+                val genresDeferred = async { tmdbRepository.fetchAllGenres().getOrElse { emptyList() } }
+
+                val ottDeferred = OttPlatform.all.map { platform ->
+                    async {
+                        val moviesRes = async {
+                            tmdbRepository.discoverMoviesByProvider(platform.tmdbProviderId).getOrElse { emptyList() }
+                        }
+                        val tvRes = async {
+                            tmdbRepository.discoverTvByProvider(platform.tmdbProviderId).getOrElse { emptyList() }
+                        }
+                        Triple(platform.key, moviesRes.await(), tvRes.await())
+                    }
+                }
+
+                val trending = trendingDeferred.await()
+                val popularMoviesPage = popularMoviesDeferred.await()
+                val latest = latestDeferred.await()
+                val topRated = topRatedDeferred.await()
+                val popularTvPage = popularTvDeferred.await()
+                val topTv = topTvDeferred.await()
+                val upMovies = upMoviesDeferred.await()
+                val upTv = upTvDeferred.await()
+                val genres = genresDeferred.await()
+                val ottResults = ottDeferred.awaitAll()
+
+                val ottMoviesMap = ottResults.associate { (key, movies, _) -> key to movies }
+                val ottTvMap = ottResults.associate { (key, _, tv) -> key to tv }
+
+                _tmdbState.value = TmdbDiscoveryState(
+                    isLoading = false,
+                    trending = trending,
+                    popularMovies = popularMoviesPage.items,
+                    latestMovies = latest,
+                    topRatedMovies = topRated,
+                    popularTv = popularTvPage.items,
+                    netflixMovies = ottMoviesMap[OttPlatform.NETFLIX.key].orEmpty(),
+                    primeMovies = ottMoviesMap[OttPlatform.PRIME.key].orEmpty(),
+                    disneyMovies = ottMoviesMap[OttPlatform.DISNEY.key].orEmpty(),
+                    ottMoviesByPlatform = ottMoviesMap,
+                    ottTvByPlatform = ottTvMap,
+                    topRatedTv = topTv,
+                    upcomingMovies = upMovies,
+                    upcomingTv = upTv,
+                    genres = genres,
+                    moviesPage = popularMoviesPage.page,
+                    moviesTotalPages = popularMoviesPage.totalPages,
+                    moviesCatalogExtra = emptyList(),
+                    tvPage = popularTvPage.page,
+                    tvTotalPages = popularTvPage.totalPages,
+                    tvCatalogExtra = emptyList(),
+                )
+            }
+            setLanguageFilter(_selectedLanguageFilter.value)
+        }
+    }
+
+    fun loadMoreMovies() {
+        val current = _tmdbState.value
+        if (current.isLoadingMoreMovies || !current.hasMoreMovies || !tmdbRepository.isConfigured()) return
+
+        val nextPage = current.moviesPage + 1
+        _tmdbState.value = current.copy(isLoadingMoreMovies = true, moviesLoadMoreError = null)
+
+        viewModelScope.launch {
+            val result = tmdbRepository.fetchPopularMoviesPage(nextPage)
+            result.fold(
+                onSuccess = { pageResult ->
+                    val stateNow = _tmdbState.value
+                    val seenKeys = (stateNow.popularMovies + stateNow.topRatedMovies + stateNow.moviesCatalogExtra)
+                        .map { "${it.resolvedMediaType}_${it.id}" }
+                        .toHashSet()
+                    val uniqueAdditions = pageResult.items.filter { dto ->
+                        seenKeys.add("${dto.resolvedMediaType}_${dto.id}")
+                    }
+                    _tmdbState.value = stateNow.copy(
+                        moviesPage = pageResult.page,
+                        moviesTotalPages = pageResult.totalPages,
+                        moviesCatalogExtra = stateNow.moviesCatalogExtra + uniqueAdditions,
+                        isLoadingMoreMovies = false,
+                        moviesLoadMoreError = null,
+                    )
+                },
+                onFailure = { error ->
+                    _tmdbState.value = _tmdbState.value.copy(
+                        isLoadingMoreMovies = false,
+                        moviesLoadMoreError = error.localizedMessage ?: "Failed to load more movies.",
+                    )
+                },
+            )
+        }
+    }
+
+    fun loadMoreTv() {
+        val current = _tmdbState.value
+        if (current.isLoadingMoreTv || !current.hasMoreTv || !tmdbRepository.isConfigured()) return
+
+        val nextPage = current.tvPage + 1
+        _tmdbState.value = current.copy(isLoadingMoreTv = true, tvLoadMoreError = null)
+
+        viewModelScope.launch {
+            val result = tmdbRepository.fetchPopularTvPage(nextPage)
+            result.fold(
+                onSuccess = { pageResult ->
+                    val stateNow = _tmdbState.value
+                    val seenKeys = (stateNow.popularTv + stateNow.tvCatalogExtra)
+                        .map { "${it.resolvedMediaType}_${it.id}" }
+                        .toHashSet()
+                    val uniqueAdditions = pageResult.items.filter { dto ->
+                        seenKeys.add("${dto.resolvedMediaType}_${dto.id}")
+                    }
+                    _tmdbState.value = stateNow.copy(
+                        tvPage = pageResult.page,
+                        tvTotalPages = pageResult.totalPages,
+                        tvCatalogExtra = stateNow.tvCatalogExtra + uniqueAdditions,
+                        isLoadingMoreTv = false,
+                        tvLoadMoreError = null,
+                    )
+                },
+                onFailure = { error ->
+                    _tmdbState.value = _tmdbState.value.copy(
+                        isLoadingMoreTv = false,
+                        tvLoadMoreError = error.localizedMessage ?: "Failed to load more TV shows.",
+                    )
+                },
             )
         }
     }
@@ -298,10 +509,39 @@ class MainViewModel(
         series: Boolean,
         episodes: Boolean,
         announcements: Boolean,
+        downloadComplete: Boolean = true,
     ) {
         viewModelScope.launch {
-            localLibrary.updateNotificationPreferences(movies, series, episodes, announcements)
+            localLibrary.updateNotificationPreferences(movies, series, episodes, announcements, downloadComplete)
             _actionMessage.value = "Notification preferences saved"
+        }
+    }
+
+    fun updateNewReleasesNotification(enabled: Boolean) {
+        val cur = notificationPrefs.value
+        updateNotificationPrefs(
+            movies = enabled,
+            series = enabled,
+            episodes = enabled,
+            announcements = cur.notifyAnnouncements,
+            downloadComplete = cur.notifyDownloadComplete,
+        )
+    }
+
+    fun updateDownloadCompleteNotification(enabled: Boolean) {
+        val cur = notificationPrefs.value
+        updateNotificationPrefs(
+            movies = cur.notifyMovies,
+            series = cur.notifySeries,
+            episodes = cur.notifyEpisodes,
+            announcements = cur.notifyAnnouncements,
+            downloadComplete = enabled,
+        )
+    }
+
+    fun updateAutoplayNext(enabled: Boolean) {
+        viewModelScope.launch {
+            playerSettingsStore.updateAutoplayNext(enabled)
         }
     }
 
@@ -708,6 +948,28 @@ class MainViewModel(
 
     fun updateSafeAudioBoost(percent: Int) {
         viewModelScope.launch { playerSettingsStore.updateSafeAudioBoost(percent) }
+    }
+
+    fun setThemeMode(mode: CinetraThemeMode) {
+        viewModelScope.launch { themePreferencesStore.updateThemeMode(mode) }
+    }
+
+    fun selectAccentPreset(color: androidx.compose.ui.graphics.Color) {
+        viewModelScope.launch { themePreferencesStore.updateAccentColor(color, isCustom = false) }
+    }
+
+    fun applyCustomAccentColor(color: androidx.compose.ui.graphics.Color) {
+        viewModelScope.launch {
+            themePreferencesStore.updateAccentColor(color, isCustom = true)
+            _actionMessage.value = "Accent color applied"
+        }
+    }
+
+    fun resetThemeToDefault() {
+        viewModelScope.launch {
+            themePreferencesStore.resetToDefault()
+            _actionMessage.value = "Theme reset to Cinetra Red"
+        }
     }
 
     fun tmdbDtoToMovie(dto: TmdbMediaDto, genreMap: Map<Int, String>): Movie = Movie(

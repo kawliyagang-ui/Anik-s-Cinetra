@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,31 +9,58 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cinetra.shared.ui.CinetraGlassBackground
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +69,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -50,7 +80,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
-import com.cinetra.shared.theme.CinetraColors
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbRepository
 import com.cinetra.shared.ui.OfflineBanner
@@ -72,8 +101,23 @@ import com.example.ui.player.ExternalDownloadLauncher
 import com.example.ui.player.PlayerSettingsScreen
 import com.example.ui.player.StreamRipResolverDialog
 import com.example.ui.player.VidRiftPlayerScreen
+import com.example.theme.ThemePreferencesStore
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ui.screens.ActivePlayerRequest
+import com.example.ui.screens.AppearanceAndThemeScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LegalDocType
+import com.example.ui.screens.LegalDocumentScreen
 import com.example.ui.screens.LocalLibraryScreen
 import com.example.ui.screens.MovieDetailScreen
 import com.example.ui.screens.MoviesScreen
@@ -81,6 +125,7 @@ import com.example.ui.screens.MyDownloadsScreen
 import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TvSeriesDetailScreen
 import com.example.ui.screens.TvShowsScreen
 import com.example.viewmodel.MainViewModel
@@ -96,8 +141,8 @@ private enum class MainTab(
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
     MOVIES("Movies", Icons.Filled.Movie, Icons.Outlined.Movie, "nav_movies"),
     TV("TV Shows", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_tv"),
-    SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
-    PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile"),
+    DOWNLOADS("Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -107,9 +152,30 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val themeStore = ThemePreferencesStore(applicationContext)
+        val initialTheme = themeStore.readInitialSync()
         setContent {
-            CinetraTheme {
-                CinetraMainRoot(isInPipMode = isInPipModeState)
+            val activeTheme by themeStore.themeState.collectAsStateWithLifecycle(initialValue = initialTheme)
+            CinetraTheme(
+                themeMode = activeTheme.themeMode,
+                accentColor = activeTheme.accentColor,
+            ) {
+                val palette = CinetraTheme.palette
+                val view = LocalView.current
+                if (!view.isInEditMode) {
+                    SideEffect {
+                        val window = (view.context as? Activity)?.window
+                        if (window != null) {
+                            val controller = WindowCompat.getInsetsController(window, view)
+                            controller.isAppearanceLightStatusBars = !palette.isDark
+                            controller.isAppearanceLightNavigationBars = !palette.isDark
+                        }
+                    }
+                }
+                CinetraMainRoot(
+                    isInPipMode = isInPipModeState,
+                    themePreferencesStore = themeStore,
+                )
             }
         }
     }
@@ -124,24 +190,37 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun CinetraMainRoot(isInPipMode: Boolean = false) {
+fun CinetraMainRoot(
+    isInPipMode: Boolean = false,
+    themePreferencesStore: ThemePreferencesStore? = null,
+) {
     val context = LocalContext.current
+    val palette = CinetraTheme.palette
+    val resolvedThemeStore = remember(context, themePreferencesStore) {
+        themePreferencesStore ?: ThemePreferencesStore(context.applicationContext)
+    }
     val isConnected by context.observeNetworkConnected().collectAsStateWithLifecycle(initialValue = true)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian),
+            .background(palette.background),
     ) {
         if (!isInPipMode) {
             OfflineBanner(isConnected = isConnected)
         }
-        CinetraMainShell(isInPipMode = isInPipMode)
+        CinetraMainShell(
+            isInPipMode = isInPipMode,
+            themePreferencesStore = resolvedThemeStore,
+        )
     }
 }
 
 @Composable
-private fun CinetraMainShell(isInPipMode: Boolean) {
+private fun CinetraMainShell(
+    isInPipMode: Boolean,
+    themePreferencesStore: ThemePreferencesStore,
+) {
     val viewModel: MainViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -159,6 +238,7 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
                     downloadManager = downloadMgr,
                     localMediaRepository = localMediaRepo,
                     playerSettingsStore = playerSettingsStore,
+                    themePreferencesStore = themePreferencesStore,
                     tmdbRepository = TmdbRepository(BuildConfig.TMDB_API_KEY),
                 )
             }
@@ -173,16 +253,35 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val resolverRequest by viewModel.activeResolverRequest.collectAsStateWithLifecycle()
     val playerSettings by viewModel.playerSettings.collectAsStateWithLifecycle()
+    val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
+    val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedMovie by remember { mutableStateOf<Movie?>(null) }
     var selectedTv by remember { mutableStateOf<TvSeries?>(null) }
     var showDownloadsScreen by remember { mutableStateOf(false) }
     var showLocalLibrary by remember { mutableStateOf(false) }
+    var showSearchScreen by remember { mutableStateOf(false) }
     var showPlayerSettings by remember { mutableStateOf(false) }
+    var showAppearanceSettings by remember { mutableStateOf(false) }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var showTermsAndConditions by remember { mutableStateOf(false) }
+    var showSecurityPolicy by remember { mutableStateOf(false) }
     var activePlayer by remember { mutableStateOf<ActivePlayerRequest?>(null) }
     var activeUniversalPlayer by remember { mutableStateOf<UniversalPlaybackItem?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
+
+    val notificationPromptShown by viewModel.notificationPromptShown.collectAsStateWithLifecycle()
+    var showFirstLaunchDialog by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled */ }
+
+    LaunchedEffect(notificationPromptShown) {
+        if (!notificationPromptShown) {
+            showFirstLaunchDialog = true
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -261,54 +360,165 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
         return
     }
 
+    val palette = CinetraTheme.palette
     val isSubScreenOpen = selectedMovie != null ||
         selectedTv != null ||
         showDownloadsScreen ||
         showLocalLibrary ||
-        showPlayerSettings
+        showSearchScreen ||
+        showPlayerSettings ||
+        showAppearanceSettings ||
+        showPrivacyPolicy ||
+        showTermsAndConditions ||
+        showSecurityPolicy
 
-    Scaffold(
-        containerColor = CinetraColors.Obsidian,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (!isSubScreenOpen) {
-                NavigationBar(
-                    containerColor = CinetraColors.Charcoal.copy(alpha = 0.96f),
-                    windowInsets = WindowInsets.navigationBars,
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val selected = currentTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { currentTab = tab },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label,
+    CinetraGlassBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!isSubScreenOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val navShape = RoundedCornerShape(28.dp)
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 520.dp)
+                                .fillMaxWidth()
+                                .shadow(
+                                    elevation = 16.dp,
+                                    shape = navShape,
+                                    ambientColor = palette.accent.copy(alpha = 0.45f),
+                                    spotColor = palette.accent.copy(alpha = 0.45f),
                                 )
-                            },
-                            label = { Text(tab.label, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = CinetraColors.CrimsonBright,
-                                selectedTextColor = CinetraColors.Chalk,
-                                indicatorColor = CinetraColors.Crimson.copy(alpha = 0.22f),
-                                unselectedIconColor = CinetraColors.Ash,
-                                unselectedTextColor = CinetraColors.Ash,
-                            ),
-                            modifier = Modifier.testTag(tab.tag),
-                        )
+                                .clip(navShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = if (palette.isDark) {
+                                            listOf(
+                                                Color(0xE81C0C14),
+                                                Color(0xF20D0609),
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color.White.copy(alpha = 0.96f),
+                                                Color.White.copy(alpha = 0.88f),
+                                            )
+                                        }
+                                    )
+                                )
+                                .border(
+                                    width = 1.2.dp,
+                                    color = if (palette.isDark) {
+                                        palette.accent.copy(alpha = 0.58f)
+                                    } else {
+                                        palette.glassBorderAccent
+                                    },
+                                    shape = navShape,
+                                ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    val activeColor = palette.accentBright
+                                    val inactiveColor = palette.textSecondary
+                                    val tint = if (selected) activeColor else inactiveColor
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .clickable {
+                                                showAppearanceSettings = false
+                                                showPlayerSettings = false
+                                                showLocalLibrary = false
+                                                showDownloadsScreen = false
+                                                showSearchScreen = false
+                                                showPrivacyPolicy = false
+                                                showTermsAndConditions = false
+                                                showSecurityPolicy = false
+                                                currentTab = tab
+                                            }
+                                            .padding(vertical = 6.dp, horizontal = 2.dp)
+                                            .testTag(tab.tag),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        if (tab == MainTab.DOWNLOADS && downloadsBadgeCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(containerColor = palette.accent) {
+                                                        Text(
+                                                            text = downloadsBadgeCount.coerceAtMost(99).toString(),
+                                                            color = palette.onAccent,
+                                                            fontSize = 9.sp,
+                                                        )
+                                                    }
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                                tint = tint,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = tint,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .width(if (selected) 20.dp else 0.dp)
+                                                .height(2.5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) activeColor else Color.Transparent),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        },
-    ) { innerPadding ->
+            },
+        ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
             when {
+                showAppearanceSettings -> {
+                    AppearanceAndThemeScreen(
+                        viewModel = viewModel,
+                        onBack = { showAppearanceSettings = false },
+                    )
+                }
+
                 showPlayerSettings -> {
                     PlayerSettingsScreen(
                         viewModel = viewModel,
@@ -330,6 +540,36 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
                         viewModel = viewModel,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { showDownloadsScreen = false },
+                    )
+                }
+
+                showSearchScreen -> {
+                    SearchScreen(
+                        viewModel = viewModel,
+                        onOpenMovie = openMovie,
+                        onOpenTv = openTv,
+                        onBack = { showSearchScreen = false },
+                    )
+                }
+
+                showPrivacyPolicy -> {
+                    LegalDocumentScreen(
+                        docType = LegalDocType.PRIVACY_POLICY,
+                        onBack = { showPrivacyPolicy = false },
+                    )
+                }
+
+                showTermsAndConditions -> {
+                    LegalDocumentScreen(
+                        docType = LegalDocType.TERMS_AND_CONDITIONS,
+                        onBack = { showTermsAndConditions = false },
+                    )
+                }
+
+                showSecurityPolicy -> {
+                    LegalDocumentScreen(
+                        docType = LegalDocType.SECURITY,
+                        onBack = { showSecurityPolicy = false },
                     )
                 }
 
@@ -363,6 +603,7 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
                         onOpenLocalLibrary = { showLocalLibrary = true },
                         onOpenMoviesTab = { currentTab = MainTab.MOVIES },
                         onOpenTvTab = { currentTab = MainTab.TV },
+                        onOpenSearchTab = { showSearchScreen = true },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -375,24 +616,29 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
                         onOpenTv = openTv,
                     )
 
-                    MainTab.SEARCH -> SearchScreen(
+                    MainTab.DOWNLOADS -> MyDownloadsScreen(
                         viewModel = viewModel,
-                        onOpenMovie = openMovie,
-                        onOpenTv = openTv,
+                        onPlayOffline = launchOfflineDownloadPlayer,
+                        onBack = { currentTab = MainTab.HOME },
                     )
 
-                    MainTab.PROFILE -> ProfileScreen(
+                    MainTab.SETTINGS -> SettingsScreen(
                         viewModel = viewModel,
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
                         onOpenDownloads = { showDownloadsScreen = true },
                         onOpenLocalLibrary = { showLocalLibrary = true },
                         onOpenPlayerSettings = { showPlayerSettings = true },
+                        onOpenAppearanceSettings = { showAppearanceSettings = true },
+                        onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+                        onOpenTerms = { showTermsAndConditions = true },
+                        onOpenSecurity = { showSecurityPolicy = true },
                     )
                 }
             }
         }
     }
+}
 
     resolverRequest?.let { pending ->
         StreamRipResolverDialog(
@@ -424,5 +670,109 @@ private fun CinetraMainShell(isInPipMode: Boolean) {
                 }
             },
         )
+    }
+
+    if (showFirstLaunchDialog) {
+        Dialog(
+            onDismissRequest = {
+                showFirstLaunchDialog = false
+                viewModel.setNotificationPromptShown(true)
+            },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (palette.isDark) {
+                                listOf(
+                                    Color(0xF21E0E16),
+                                    Color(0xF510080D),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.96f),
+                                    Color.White.copy(alpha = 0.90f),
+                                )
+                            }
+                        )
+                    )
+                    .border(1.dp, palette.glassBorderAccent, RoundedCornerShape(24.dp))
+                    .padding(24.dp),
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.15f))
+                            .border(1.5.dp, palette.accent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+
+                    Text(
+                        text = "Stay Updated!",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Text(
+                        text = "Get notified about new movies & series, and see your download progress in the notification bar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            showFirstLaunchDialog = false
+                            viewModel.setNotificationPromptShown(true)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dialog_allow_notifications_btn"),
+                    ) {
+                        Text("Allow Notifications", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    TextButton(
+                        onClick = {
+                            showFirstLaunchDialog = false
+                            viewModel.setNotificationPromptShown(true)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_not_now_notifications_btn"),
+                    ) {
+                        Text("Not Now", color = palette.textSecondary)
+                    }
+                }
+            }
+        }
     }
 }

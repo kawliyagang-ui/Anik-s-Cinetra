@@ -57,7 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,6 +91,8 @@ fun PlayerGesturesOverlay(
     onSwipeSeekCommit: (targetMs: Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
 
     val lockedState by rememberUpdatedState(isLocked)
     val modalState by rememberUpdatedState(modalOpen)
@@ -318,16 +320,17 @@ fun PlayerGesturesOverlay(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xD9160A10))
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Color(0xD9101014),
-                                Color(0xD91D0B0E),
-                                Color(0xD9101014),
+                                Color.Transparent,
+                                palette.accent.copy(alpha = 0.16f),
+                                Color.Transparent,
                             )
                         )
                     )
-                    .border(1.dp, CinetraColors.CrimsonBright.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                    .border(1.dp, hudAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 20.dp, vertical = 10.dp)
                     .testTag("long_press_speed_indicator"),
             ) {
@@ -335,13 +338,13 @@ fun PlayerGesturesOverlay(
                     modifier = Modifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(CinetraColors.Crimson.copy(alpha = 0.22f)),
+                        .background(palette.accent.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.FastForward,
                         contentDescription = "Fast playback",
-                        tint = CinetraColors.CrimsonBright,
+                        tint = hudAccent,
                         modifier = Modifier
                             .size(16.dp)
                             .alpha(pulseAlpha),
@@ -369,8 +372,8 @@ fun PlayerGesturesOverlay(
                 modifier = Modifier
                     .width(196.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xD9101015))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .background(Color(0xD9160A10))
+                    .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                     .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 Row(
@@ -385,14 +388,14 @@ fun PlayerGesturesOverlay(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = CinetraColors.CrimsonBright,
+                        tint = hudAccent,
                         modifier = Modifier.size(20.dp),
                     )
                     hudSecondaryText?.let { sub ->
                         Text(
                             text = sub,
                             style = MaterialTheme.typography.labelLarge,
-                            color = CinetraColors.Ash,
+                            color = Color(0xFFB6B6C2),
                         )
                     }
                     Text(
@@ -417,7 +420,7 @@ fun PlayerGesturesOverlay(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(CinetraColors.Crimson, CinetraColors.CrimsonBright)
+                                        listOf(palette.accent, hudAccent)
                                     )
                                 ),
                         )
@@ -441,14 +444,14 @@ fun PlayerGesturesOverlay(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xCC121218))
-                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(22.dp))
+                    .background(Color(0xCC160A10))
+                    .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
                     .padding(horizontal = 18.dp, vertical = 12.dp),
             ) {
                 Icon(
                     imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
                     contentDescription = null,
-                    tint = CinetraColors.CrimsonBright,
+                    tint = hudAccent,
                     modifier = Modifier.size(26.dp),
                 )
                 Text(

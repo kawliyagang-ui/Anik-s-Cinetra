@@ -56,6 +56,8 @@ data class Movie(
     val published: Boolean = false,
     val streamEnabled: Boolean = true,
     val downloadEnabled: Boolean = true,
+    val ottPlatform: String = "",
+    val top10Rank: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -79,6 +81,8 @@ data class TvSeries(
     val seasonCount: Int = 0,
     val streamEnabled: Boolean = true,
     val downloadEnabled: Boolean = true,
+    val ottPlatform: String = "",
+    val top10Rank: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -201,13 +205,83 @@ data class AppSettings(
     val popularTvEnabled: Boolean = true,
     val topRatedEnabled: Boolean = true,
     val recommendedEnabled: Boolean = true,
-    val sectionOrder: List<String> = listOf("trending", "popular_movies", "latest", "popular_tv", "top_rated", "recommended"),
+    val ottTrendingEnabled: Boolean = true,
+    val top10MoviesEnabled: Boolean = true,
+    val top10TvEnabled: Boolean = true,
+    val languageBrowseEnabled: Boolean = true,
+    val upcomingEnabled: Boolean = true,
+    val sectionOrder: List<String> = listOf(
+        "hero",
+        "categories",
+        "latest",
+        "popular_movies_series",
+        "ott_trending",
+        "top_10_movies",
+        "top_10_series",
+        "browse_language",
+        "upcoming"
+    ),
     val streamripEnabled: Boolean = true,
     val vidriftEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
     val catalogPublic: Boolean = true,
+    val facebookPageUrl: String = "",
+    val facebookGroupUrl: String = "",
+    val telegramUrl: String = "https://t.me/cinetraup",
+    val adSmartLink: String = "",
+    val adGateEnabled: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    companion object {
+        val CANONICAL_SECTION_ORDER: List<String> = listOf(
+            "hero",
+            "categories",
+            "latest",
+            "popular_movies_series",
+            "ott_trending",
+            "top_10_movies",
+            "top_10_series",
+            "browse_language",
+            "upcoming"
+        )
+    }
+
+    fun normalized(): AppSettings {
+        val hasCompleteOrder = sectionOrder.isNotEmpty() &&
+            sectionOrder.contains("hero") &&
+            sectionOrder.contains("categories") &&
+            sectionOrder.contains("ott_trending")
+
+        val effectiveOrder = if (hasCompleteOrder) {
+            val ordered = sectionOrder.filter { it in CANONICAL_SECTION_ORDER }.toMutableList()
+            CANONICAL_SECTION_ORDER.forEach { sec ->
+                if (!ordered.contains(sec)) ordered.add(sec)
+            }
+            ordered
+        } else {
+            CANONICAL_SECTION_ORDER
+        }
+
+        return if (!hasCompleteOrder) {
+            copy(
+                heroEnabled = true,
+                trendingEnabled = true,
+                latestEnabled = true,
+                popularTvEnabled = true,
+                topRatedEnabled = true,
+                recommendedEnabled = true,
+                ottTrendingEnabled = true,
+                top10MoviesEnabled = true,
+                top10TvEnabled = true,
+                languageBrowseEnabled = true,
+                upcomingEnabled = true,
+                sectionOrder = effectiveOrder,
+            )
+        } else {
+            copy(sectionOrder = effectiveOrder)
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -264,4 +338,18 @@ data class RecentlyViewedEntry(
     val posterUrl: String = "",
     val rating: Double = 0.0,
     @ServerTimestamp val viewedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ContentStatusEntry(
+    @DocumentId val id: String = "",
+    val tmdbId: Long = 0L,
+    val mediaType: String = "movie", // "movie" or "tv"
+    val releaseDate: String = "",
+    val releaseStatus: String = "unknown", // "released", "upcoming", "unknown"
+    val originalLanguage: String = "en",
+    val manualOverride: Boolean = false,
+    @ServerTimestamp val lastCheckedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
 )

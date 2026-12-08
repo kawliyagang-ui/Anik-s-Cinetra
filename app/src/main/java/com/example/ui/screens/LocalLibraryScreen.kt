@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,17 +42,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,9 +66,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
+import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
+import com.cinetra.shared.ui.GlassChip
+import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.StatusPill
 import com.example.data.localmedia.LocalVideoEntity
 import com.example.data.localmedia.LocalVideoThumbnailLoader
@@ -107,6 +102,7 @@ fun LocalLibraryScreen(
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    val palette = CinetraTheme.palette
     val context = LocalContext.current
     val videos by viewModel.localVideos.collectAsStateWithLifecycle()
     val folders by viewModel.localSafFolders.collectAsStateWithLifecycle()
@@ -170,7 +166,7 @@ fun LocalLibraryScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentPadding = PaddingValues(16.dp),
@@ -188,23 +184,24 @@ fun LocalLibraryScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(CinetraColors.GlassSurface)
+                            .background(palette.glassSurface)
+                            .border(1.dp, palette.glassBorder, CircleShape)
                             .testTag("local_library_back"),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = CinetraColors.Chalk)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Text("Local Video Player", style = MaterialTheme.typography.headlineSmall, color = CinetraColors.Chalk)
-                        Text("${videos.size} accessible videos • ExoPlayer + LibVLC", style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                        Text("Local Video Player", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
+                        Text("${videos.size} accessible videos • ExoPlayer + LibVLC", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     }
                 }
                 Row {
                     IconButton(onClick = { viewModel.refreshLocalLibrary(silent = false) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Rescan Library", tint = CinetraColors.Chalk)
+                        Icon(Icons.Default.Refresh, contentDescription = "Rescan Library", tint = palette.textPrimary)
                     }
                     IconButton(onClick = onOpenPlayerSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Player Settings", tint = CinetraColors.CrimsonBright)
+                        Icon(Icons.Default.Settings, contentDescription = "Player Settings", tint = palette.accentBright)
                     }
                 }
             }
@@ -212,44 +209,40 @@ fun LocalLibraryScreen(
 
         // Import Videos & Add Folder (Scoped Storage SAF - zero broad permissions needed)
         item {
+            val importTextColor = if (palette.isDark) Color.White else palette.onAccent
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
+                GlassButton(
                     onClick = { importVideosLauncher.launch(arrayOf("video/*")) },
-                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                    accentGlow = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("import_videos_saf_button"),
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = importTextColor)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Videos", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Import Videos", fontWeight = FontWeight.SemiBold, color = importTextColor)
                 }
-                OutlinedButton(
+                GlassButton(
                     onClick = { importFolderLauncher.launch(null) },
+                    accentGlow = false,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("import_folder_saf_button"),
                 ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = CinetraColors.CrimsonBright)
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.accentBright)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Folder", color = CinetraColors.Chalk)
+                    Text("Add Folder", color = palette.textPrimary)
                 }
             }
         }
 
         // Search
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search filename, folder, HEVC, MKV, AV1...", color = CinetraColors.Ash) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CinetraColors.Ash) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CinetraColors.Crimson,
-                    unfocusedBorderColor = CinetraColors.GlassBorder,
-                    focusedTextColor = CinetraColors.Chalk,
-                    unfocusedTextColor = CinetraColors.Chalk,
-                ),
+            GlassSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onClear = { searchQuery = "" },
+                placeholder = "Search filename, folder, HEVC, MKV, AV1...",
                 modifier = Modifier.fillMaxWidth(),
+                testTag = "local_library_search",
             )
         }
 
@@ -257,17 +250,13 @@ fun LocalLibraryScreen(
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(LocalFilterTab.entries) { tab ->
-                    FilterChip(
+                    GlassChip(
                         selected = activeTab == tab,
                         onClick = {
                             activeTab = tab
                             if (tab != LocalFilterTab.FOLDERS) selectedFolderFilter = null
                         },
-                        label = { Text(tab.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CinetraColors.Crimson,
-                            selectedLabelColor = Color.White,
-                        ),
+                        label = tab.label,
                     )
                 }
             }
@@ -275,17 +264,16 @@ fun LocalLibraryScreen(
 
         // Sort Chips
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sort:", color = CinetraColors.Ash, modifier = Modifier.align(Alignment.CenterVertically))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Sort:", color = palette.textSecondary, modifier = Modifier.align(Alignment.CenterVertically))
                 LocalSortMode.entries.forEach { mode ->
-                    FilterChip(
+                    GlassChip(
                         selected = sortMode == mode,
                         onClick = { sortMode = mode },
-                        label = { Text(mode.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CinetraColors.Charcoal,
-                            selectedLabelColor = CinetraColors.CrimsonBright,
-                        ),
+                        label = mode.label,
                     )
                 }
             }
@@ -295,18 +283,18 @@ fun LocalLibraryScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        FilterChip(
+                        GlassChip(
                             selected = selectedFolderFilter == null,
                             onClick = { selectedFolderFilter = null },
-                            label = { Text("All (${videos.size})") },
+                            label = "All (${videos.size})",
                         )
                     }
                     items(folderGroups.keys.toList()) { folder ->
-                        FilterChip(
+                        GlassChip(
                             selected = selectedFolderFilter == folder,
                             onClick = { selectedFolderFilter = if (selectedFolderFilter == folder) null else folder },
-                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("$folder (${folderGroups[folder]?.size ?: 0})") },
+                            leadingIcon = Icons.Default.Folder,
+                            label = "$folder (${folderGroups[folder]?.size ?: 0})",
                         )
                     }
                 }
@@ -322,14 +310,14 @@ fun LocalLibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = CinetraColors.CrimsonBright)
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = palette.accentBright)
                             Column {
-                                Text(safFolder.folderName, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                                Text("SAF Persisted Folder", style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                                Text(safFolder.folderName, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                Text("SAF Persisted Folder", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                             }
                         }
                         IconButton(onClick = { viewModel.removeSafFolder(safFolder.treeUriString) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Unlink folder", tint = CinetraColors.RoseError)
+                            Icon(Icons.Default.Delete, contentDescription = "Unlink folder", tint = palette.roseError)
                         }
                     }
                 }
@@ -366,6 +354,7 @@ private fun LocalVideoRowCard(
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     val uri = remember(video.uriString) { Uri.parse(video.uriString) }
     val thumb by produceState<Bitmap?>(initialValue = null, key1 = video.uriString) {
         value = LocalVideoThumbnailLoader.loadThumbnail(context, uri)
@@ -383,8 +372,8 @@ private fun LocalVideoRowCard(
                 modifier = Modifier
                     .size(width = 112.dp, height = 68.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(CinetraColors.Obsidian)
-                    .border(1.dp, CinetraColors.GlassBorder, RoundedCornerShape(10.dp)),
+                    .background(palette.surfaceVariant)
+                    .border(1.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (thumb != null) {
@@ -395,7 +384,7 @@ private fun LocalVideoRowCard(
                         contentScale = ContentScale.Crop,
                     )
                 } else {
-                    Icon(Icons.Default.Movie, contentDescription = null, tint = CinetraColors.Ash, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Default.Movie, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(28.dp))
                 }
                 Box(
                     modifier = Modifier
@@ -412,7 +401,7 @@ private fun LocalVideoRowCard(
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = CinetraColors.Chalk,
+                    color = palette.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -424,18 +413,18 @@ private fun LocalVideoRowCard(
                     }
                     append(" • ${video.folderName}")
                 }
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (video.resolutionLabel.isNotBlank()) {
-                        StatusPill(label = video.resolutionLabel, color = CinetraColors.CrimsonBright)
+                        StatusPill(label = video.resolutionLabel, color = palette.accent)
                     }
                     if (video.codecSummary.isNotBlank()) {
                         Text(
                             text = video.codecSummary,
                             style = MaterialTheme.typography.labelSmall,
-                            color = CinetraColors.Ash,
+                            color = palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -447,8 +436,8 @@ private fun LocalVideoRowCard(
                     LinearProgressIndicator(
                         progress = { video.resumeFraction },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                        color = CinetraColors.CrimsonBright,
-                        trackColor = CinetraColors.Obsidian,
+                        color = palette.accentBright,
+                        trackColor = palette.trackBackground,
                     )
                 }
             }
@@ -458,12 +447,12 @@ private fun LocalVideoRowCard(
                     Icon(
                         imageVector = if (video.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = "Favorite",
-                        tint = if (video.isFavorite) CinetraColors.CrimsonBright else CinetraColors.Ash,
+                        tint = if (video.isFavorite) palette.accentBright else palette.textSecondary,
                     )
                 }
                 if (video.sourceKind == "SAF_FILE") {
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "Remove", tint = CinetraColors.Ash, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Delete, contentDescription = "Remove", tint = palette.textSecondary, modifier = Modifier.size(20.dp))
                     }
                 }
             }

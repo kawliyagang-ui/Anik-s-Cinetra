@@ -31,6 +31,7 @@ class PlayerSettingsStore(private val context: Context) {
         val AUTO_DETECT_SUBS = booleanPreferencesKey("auto_detect_subs")
         val PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
         val AUDIO_BOOST_PERCENT = intPreferencesKey("audio_boost_percent")
+        val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
     }
 
     val settings: Flow<PlayerSettingsState> = context.cinetraPlayerSettingsDataStore.data.map { prefs ->
@@ -54,7 +55,12 @@ class PlayerSettingsStore(private val context: Context) {
             autoDetectSubtitles = prefs[Keys.AUTO_DETECT_SUBS] ?: true,
             preferredAudioLanguage = prefs[Keys.PREFERRED_AUDIO_LANG] ?: "eng",
             safeAudioBoostPercent = (prefs[Keys.AUDIO_BOOST_PERCENT] ?: 0).coerceIn(0, 50),
+            autoplayNext = prefs[Keys.AUTOPLAY_NEXT] ?: true,
         )
+    }
+
+    suspend fun updateAutoplayNext(enabled: Boolean) {
+        context.cinetraPlayerSettingsDataStore.edit { it[Keys.AUTOPLAY_NEXT] = enabled }
     }
 
     suspend fun updateEngine(engine: PlaybackEnginePreference) {

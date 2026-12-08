@@ -379,38 +379,6 @@ private fun HomepageManagerPane(viewModel: AdminViewModel) {
                 }
             }
         }
-
-        item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Homepage Sections & Ordering", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                ToggleLine("Hero Banner Carousel", settings.heroEnabled) { viewModel.saveAppSettings(settings.copy(heroEnabled = it)) }
-                ToggleLine("Trending Movies", settings.trendingEnabled) { viewModel.saveAppSettings(settings.copy(trendingEnabled = it)) }
-                ToggleLine("Latest Releases", settings.latestEnabled) { viewModel.saveAppSettings(settings.copy(latestEnabled = it)) }
-                ToggleLine("Popular TV Series", settings.popularTvEnabled) { viewModel.saveAppSettings(settings.copy(popularTvEnabled = it)) }
-                ToggleLine("Top Rated Movies", settings.topRatedEnabled) { viewModel.saveAppSettings(settings.copy(topRatedEnabled = it)) }
-                ToggleLine("Recommended Content", settings.recommendedEnabled) { viewModel.saveAppSettings(settings.copy(recommendedEnabled = it)) }
-                Spacer(modifier = Modifier.height(6.dp))
-                settings.sectionOrder.forEachIndexed { index, key ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${index + 1}. ${key.replace("_", " ").uppercase()}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Chalk)
-                        Row {
-                            IconButton(enabled = index > 0, onClick = {
-                                val next = settings.sectionOrder.toMutableList()
-                                next.removeAt(index)
-                                next.add(index - 1, key)
-                                viewModel.saveAppSettings(settings.copy(sectionOrder = next))
-                            }) { Icon(Icons.Default.ArrowUpward, contentDescription = "Move Up", tint = CinetraColors.Chalk) }
-                            IconButton(enabled = index < settings.sectionOrder.lastIndex, onClick = {
-                                val next = settings.sectionOrder.toMutableList()
-                                next.removeAt(index)
-                                next.add(index + 1, key)
-                                viewModel.saveAppSettings(settings.copy(sectionOrder = next))
-                            }) { Icon(Icons.Default.ArrowDownward, contentDescription = "Move Down", tint = CinetraColors.Chalk) }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -697,6 +665,78 @@ private fun AppSettingsPane(viewModel: AdminViewModel) {
         }
 
         item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                Text("Home Page OTT Sections & Ordering", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                Text(
+                    text = "Configure live visibility and ordering of the 9 OTT Home sections synced to Main App.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinetraColors.Ash,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val sectionDisplayNames = mapOf(
+                    "hero" to "1. Hero Banner Slider",
+                    "categories" to "2. Categories & Genres",
+                    "latest" to "3. Latest Releases",
+                    "popular_movies_series" to "4. Popular Movies & Series",
+                    "ott_trending" to "5. Trending on OTT (Netflix, Prime, Disney+, Max, Apple TV+, Hulu, Paramount+, Peacock, Crunchyroll)",
+                    "top_10_movies" to "6. Top 10 Movies",
+                    "top_10_series" to "7. Top 10 Series",
+                    "browse_language" to "8. Browse by Language",
+                    "upcoming" to "9. Upcoming Movies & Series",
+                )
+
+                val currentOrder = settings.normalized().sectionOrder
+
+                currentOrder.forEachIndexed { index, key ->
+                    val displayName = sectionDisplayNames[key] ?: key
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(displayName, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Chalk, modifier = Modifier.weight(1f))
+                        Row {
+                            IconButton(
+                                enabled = index > 0,
+                                onClick = {
+                                    val next = currentOrder.toMutableList()
+                                    next.removeAt(index)
+                                    next.add(index - 1, key)
+                                    viewModel.saveAppSettings(settings.copy(sectionOrder = next))
+                                },
+                            ) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "Move Up", tint = CinetraColors.Chalk)
+                            }
+                            IconButton(
+                                enabled = index < currentOrder.lastIndex,
+                                onClick = {
+                                    val next = currentOrder.toMutableList()
+                                    next.removeAt(index)
+                                    next.add(index + 1, key)
+                                    viewModel.saveAppSettings(settings.copy(sectionOrder = next))
+                                },
+                            ) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "Move Down", tint = CinetraColors.Chalk)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Section Visibility Toggles", style = MaterialTheme.typography.titleMedium, color = CinetraColors.CrimsonBright)
+                ToggleLine("Hero Banner Slider", settings.heroEnabled) { viewModel.saveAppSettings(settings.copy(heroEnabled = it)) }
+                ToggleLine("Latest Releases Section", settings.latestEnabled) { viewModel.saveAppSettings(settings.copy(latestEnabled = it)) }
+                ToggleLine("Popular Movies & Series", settings.trendingEnabled) { viewModel.saveAppSettings(settings.copy(trendingEnabled = it)) }
+                ToggleLine("Trending on OTT Section", settings.ottTrendingEnabled) { viewModel.saveAppSettings(settings.copy(ottTrendingEnabled = it)) }
+                ToggleLine("Top 10 Movies", settings.top10MoviesEnabled) { viewModel.saveAppSettings(settings.copy(top10MoviesEnabled = it)) }
+                ToggleLine("Top 10 Series", settings.top10TvEnabled) { viewModel.saveAppSettings(settings.copy(top10TvEnabled = it)) }
+                ToggleLine("Browse by Language", settings.languageBrowseEnabled) { viewModel.saveAppSettings(settings.copy(languageBrowseEnabled = it)) }
+                ToggleLine("Upcoming Movies & Series", settings.upcomingEnabled) { viewModel.saveAppSettings(settings.copy(upcomingEnabled = it)) }
+            }
+        }
+
+        item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Cinetra Branding & Global Toggles", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
                 OutlinedTextField(value = appName, onValueChange = { appName = it }, label = { Text("App Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -718,6 +758,68 @@ private fun AppSettingsPane(viewModel: AdminViewModel) {
                     colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Save Branding Settings", color = Color.White) }
+            }
+        }
+
+        item {
+            var fbPage by remember(settings.facebookPageUrl) { mutableStateOf(settings.facebookPageUrl) }
+            var fbGroup by remember(settings.facebookGroupUrl) { mutableStateOf(settings.facebookGroupUrl) }
+            var telegram by remember(settings.telegramUrl) { mutableStateOf(settings.telegramUrl) }
+
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Social Links", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                Text("Configure official community links displayed in the Main App Settings screen.", style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = fbPage, onValueChange = { fbPage = it }, label = { Text("Facebook Page URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = fbGroup, onValueChange = { fbGroup = it }, label = { Text("Facebook Group URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = telegram, onValueChange = { telegram = it }, label = { Text("Telegram Channel URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        viewModel.saveAppSettings(
+                            settings.copy(
+                                facebookPageUrl = fbPage,
+                                facebookGroupUrl = fbGroup,
+                                telegramUrl = telegram.ifBlank { "https://t.me/cinetraup" },
+                            )
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Save Social Links", color = Color.White) }
+            }
+        }
+
+        item {
+            var smartLink by remember(settings.adSmartLink) { mutableStateOf(settings.adSmartLink) }
+            var gateEnabled by remember(settings.adGateEnabled) { mutableStateOf(settings.adGateEnabled) }
+
+            GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                Text("Advertisement (Smart Link Ad Gate)", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                Text("Users watch a 10s ad before play or download. Unlocks ad-free playback for 6 hours.", style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                Spacer(modifier = Modifier.height(8.dp))
+                ToggleLine("Enable Ad Gate System", gateEnabled) { gateEnabled = it }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = smartLink,
+                    onValueChange = { smartLink = it },
+                    label = { Text("Smart Link Ad URL (HTTPS)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        viewModel.saveAppSettings(
+                            settings.copy(
+                                adSmartLink = smartLink,
+                                adGateEnabled = gateEnabled,
+                            )
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Save Ad Gate Settings", color = Color.White) }
             }
         }
 

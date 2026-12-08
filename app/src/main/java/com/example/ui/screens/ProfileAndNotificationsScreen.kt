@@ -1,13 +1,18 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,20 +24,31 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,33 +65,50 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.AppNotification
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
+import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.UiState
 import com.example.viewmodel.MainViewModel
+import java.util.Locale
 
 @Composable
-fun ProfileScreen(
+fun SettingsScreen(
     viewModel: MainViewModel,
     onOpenMovie: (Movie) -> Unit,
     onOpenTv: (TvSeries) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenLocalLibrary: () -> Unit,
     onOpenPlayerSettings: () -> Unit,
+    onOpenAppearanceSettings: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
+    onOpenSecurity: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val palette = CinetraTheme.palette
+
+    val themeState by viewModel.themeState.collectAsStateWithLifecycle()
+    val playerSettings by viewModel.playerSettings.collectAsStateWithLifecycle()
     val notificationPrefs by viewModel.notificationPrefs.collectAsStateWithLifecycle()
+    val wifiOnlyDownloads by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val recentlyViewed by viewModel.recentlyViewed.collectAsStateWithLifecycle()
@@ -87,11 +120,46 @@ fun ProfileScreen(
     val movies = (moviesState as? UiState.Success)?.data.orEmpty()
     val tvList = (tvState as? UiState.Success)?.data.orEmpty()
 
-    var notificationPermissionGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) }
+    var notificationPermissionGranted by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+    }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationPermissionGranted = granted
+    }
+
+    // App Version Info
+    val (versionName, buildNumber) = remember(context) {
+        runCatching {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val vName = pInfo.versionName ?: "1.0.0"
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode.toLong()
+            }
+            vName to vCode
+        }.getOrDefault("1.0.0" to 1L)
+    }
+    val versionString = "v$versionName (Build $buildNumber)"
+
+    // Format downloads summary
+    val completedDownloads = allDownloads.filter { it.isCompletedPlayable }
+    val totalDownloadedBytes = completedDownloads.sumOf { it.downloadedBytes }
+    val storageSummary = remember(totalDownloadedBytes, completedDownloads.size) {
+        val mb = totalDownloadedBytes.toDouble() / (1024 * 1024)
+        val sizeStr = if (mb < 1024) {
+            String.format(Locale.US, "%.1f MB", mb)
+        } else {
+            String.format(Locale.US, "%.2f GB", mb / 1024.0)
+        }
+        if (completedDownloads.isEmpty()) {
+            "0 downloads • 0 MB used"
+        } else {
+            "${completedDownloads.size} ready offline • $sizeStr used"
+        }
     }
 
     fun openEntry(mediaType: String, targetId: String, title: String, posterUrl: String, rating: Double) {
@@ -118,20 +186,42 @@ fun ProfileScreen(
         }
     }
 
+    fun launchExternalUrl(url: String) {
+        if (url.isBlank()) return
+        runCatching {
+            val safeUrl = if (!url.startsWith("http://") && !url.startsWith("https://")) "https://$url" else url
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+            context.startActivity(intent)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .statusBarsPadding(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Page Title
         item {
-            Text("Library & Preferences", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                modifier = Modifier.testTag("settings_screen_title"),
+            )
         }
 
+        // Group 1: Top Brand Card
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_brand_card"),
+                accentBorder = true,
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -140,36 +230,49 @@ fun ProfileScreen(
                         painter = painterResource(id = SharedR.drawable.img_cinetra_logo),
                         contentDescription = "Cinetra 3D C Logo",
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(64.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.5.dp, CinetraColors.Crimson.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
+                            .border(1.5.dp, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
                         contentScale = ContentScale.Crop,
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Cinetra Cinema Pass",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = CinetraColors.Chalk,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Cinetra",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                            )
+                            StatusPill(label = "HD", color = palette.accent)
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Favorites, watchlist, and history saved on this device.",
+                            text = "Watch movies & series in HD",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = CinetraColors.Ash,
+                            color = palette.textSecondary,
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        StatusPill(label = "INSTANT ACCESS", color = CinetraColors.CrimsonBright)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = versionString,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentBright,
+                        )
                     }
                 }
             }
         }
 
+        // Section 2: APPEARANCE
         item {
-            val completedCount = allDownloads.count { it.isCompletedPlayable }
+            SettingsSectionHeader(title = "Appearance")
             GlassCard(
-                modifier = Modifier.fillMaxWidth().testTag("profile_my_downloads_card"),
-                onClick = onOpenDownloads,
-                accentBorder = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_appearance_theme_card"),
+                onClick = onOpenAppearanceSettings,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -181,213 +284,770 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = "My Downloads",
-                            tint = CinetraColors.CrimsonBright,
-                            modifier = Modifier.size(28.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Appearance & Theme",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Column {
-                            Text("My Downloads", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
                             Text(
-                                text = if (allDownloads.isEmpty()) "Download movies & episodes for offline playback"
-                                else "$completedCount ready offline • ${allDownloads.size} total",
+                                text = "Appearance & Theme",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "${themeState.themeMode.label} • ${themeState.activePresetName}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = CinetraColors.Ash,
+                                color = palette.textSecondary,
                             )
                         }
                     }
-                    StatusPill(label = "OPEN", color = CinetraColors.Emerald)
-                }
-            }
-        }
-
-        item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth().testTag("profile_local_library_card"),
-                onClick = onOpenLocalLibrary,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VideoLibrary,
-                            contentDescription = "Local Video Library",
-                            tint = CinetraColors.CrimsonBright,
-                            modifier = Modifier.size(28.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent)
+                                .border(1.5.dp, palette.textPrimary.copy(alpha = 0.3f), CircleShape),
                         )
-                        Column {
-                            Text("Local Video Player", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                            Text(
-                                text = "${localVideos.size} device videos • MP4, MKV, HEVC, AV1, WebM, AVI",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinetraColors.Ash,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
-                    StatusPill(label = "VLC+EXO", color = CinetraColors.Amber)
                 }
             }
         }
 
+        // Section 3: PLAYBACK
         item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth().testTag("profile_player_settings_card"),
-                onClick = onOpenPlayerSettings,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            SettingsSectionHeader(title = "Playback")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Universal Player Settings
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_universal_player_card"),
+                    onClick = onOpenPlayerSettings,
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Universal Player Settings",
-                            tint = CinetraColors.CrimsonBright,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Column {
-                            Text("Universal Player Settings", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                            Text(
-                                text = "Engine, HW/SW decoder, 2x long-press, subtitles & audio",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinetraColors.Ash,
-                            )
-                        }
-                    }
-                    StatusPill(label = "CONFIG", color = CinetraColors.CrimsonBright)
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Favorite, contentDescription = null, tint = CinetraColors.CrimsonBright)
-                    Text("Favorites (${favorites.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                }
-                if (favorites.isEmpty()) {
-                    EmptyStateView("No Favorites Yet", "Tap Favorite on any movie or TV series.", Icons.Default.Favorite)
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(favorites, key = { it.id }) { fav ->
-                            PosterCard(
-                                title = fav.title,
-                                posterUrl = fav.posterUrl,
-                                rating = fav.rating,
-                                badgeLabel = if (fav.mediaType == "tv") "TV" else null,
-                                onClick = { openEntry(fav.mediaType, fav.targetId, fav.title, fav.posterUrl, fav.rating) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Bookmark, contentDescription = null, tint = CinetraColors.GoldStar)
-                    Text("Watchlist (${watchlist.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                }
-                if (watchlist.isEmpty()) {
-                    EmptyStateView("Watchlist Empty", "Save movies and shows to watch later.", Icons.Default.Bookmark)
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(watchlist, key = { it.id }) { item ->
-                            PosterCard(
-                                title = item.title,
-                                posterUrl = item.posterUrl,
-                                rating = item.rating,
-                                badgeLabel = if (item.mediaType == "tv") "TV" else null,
-                                onClick = { openEntry(item.mediaType, item.targetId, item.title, item.posterUrl, item.rating) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.History, contentDescription = null, tint = CinetraColors.Ash)
-                    Text("Recently Viewed (${recentlyViewed.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                }
-                if (recentlyViewed.isEmpty()) {
-                    EmptyStateView("No History Yet", "Titles you inspect will appear here.", Icons.Default.History)
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(recentlyViewed, key = { it.id }) { entry ->
-                            PosterCard(
-                                title = entry.title,
-                                posterUrl = entry.posterUrl,
-                                rating = entry.rating,
-                                onClick = { openEntry(entry.mediaType, entry.targetId, entry.title, entry.posterUrl, entry.rating) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            val nMovies = notificationPrefs.notifyMovies
-            val nSeries = notificationPrefs.notifySeries
-            val nEpisodes = notificationPrefs.notifyEpisodes
-            val nAnnouncements = notificationPrefs.notifyAnnouncements
-
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = CinetraColors.CrimsonBright)
-                    Text("Notification Preferences", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                PreferenceToggleRow("New Movies", nMovies) {
-                    viewModel.updateNotificationPrefs(it, nSeries, nEpisodes, nAnnouncements)
-                }
-                PreferenceToggleRow("New TV Series", nSeries) {
-                    viewModel.updateNotificationPrefs(nMovies, it, nEpisodes, nAnnouncements)
-                }
-                PreferenceToggleRow("New Episodes", nEpisodes) {
-                    viewModel.updateNotificationPrefs(nMovies, nSeries, it, nAnnouncements)
-                }
-                PreferenceToggleRow("Announcements", nAnnouncements) {
-                    viewModel.updateNotificationPrefs(nMovies, nSeries, nEpisodes, it)
-                }
-                if (!notificationPermissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Enable Device Push Alerts", color = Color.White)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Universal Player Settings",
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Universal Player Settings",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "Engine, HW/SW decoder, subtitles & audio",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                // Local Video Player
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_local_player_card"),
+                    onClick = onOpenLocalLibrary,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = "Local Video Player",
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Local Video Player",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "${localVideos.size} device videos • MKV, MP4, AVI, WebM",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        StatusPill(label = "EXO", color = palette.amber)
+                    }
+                }
+
+                // Autoplay Next Episode Toggle
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SkipNext,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Autoplay Next Episode",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "Seamlessly play next episode when current ends",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = playerSettings.autoplayNext,
+                            onCheckedChange = { viewModel.updateAutoplayNext(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.onAccent,
+                                checkedTrackColor = palette.accent,
+                            ),
+                            modifier = Modifier.testTag("settings_autoplay_toggle"),
+                        )
                     }
                 }
             }
+        }
+
+        // Section 4: DOWNLOADS
+        item {
+            SettingsSectionHeader(title = "Downloads")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // My Downloads
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_my_downloads_card"),
+                    onClick = onOpenDownloads,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "My Downloads",
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "My Downloads",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = storageSummary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        StatusPill(label = "OPEN", color = palette.emerald)
+                    }
+                }
+
+                // Wi-Fi Only Downloads Toggle
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Wifi,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Wi-Fi Only Downloads",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "Save cellular data by downloading only on Wi-Fi",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = wifiOnlyDownloads,
+                            onCheckedChange = { viewModel.setWifiOnlyDownloads(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.onAccent,
+                                checkedTrackColor = palette.accent,
+                            ),
+                            modifier = Modifier.testTag("settings_wifi_only_toggle"),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 5: SAVED LIBRARY & HISTORY (Preserves all favorites, watchlist, and history)
+        item {
+            SettingsSectionHeader(title = "Saved Library & History")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Favorites
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.Favorite, contentDescription = null, tint = palette.accentBright)
+                        Text(
+                            text = "Favorites (${favorites.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    if (favorites.isEmpty()) {
+                        EmptyStateView("No Favorites Yet", "Tap Favorite on any movie or TV series.", Icons.Default.Favorite)
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(favorites, key = { it.id }) { fav ->
+                                PosterCard(
+                                    title = fav.title,
+                                    posterUrl = fav.posterUrl,
+                                    rating = fav.rating,
+                                    badgeLabel = if (fav.mediaType == "tv") "TV" else null,
+                                    onClick = { openEntry(fav.mediaType, fav.targetId, fav.title, fav.posterUrl, fav.rating) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Watchlist
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = palette.goldStar)
+                        Text(
+                            text = "Watchlist (${watchlist.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    if (watchlist.isEmpty()) {
+                        EmptyStateView("Watchlist Empty", "Save movies and shows to watch later.", Icons.Default.Bookmark)
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(watchlist, key = { it.id }) { item ->
+                                PosterCard(
+                                    title = item.title,
+                                    posterUrl = item.posterUrl,
+                                    rating = item.rating,
+                                    badgeLabel = if (item.mediaType == "tv") "TV" else null,
+                                    onClick = { openEntry(item.mediaType, item.targetId, item.title, item.posterUrl, item.rating) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Recently Viewed
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = null, tint = palette.textSecondary)
+                        Text(
+                            text = "Recently Viewed (${recentlyViewed.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    if (recentlyViewed.isEmpty()) {
+                        EmptyStateView("No History Yet", "Titles you inspect will appear here.", Icons.Default.History)
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(recentlyViewed, key = { it.id }) { entry ->
+                                PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    rating = entry.rating,
+                                    onClick = { openEntry(entry.mediaType, entry.targetId, entry.title, entry.posterUrl, entry.rating) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 6: NOTIFICATIONS
+        item {
+            SettingsSectionHeader(title = "Notifications")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = palette.accentBright)
+                        Text(
+                            text = "Alerts & Updates",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // New Releases Toggle
+                    SettingsInlineToggle(
+                        label = "New Releases",
+                        description = "Get notified about latest movie releases and series",
+                        checked = notificationPrefs.notifyMovies || notificationPrefs.notifySeries,
+                        onCheckedChange = { viewModel.updateNewReleasesNotification(it) },
+                        testTag = "toggle_new_releases_notification",
+                    )
+
+                    // Download Complete Toggle
+                    SettingsInlineToggle(
+                        label = "Download Complete",
+                        description = "Alert when background file downloads finish",
+                        checked = notificationPrefs.notifyDownloadComplete,
+                        onCheckedChange = { viewModel.updateDownloadCompleteNotification(it) },
+                        testTag = "toggle_download_complete_notification",
+                    )
+
+                    if (!notificationPermissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                        Spacer(modifier = Modifier.height(8.dp))
+                        GlassButton(
+                            onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            accentGlow = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_grant_notification_permission_btn"),
+                        ) {
+                            Text("Enable Device Push Alerts", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 7: ABOUT & COMMUNITY
+        item {
+            SettingsSectionHeader(title = "About & Community")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Facebook Page (Shown only if configured in AppSettings)
+                if (appSettings.facebookPageUrl.isNotBlank()) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Public,
+                                        contentDescription = null,
+                                        tint = palette.accentBright,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Facebook Page",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        text = "Follow our official page for updates",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                            val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                            GlassButton(
+                                onClick = { launchExternalUrl(appSettings.facebookPageUrl) },
+                                accentGlow = true,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.testTag("settings_facebook_page_btn"),
+                            ) {
+                                Text("Follow", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                            }
+                        }
+                    }
+                }
+
+                // Facebook Group (Shown only if configured in AppSettings)
+                if (appSettings.facebookGroupUrl.isNotBlank()) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Public,
+                                        contentDescription = null,
+                                        tint = palette.accentBright,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Facebook Group",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        text = "Join fellow movie & series fans",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                            val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                            GlassButton(
+                                onClick = { launchExternalUrl(appSettings.facebookGroupUrl) },
+                                accentGlow = true,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.testTag("settings_facebook_group_btn"),
+                            ) {
+                                Text("Join Now", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                            }
+                        }
+                    }
+                }
+
+                // Telegram Channel (Always present, defaults to https://t.me/cinetraup)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Send,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Telegram Channel",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "@cinetraup",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                        GlassButton(
+                            onClick = {
+                                val url = appSettings.telegramUrl.ifBlank { "https://t.me/cinetraup" }
+                                launchExternalUrl(url)
+                            },
+                            accentGlow = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.testTag("settings_telegram_channel_btn"),
+                        ) {
+                            Text("Join", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                        }
+                    }
+                }
+
+                // Legal Documents
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Privacy Policy
+                        SettingsLegalLinkRow(
+                            title = "Privacy Policy",
+                            icon = Icons.Default.Lock,
+                            onClick = onOpenPrivacyPolicy,
+                            testTag = "settings_privacy_policy_btn",
+                        )
+
+                        // Terms & Conditions
+                        SettingsLegalLinkRow(
+                            title = "Terms & Conditions",
+                            icon = Icons.Default.Gavel,
+                            onClick = onOpenTerms,
+                            testTag = "settings_terms_btn",
+                        )
+
+                        // Security
+                        SettingsLegalLinkRow(
+                            title = "Security",
+                            icon = Icons.Default.Shield,
+                            onClick = onOpenSecurity,
+                            testTag = "settings_security_btn",
+                        )
+                    }
+                }
+
+                // About Cinetra Row
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "About Cinetra",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = versionString,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        StatusPill(label = "OFFICIAL", color = palette.accent)
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
+/**
+ * Backward-compatible alias for existing code calling ProfileScreen.
+ */
 @Composable
-private fun PreferenceToggleRow(
+fun ProfileScreen(
+    viewModel: MainViewModel,
+    onOpenMovie: (Movie) -> Unit,
+    onOpenTv: (TvSeries) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenLocalLibrary: () -> Unit,
+    onOpenPlayerSettings: () -> Unit,
+    onOpenAppearanceSettings: () -> Unit,
+) {
+    SettingsScreen(
+        viewModel = viewModel,
+        onOpenMovie = onOpenMovie,
+        onOpenTv = onOpenTv,
+        onOpenDownloads = onOpenDownloads,
+        onOpenLocalLibrary = onOpenLocalLibrary,
+        onOpenPlayerSettings = onOpenPlayerSettings,
+        onOpenAppearanceSettings = onOpenAppearanceSettings,
+    )
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    val palette = CinetraTheme.palette
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = palette.accentBright,
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun SettingsInlineToggle(
     label: String,
+    description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    testTag: String? = null,
 ) {
+    val palette = CinetraTheme.palette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -395,14 +1055,71 @@ private fun PreferenceToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = CinetraColors.Chalk)
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = CinetraColors.Crimson,
+                checkedThumbColor = palette.onAccent,
+                checkedTrackColor = palette.accent,
             ),
+            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier,
+        )
+    }
+}
+
+@Composable
+private fun SettingsLegalLinkRow(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String? = null,
+) {
+    val palette = CinetraTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.accentBright,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+            contentDescription = null,
+            tint = palette.textSecondary,
+            modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -414,9 +1131,11 @@ fun NotificationsSheet(
     onDismiss: () -> Unit,
     onSelectNotification: (AppNotification) -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CinetraColors.Charcoal,
+        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        contentColor = palette.textPrimary,
     ) {
         Column(
             modifier = Modifier
@@ -425,7 +1144,7 @@ fun NotificationsSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Cinetra Updates", style = MaterialTheme.typography.headlineSmall, color = CinetraColors.Chalk)
+            Text("Cinetra Updates", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
             if (notifications.isEmpty()) {
                 EmptyStateView(
                     title = "You're All Caught Up",
@@ -438,11 +1157,11 @@ fun NotificationsSheet(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { onSelectNotification(item) },
                     ) {
-                        StatusPill(label = item.category.replace("_", " ").uppercase(), color = CinetraColors.Crimson)
+                        StatusPill(label = item.category.replace("_", " ").uppercase(), color = palette.accent)
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(item.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                        Text(item.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(item.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                        Text(item.message, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     }
                 }
             }

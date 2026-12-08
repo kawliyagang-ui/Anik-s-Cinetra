@@ -22,6 +22,7 @@ data class NotificationPreferences(
     val notifySeries: Boolean = true,
     val notifyEpisodes: Boolean = true,
     val notifyAnnouncements: Boolean = true,
+    val notifyDownloadComplete: Boolean = true,
 )
 
 /**
@@ -38,6 +39,40 @@ class LocalLibraryStore(private val context: Context) {
         val NOTIFY_SERIES = booleanPreferencesKey("notify_series")
         val NOTIFY_EPISODES = booleanPreferencesKey("notify_episodes")
         val NOTIFY_ANNOUNCEMENTS = booleanPreferencesKey("notify_announcements")
+        val NOTIFY_DOWNLOAD_COMPLETE = booleanPreferencesKey("notify_download_complete")
+        val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
+        val AD_UNLOCK_UNTIL_MS = androidx.datastore.preferences.core.longPreferencesKey("ad_unlock_until_ms")
+        val NOTIFICATION_PROMPT_SHOWN = booleanPreferencesKey("notification_prompt_shown")
+    }
+
+    val wifiOnlyDownloads: Flow<Boolean> = context.cinetraLibraryDataStore.data.map { prefs ->
+        prefs[Keys.WIFI_ONLY_DOWNLOADS] ?: false
+    }
+
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.WIFI_ONLY_DOWNLOADS] = enabled
+        }
+    }
+
+    val adUnlockUntilMs: Flow<Long> = context.cinetraLibraryDataStore.data.map { prefs ->
+        prefs[Keys.AD_UNLOCK_UNTIL_MS] ?: 0L
+    }
+
+    val notificationPromptShown: Flow<Boolean> = context.cinetraLibraryDataStore.data.map { prefs ->
+        prefs[Keys.NOTIFICATION_PROMPT_SHOWN] ?: false
+    }
+
+    suspend fun setAdUnlockUntilMs(untilMs: Long) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.AD_UNLOCK_UNTIL_MS] = untilMs
+        }
+    }
+
+    suspend fun setNotificationPromptShown(shown: Boolean) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.NOTIFICATION_PROMPT_SHOWN] = shown
+        }
     }
 
     val favorites: Flow<List<UserMediaEntry>> = context.cinetraLibraryDataStore.data.map { prefs ->
@@ -58,6 +93,7 @@ class LocalLibraryStore(private val context: Context) {
             notifySeries = prefs[Keys.NOTIFY_SERIES] ?: true,
             notifyEpisodes = prefs[Keys.NOTIFY_EPISODES] ?: true,
             notifyAnnouncements = prefs[Keys.NOTIFY_ANNOUNCEMENTS] ?: true,
+            notifyDownloadComplete = prefs[Keys.NOTIFY_DOWNLOAD_COMPLETE] ?: true,
         )
     }
 
@@ -151,12 +187,14 @@ class LocalLibraryStore(private val context: Context) {
         notifySeries: Boolean,
         notifyEpisodes: Boolean,
         notifyAnnouncements: Boolean,
+        notifyDownloadComplete: Boolean = true,
     ) {
         context.cinetraLibraryDataStore.edit { prefs ->
             prefs[Keys.NOTIFY_MOVIES] = notifyMovies
             prefs[Keys.NOTIFY_SERIES] = notifySeries
             prefs[Keys.NOTIFY_EPISODES] = notifyEpisodes
             prefs[Keys.NOTIFY_ANNOUNCEMENTS] = notifyAnnouncements
+            prefs[Keys.NOTIFY_DOWNLOAD_COMPLETE] = notifyDownloadComplete
         }
     }
 

@@ -23,7 +23,14 @@ object TmdbImageUrl {
 @JsonClass(generateAdapter = true)
 data class TmdbPagedResponse(
     val page: Int = 1,
+    @Json(name = "total_pages") val totalPages: Int = 1,
     val results: List<TmdbMediaDto> = emptyList(),
+)
+
+data class TmdbPagedResult(
+    val page: Int,
+    val totalPages: Int,
+    val items: List<TmdbMediaDto>,
 )
 
 @JsonClass(generateAdapter = true)
@@ -120,7 +127,10 @@ interface TmdbApiService {
     suspend fun getTrendingAll(@Query("api_key") apiKey: String): TmdbPagedResponse
 
     @GET("movie/popular")
-    suspend fun getPopularMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
+    suspend fun getPopularMovies(
+        @Query("api_key") apiKey: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
 
     @GET("movie/top_rated")
     suspend fun getTopRatedMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
@@ -129,7 +139,10 @@ interface TmdbApiService {
     suspend fun getNowPlayingMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
 
     @GET("tv/popular")
-    suspend fun getPopularTv(@Query("api_key") apiKey: String): TmdbPagedResponse
+    suspend fun getPopularTv(
+        @Query("api_key") apiKey: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
 
     @GET("search/multi")
     suspend fun searchMulti(
@@ -155,6 +168,32 @@ interface TmdbApiService {
         @Path("season_number") seasonNumber: Int,
         @Query("api_key") apiKey: String,
     ): TmdbSeasonDetailDto
+
+    @GET("discover/movie")
+    suspend fun discoverMovies(
+        @Query("api_key") apiKey: String,
+        @Query("with_genres") genreId: Int? = null,
+        @Query("with_original_language") language: String? = null,
+        @Query("sort_by") sortBy: String? = null,
+        @Query("with_watch_providers") watchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
+    ): TmdbPagedResponse
+
+    @GET("discover/tv")
+    suspend fun discoverTv(
+        @Query("api_key") apiKey: String,
+        @Query("with_genres") genreId: Int? = null,
+        @Query("with_original_language") language: String? = null,
+        @Query("sort_by") sortBy: String? = null,
+        @Query("with_watch_providers") watchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = null,
+    ): TmdbPagedResponse
+
+    @GET("movie/upcoming")
+    suspend fun getUpcomingMovies(@Query("api_key") apiKey: String): TmdbPagedResponse
+
+    @GET("tv/on_the_air")
+    suspend fun getUpcomingTv(@Query("api_key") apiKey: String): TmdbPagedResponse
 
     @GET("genre/movie/list")
     suspend fun getMovieGenres(@Query("api_key") apiKey: String): TmdbGenresResponse
@@ -192,8 +231,22 @@ class TmdbRepository(private val apiKey: String) {
         service.getPopularMovies(apiKey).results.map { it.copy(mediaType = "movie") }
     }
 
+    suspend fun fetchPopularMoviesPage(page: Int = 1): Result<TmdbPagedResult> = runSafe {
+        val response = service.getPopularMovies(apiKey, page = page.coerceAtLeast(1))
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "movie") },
+        )
+    }
+
     suspend fun fetchTopRatedMovies(): Result<List<TmdbMediaDto>> = runSafe {
         service.getTopRatedMovies(apiKey).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchTopRatedTv(): Result<List<TmdbMediaDto>> = runSafe {
+        // use popular tv sorted or discover top rated tv
+        service.getPopularTv(apiKey).results.map { it.copy(mediaType = "tv") }.sortedByDescending { it.voteAverage }
     }
 
     suspend fun fetchLatestMovies(): Result<List<TmdbMediaDto>> = runSafe {
@@ -202,6 +255,43 @@ class TmdbRepository(private val apiKey: String) {
 
     suspend fun fetchPopularTv(): Result<List<TmdbMediaDto>> = runSafe {
         service.getPopularTv(apiKey).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun fetchPopularTvPage(page: Int = 1): Result<TmdbPagedResult> = runSafe {
+        val response = service.getPopularTv(apiKey, page = page.coerceAtLeast(1))
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "tv") },
+        )
+    }
+
+    suspend fun fetchUpcomingMovies(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getUpcomingMovies(apiKey).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchUpcomingTv(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getUpcomingTv(apiKey).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun discoverMoviesByGenre(genreId: Int): Result<List<TmdbMediaDto>> = runSafe {
+        service.discoverMovies(apiKey, genreId = genreId).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun discoverMoviesByLanguage(languageCode: String): Result<List<TmdbMediaDto>> = runSafe {
+        service.discoverMovies(apiKey, language = languageCode).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun discoverTvByLanguage(languageCode: String): Result<List<TmdbMediaDto>> = runSafe {
+        service.discoverTv(apiKey, language = languageCode).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun discoverMoviesByProvider(providerId: String, region: String = "US"): Result<List<TmdbMediaDto>> = runSafe {
+        service.discoverMovies(apiKey, watchProviders = providerId, watchRegion = region).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun discoverTvByProvider(providerId: String, region: String = "US"): Result<List<TmdbMediaDto>> = runSafe {
+        service.discoverTv(apiKey, watchProviders = providerId, watchRegion = region).results.map { it.copy(mediaType = "tv") }
     }
 
     suspend fun search(query: String): Result<List<TmdbMediaDto>> = runSafe {

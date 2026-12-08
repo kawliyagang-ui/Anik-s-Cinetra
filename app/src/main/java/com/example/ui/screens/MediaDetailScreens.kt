@@ -41,14 +41,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,12 +74,14 @@ import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.model.WatchLink
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbImageUrl
 import com.cinetra.shared.tmdb.TmdbSeasonDetailDto
 import com.cinetra.shared.tmdb.TmdbTvDetailDto
 import com.cinetra.shared.ui.EmptyStateView
+import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
+import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UrlValidator
@@ -205,10 +204,11 @@ fun MovieDetailScreen(
         )
     }
 
+    val palette = CinetraTheme.palette
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .navigationBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
@@ -237,7 +237,7 @@ fun MovieDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         enrichedMovie.genres.forEach { genre ->
-                            StatusPill(label = genre, color = CinetraColors.Ash)
+                            StatusPill(label = genre, color = palette.textSecondary)
                         }
                     }
                     Spacer(modifier = Modifier.height(14.dp))
@@ -248,7 +248,7 @@ fun MovieDetailScreen(
                 if (readyMovieDownload != null) {
                     Button(
                         onClick = { onPlayOffline(readyMovieDownload, listOf(readyMovieDownload)) },
-                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Emerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -264,37 +264,39 @@ fun MovieDetailScreen(
 
                 // Separate WATCH NOW & DOWNLOAD buttons
                 if (canWatchNow || canDownload) {
+                    val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (canWatchNow) {
-                            Button(
+                            GlassButton(
                                 onClick = ::launchWatchNow,
-                                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                                accentGlow = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp)
                                     .testTag("movie_watch_button"),
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("WATCH NOW", fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("WATCH NOW", fontWeight = FontWeight.Bold, color = watchContentColor)
                             }
                         }
                         if (canDownload) {
-                            OutlinedButton(
+                            GlassButton(
                                 onClick = ::launchDownload,
+                                accentGlow = false,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp)
                                     .testTag("movie_download_button"),
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = null, tint = CinetraColors.Chalk)
+                                Icon(Icons.Default.Download, contentDescription = null, tint = palette.textPrimary)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (isMovieOfflineReady) "DOWNLOADED" else "DOWNLOAD",
                                     fontWeight = FontWeight.Bold,
-                                    color = CinetraColors.Chalk,
+                                    color = palette.textPrimary,
                                 )
                             }
                         }
@@ -304,7 +306,7 @@ fun MovieDetailScreen(
                         Text(
                             text = "Playback and downloads are currently disabled for this title.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = CinetraColors.Ash,
+                            color = palette.textSecondary,
                         )
                     }
                 }
@@ -324,21 +326,23 @@ fun MovieDetailScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (watchLinks.isNotEmpty() && canWatchNow) {
-                            OutlinedButton(
+                            GlassButton(
                                 onClick = { showCustomWatchSheet = true },
+                                accentGlow = false,
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(44.dp),
+                                modifier = Modifier.weight(1f).height(48.dp),
                             ) {
-                                Text("More Servers (${watchLinks.size})", color = CinetraColors.Chalk)
+                                Text("More Servers (${watchLinks.size})", color = palette.textPrimary)
                             }
                         }
                         if (downloadLinks.isNotEmpty() && canDownload) {
-                            OutlinedButton(
+                            GlassButton(
                                 onClick = { showCustomDownloadSheet = true },
+                                accentGlow = false,
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(44.dp),
+                                modifier = Modifier.weight(1f).height(48.dp),
                             ) {
-                                Text("Mirror Downloads (${downloadLinks.size})", color = CinetraColors.Chalk)
+                                Text("Mirror Downloads (${downloadLinks.size})", color = palette.textPrimary)
                             }
                         }
                     }
@@ -346,10 +350,11 @@ fun MovieDetailScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    GlassButton(
                         onClick = {
                             viewModel.toggleFavorite("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
                         },
+                        accentGlow = false,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -359,15 +364,16 @@ fun MovieDetailScreen(
                         Icon(
                             imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Favorite",
-                            tint = if (isFav) CinetraColors.CrimsonBright else CinetraColors.Chalk,
+                            tint = if (isFav) palette.accentBright else palette.textPrimary,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isFav) "Favorited" else "Favorite", color = CinetraColors.Chalk)
+                        Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary)
                     }
-                    OutlinedButton(
+                    GlassButton(
                         onClick = {
                             viewModel.toggleWatchlist("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
                         },
+                        accentGlow = false,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -377,21 +383,21 @@ fun MovieDetailScreen(
                         Icon(
                             imageVector = if (isInWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Watchlist",
-                            tint = if (isInWatchlist) CinetraColors.GoldStar else CinetraColors.Chalk,
+                            tint = if (isInWatchlist) palette.goldStar else palette.textPrimary,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isInWatchlist) "In Watchlist" else "Watchlist", color = CinetraColors.Chalk)
+                        Text(if (isInWatchlist) "In Watchlist" else "Watchlist", color = palette.textPrimary)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Overview", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                    Text("Overview", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = enrichedMovie.overview.ifBlank { "No overview provided yet." },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = CinetraColors.Ash,
+                        color = palette.textSecondary,
                     )
                 }
             }
@@ -518,10 +524,11 @@ fun TvSeriesDetailScreen(
     val isFav = favorites.any { it.targetId == series.id }
     val isInWatchlist = watchlist.any { it.targetId == series.id }
 
+    val palette = CinetraTheme.palette
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinetraColors.Obsidian)
+            .background(Color.Transparent)
             .navigationBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
@@ -552,13 +559,14 @@ fun TvSeriesDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        genres.forEach { StatusPill(label = it, color = CinetraColors.Ash) }
+                        genres.forEach { StatusPill(label = it, color = palette.textSecondary) }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    GlassButton(
                         onClick = { viewModel.toggleFavorite("tv", series.id, series.title, series.posterUrl, series.rating) },
+                        accentGlow = false,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -568,13 +576,14 @@ fun TvSeriesDetailScreen(
                         Icon(
                             imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Favorite",
-                            tint = if (isFav) CinetraColors.CrimsonBright else CinetraColors.Chalk,
+                            tint = if (isFav) palette.accentBright else palette.textPrimary,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isFav) "Favorited" else "Favorite", color = CinetraColors.Chalk)
+                        Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary)
                     }
-                    OutlinedButton(
+                    GlassButton(
                         onClick = { viewModel.toggleWatchlist("tv", series.id, series.title, series.posterUrl, series.rating) },
+                        accentGlow = false,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -584,20 +593,20 @@ fun TvSeriesDetailScreen(
                         Icon(
                             imageVector = if (isInWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Watchlist",
-                            tint = if (isInWatchlist) CinetraColors.GoldStar else CinetraColors.Chalk,
+                            tint = if (isInWatchlist) palette.goldStar else palette.textPrimary,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isInWatchlist) "In Watchlist" else "Watchlist", color = CinetraColors.Chalk)
+                        Text(if (isInWatchlist) "In Watchlist" else "Watchlist", color = palette.textPrimary)
                     }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Series Overview", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                    Text("Series Overview", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = series.overview.ifBlank { tmdbDetail?.overview.orEmpty() }.ifBlank { "No overview available." },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = CinetraColors.Ash,
+                        color = palette.textSecondary,
                     )
                 }
                 lastWatchedHistory?.let { history ->
@@ -613,18 +622,18 @@ fun TvSeriesDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Continue Offline", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                                    Text("Continue Offline", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                                     Text(
                                         text = "S${history.lastSeasonNumber}E${history.lastEpisodeNumber}: ${history.lastEpisodeTitle}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = CinetraColors.Ash,
+                                        color = palette.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Button(
                                     onClick = { onPlayOffline(resumeTarget, seriesCompletedDownloads) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Emerald),
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
                                     shape = RoundedCornerShape(10.dp),
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
@@ -636,25 +645,19 @@ fun TvSeriesDetailScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("Seasons", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                Text("Seasons", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(seasonNumbers, key = { it }) { num ->
-                        FilterChip(
+                        GlassChip(
                             selected = selectedSeasonNumber == num,
                             onClick = { selectedSeasonNumber = num },
-                            label = { Text("Season $num") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CinetraColors.Crimson,
-                                selectedLabelColor = Color.White,
-                                containerColor = CinetraColors.GlassSurface,
-                                labelColor = CinetraColors.Chalk,
-                            ),
+                            label = "Season $num",
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Episodes", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+                Text("Episodes", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
         }
 
@@ -693,7 +696,7 @@ fun TvSeriesDetailScreen(
                             modifier = Modifier
                                 .size(width = 112.dp, height = 68.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(CinetraColors.Obsidian),
+                                .background(palette.surfaceVariant),
                         ) {
                             if (ep.thumbnailUrl.isNotBlank()) {
                                 AsyncImage(
@@ -715,19 +718,19 @@ fun TvSeriesDetailScreen(
                             Text(
                                 text = "S${ep.seasonNumber} • E${ep.episodeNumber}  ${if (ep.runtimeMinutes > 0) "• ${ep.runtimeMinutes}m" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CinetraColors.CrimsonBright,
+                                color = palette.accentBright,
                             )
                             Text(
                                 text = ep.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = CinetraColors.Chalk,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = ep.overview.ifBlank { "Episode details available." },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = CinetraColors.Ash,
+                                color = palette.textSecondary,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -738,7 +741,7 @@ fun TvSeriesDetailScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
                             onClick = { onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) }) },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Emerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -752,10 +755,11 @@ fun TvSeriesDetailScreen(
                     }
 
                     if (epCanWatch || epCanDownload) {
+                        val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (epCanWatch) {
-                                Button(
+                                GlassButton(
                                     onClick = {
                                         if (providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled) {
                                             val embedUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
@@ -783,20 +787,20 @@ fun TvSeriesDetailScreen(
                                             watchTargetEpisode = ep
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                                    accentGlow = true,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("ep_watch_${ep.seasonNumber}_${ep.episodeNumber}"),
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = watchContentColor)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Watch Now", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text("Watch Now", fontWeight = FontWeight.SemiBold, color = watchContentColor)
                                 }
                             }
                             if (epCanDownload) {
-                                OutlinedButton(
+                                GlassButton(
                                     onClick = {
                                         if (readyEpDownload != null) {
                                             onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) })
@@ -804,15 +808,16 @@ fun TvSeriesDetailScreen(
                                             downloadTargetEpisode = ep
                                         }
                                     },
+                                    accentGlow = false,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("ep_download_${ep.seasonNumber}_${ep.episodeNumber}"),
                                 ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp), tint = CinetraColors.Chalk)
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.textPrimary)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(if (epOfflineReady) "Saved" else "Download", fontWeight = FontWeight.SemiBold, color = CinetraColors.Chalk)
+                                    Text(if (epOfflineReady) "Saved" else "Download", fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                                 }
                             }
                         }
@@ -911,6 +916,7 @@ private fun InlineDownloadProgressCard(
     onRetry: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -920,11 +926,11 @@ private fun InlineDownloadProgressCard(
             Text(
                 text = "${entity.status}: ${formatBytes(entity.downloadedBytes)} / ${if (entity.totalBytes > 0) formatBytes(entity.totalBytes) else "..."}",
                 style = MaterialTheme.typography.bodySmall,
-                color = CinetraColors.Chalk,
+                color = palette.textPrimary,
             )
             StatusPill(
                 label = entity.status,
-                color = if (entity.status == DownloadStatus.FAILED) CinetraColors.RoseError else CinetraColors.CrimsonBright,
+                color = if (entity.status == DownloadStatus.FAILED) palette.roseError else palette.accentBright,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -932,59 +938,67 @@ private fun InlineDownloadProgressCard(
             LinearProgressIndicator(
                 progress = { entity.progressFraction },
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = CinetraColors.Crimson,
-                trackColor = CinetraColors.Obsidian,
+                color = palette.accent,
+                trackColor = palette.trackBackground,
             )
         } else if (entity.status == DownloadStatus.DOWNLOADING || entity.status == DownloadStatus.VERIFYING) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = CinetraColors.Crimson,
-                trackColor = CinetraColors.Obsidian,
+                color = palette.accent,
+                trackColor = palette.trackBackground,
             )
         }
         if (!entity.errorMessage.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
-            Text(entity.errorMessage, style = MaterialTheme.typography.bodySmall, color = CinetraColors.RoseError)
+            Text(entity.errorMessage, style = MaterialTheme.typography.bodySmall, color = palette.roseError)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (entity.status) {
                 DownloadStatus.DOWNLOADING, DownloadStatus.PROBING -> {
-                    OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Pause, contentDescription = null, tint = CinetraColors.Chalk, modifier = Modifier.size(16.dp))
+                    GlassButton(onClick = onPause, accentGlow = false, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Pause, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pause", color = CinetraColors.Chalk)
+                        Text("Pause", color = palette.textPrimary)
                     }
                 }
 
                 DownloadStatus.PAUSED -> {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Resume", color = Color.White)
+                        Text("Resume")
                     }
                 }
 
                 DownloadStatus.FAILED -> {
                     Button(
                         onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Retry", color = Color.White)
+                        Text("Retry")
                     }
                 }
             }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Close, contentDescription = null, tint = CinetraColors.RoseError, modifier = Modifier.size(16.dp))
+            GlassButton(onClick = onCancel, accentGlow = false, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Close, contentDescription = null, tint = palette.roseError, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Cancel", color = CinetraColors.RoseError)
+                Text("Cancel", color = palette.roseError)
             }
         }
     }
@@ -999,6 +1013,7 @@ private fun DetailHeroHeader(
     metaText: String,
     onBack: () -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1024,7 +1039,7 @@ private fun DetailHeroHeader(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.45f), CinetraColors.Obsidian)
+                        colors = listOf(Color.Black.copy(alpha = 0.40f), Color(0xEC08080A))
                     )
                 )
         )
@@ -1055,13 +1070,13 @@ private fun DetailHeroHeader(
                     modifier = Modifier
                         .size(width = 96.dp, height = 140.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, CinetraColors.GlassBorder, RoundedCornerShape(14.dp)),
+                        .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp)),
                     contentScale = ContentScale.Crop,
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Star, contentDescription = null, tint = CinetraColors.GoldStar, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Star, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = String.format(Locale.US, "%.1f", rating),
@@ -1070,10 +1085,10 @@ private fun DetailHeroHeader(
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(text = title, style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
+                Text(text = title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
                 if (metaText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = metaText, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                    Text(text = metaText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD2D2DC))
                 }
             }
         }
@@ -1088,9 +1103,11 @@ private fun WatchLinksSheet(
     onDismiss: () -> Unit,
     onOpenUrl: (String, Boolean) -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CinetraColors.Charcoal,
+        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        contentColor = palette.textPrimary,
     ) {
         Column(
             modifier = Modifier
@@ -1099,7 +1116,7 @@ private fun WatchLinksSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Watch: $title", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+            Text("Watch: $title", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             if (links.isEmpty()) {
                 EmptyStateView(
                     title = "No Published Watch Sources",
@@ -1121,13 +1138,13 @@ private fun WatchLinksSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(link.label.ifBlank { link.provider }, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                                Text("${link.provider} • ${link.quality}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                                Text(link.label.ifBlank { link.provider }, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                Text("${link.provider} • ${link.quality}", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                             }
                             Icon(
                                 imageVector = if (link.embedMode) Icons.Default.PlayArrow else Icons.Default.OpenInBrowser,
                                 contentDescription = "Play",
-                                tint = CinetraColors.CrimsonBright,
+                                tint = palette.accentBright,
                             )
                         }
                     }
@@ -1146,9 +1163,11 @@ private fun DownloadLinksSheet(
     onDismiss: () -> Unit,
     onDownloadUrl: (String) -> Unit,
 ) {
+    val palette = CinetraTheme.palette
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CinetraColors.Charcoal,
+        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        contentColor = palette.textPrimary,
     ) {
         Column(
             modifier = Modifier
@@ -1157,7 +1176,7 @@ private fun DownloadLinksSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Download: $title", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+            Text("Download: $title", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             if (links.isEmpty()) {
                 EmptyStateView(
                     title = "No Published Downloads",
@@ -1180,12 +1199,12 @@ private fun DownloadLinksSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${link.quality} • ${link.provider}", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                                Text("${link.quality} • ${link.provider}", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                                 if (link.fileSizeLabel.isNotBlank()) {
-                                    Text(link.fileSizeLabel, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                                    Text(link.fileSizeLabel, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                                 }
                             }
-                            Icon(Icons.Default.Download, contentDescription = "Download", tint = CinetraColors.CrimsonBright)
+                            Icon(Icons.Default.Download, contentDescription = "Download", tint = palette.accentBright)
                         }
                     }
                 }

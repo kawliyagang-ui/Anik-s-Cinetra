@@ -114,7 +114,7 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("app_settings").document("global")
                 .snapshots()
-                .map { it.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: AppSettings() }
+                .map { (it.toObject(AppSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: AppSettings()).normalized() }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
@@ -156,6 +156,8 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
             "published" to movie.published,
             "streamEnabled" to movie.streamEnabled,
             "downloadEnabled" to movie.downloadEnabled,
+            "ottPlatform" to movie.ottPlatform.trim().take(40),
+            "top10Rank" to movie.top10Rank.coerceIn(0, 20),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         movie.tmdbId?.takeIf { it >= 0 }?.let { payload["tmdbId"] = it }
@@ -202,6 +204,8 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
             "seasonCount" to series.seasonCount.coerceIn(0, 100),
             "streamEnabled" to series.streamEnabled,
             "downloadEnabled" to series.downloadEnabled,
+            "ottPlatform" to series.ottPlatform.trim().take(40),
+            "top10Rank" to series.top10Rank.coerceIn(0, 20),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         series.tmdbId?.takeIf { it >= 0 }?.let { payload["tmdbId"] = it }
@@ -429,11 +433,21 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
             "popularTvEnabled" to settings.popularTvEnabled,
             "topRatedEnabled" to settings.topRatedEnabled,
             "recommendedEnabled" to settings.recommendedEnabled,
-            "sectionOrder" to settings.sectionOrder.take(12),
+            "ottTrendingEnabled" to settings.ottTrendingEnabled,
+            "top10MoviesEnabled" to settings.top10MoviesEnabled,
+            "top10TvEnabled" to settings.top10TvEnabled,
+            "languageBrowseEnabled" to settings.languageBrowseEnabled,
+            "upcomingEnabled" to settings.upcomingEnabled,
+            "sectionOrder" to settings.sectionOrder.take(16),
             "streamripEnabled" to settings.streamripEnabled,
             "vidriftEnabled" to settings.vidriftEnabled,
             "notificationsEnabled" to settings.notificationsEnabled,
             "catalogPublic" to settings.catalogPublic,
+            "facebookPageUrl" to safeOptionalHttps(settings.facebookPageUrl),
+            "facebookGroupUrl" to safeOptionalHttps(settings.facebookGroupUrl),
+            "telegramUrl" to safeOptionalHttps(settings.telegramUrl),
+            "adSmartLink" to safeOptionalHttps(settings.adSmartLink),
+            "adGateEnabled" to settings.adGateEnabled,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         db.collection("app_settings").document("global").set(payload).await()

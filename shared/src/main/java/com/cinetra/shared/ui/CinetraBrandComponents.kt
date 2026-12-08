@@ -8,9 +8,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,15 +24,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,85 +44,444 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cinetra.shared.R
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
 import java.util.Locale
+
+/**
+ * Global reusable Luxury Red Glassmorphism + Frosted Glass background.
+ * Renders deep obsidian with dark crimson red glowing smoke clouds and ambient light effects
+ * in Dark mode, and clean frosted daylight in Light mode.
+ */
+@Composable
+fun CinetraGlassBackground(
+    modifier: Modifier = Modifier,
+    scrimAlpha: Float = 0f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                if (palette.isDark) {
+                    // Deep black base
+                    drawRect(color = Color(0xFF050507))
+
+                    // 1. Top-left corner crimson smoke bloom
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.42f),
+                                palette.accentDeep.copy(alpha = 0.18f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.04f, size.height * 0.06f),
+                            radius = size.width * 0.85f,
+                        )
+                    )
+
+                    // 2. Top-right intense crimson glowing smoke cloud
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.50f),
+                                palette.accentDeep.copy(alpha = 0.22f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.94f, size.height * 0.10f),
+                            radius = size.width * 0.92f,
+                        )
+                    )
+
+                    // 3. Mid-left edge glowing red smoke plume
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.34f),
+                                Color(0xFF6E040B).copy(alpha = 0.15f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(0f, size.height * 0.44f),
+                            radius = size.width * 0.82f,
+                        )
+                    )
+
+                    // 4. Mid-right edge crimson glow plume
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.28f),
+                                palette.accentDeep.copy(alpha = 0.11f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width, size.height * 0.58f),
+                            radius = size.width * 0.72f,
+                        )
+                    )
+
+                    // 5. Bottom-left corner crimson smoke behind bottom nav
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.40f),
+                                palette.accentDeep.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.08f, size.height * 0.92f),
+                            radius = size.width * 0.88f,
+                        )
+                    )
+
+                    // 6. Bottom-right corner rich crimson smoke cloud
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.48f),
+                                palette.accentDeep.copy(alpha = 0.20f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.90f, size.height * 0.90f),
+                            radius = size.width * 0.95f,
+                        )
+                    )
+
+                    // Optional soft scrim for text readability where a screen needs it
+                    if (scrimAlpha > 0f) {
+                        drawRect(color = Color.Black.copy(alpha = scrimAlpha))
+                    }
+                } else {
+                    // Light mode: Clean, elegant daylight with subtle top accent tint
+                    drawRect(color = Color(0xFFF7F7FA))
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.08f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.10f),
+                            radius = size.width * 0.85f,
+                        )
+                    )
+                    if (scrimAlpha > 0f) {
+                        drawRect(color = Color.White.copy(alpha = scrimAlpha * 0.5f))
+                    }
+                }
+            },
+        content = content,
+    )
+}
 
 @Composable
 fun CinetraLogoBadge(
     modifier: Modifier = Modifier,
-    logoSize: Dp = 36.dp,
-    title: String = "CINETRA",
+    logoSize: Dp = 34.dp,
+    title: String = "Cinetra",
     subtitle: String? = null,
 ) {
+    val palette = CinetraTheme.palette
+    val markShape = RoundedCornerShape(10.dp)
+    val badgeLetterColor = if (palette.isDark) Color.White else palette.onAccent
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_cinetra_logo),
-            contentDescription = "Cinetra 3D C Logo",
+        Box(
             modifier = Modifier
                 .size(logoSize)
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, CinetraColors.Crimson.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-            contentScale = ContentScale.Crop,
-        )
-        Column {
+                .clip(markShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(palette.accentBright, palette.accent, palette.accentDeep)
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.25f), markShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "C",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = badgeLetterColor,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = CinetraColors.Chalk,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = palette.textPrimary,
+                maxLines = 1,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CinetraColors.CrimsonBright,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp,
+                        lineHeight = 10.sp,
+                    ),
+                    color = palette.accentBright,
+                    maxLines = 1,
                 )
             }
         }
     }
 }
 
+/**
+ * Premium Luxury Frosted Glass card with translucent surface and subtle frosted borders.
+ */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     accentBorder: Boolean = false,
+    shape: Shape = RoundedCornerShape(20.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val borderColor = if (accentBorder) CinetraColors.Crimson.copy(alpha = 0.55f) else CinetraColors.GlassBorder
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
+    val palette = CinetraTheme.palette
+    val borderColor = if (accentBorder) palette.glassBorderAccent else palette.glassBorder
+    Box(
         modifier = modifier
             .clip(shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .background(
+                Brush.verticalGradient(
+                    colors = if (palette.isDark) {
+                        listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.02f),
+                            Color(0x38180A12),
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.90f),
+                            Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                )
+            )
+            .border(1.dp, borderColor, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(contentPadding),
+        content = { Column(content = content) },
+    )
+}
+
+/**
+ * Transparent frosted glass button with subtle border and optional red accent glow.
+ */
+@Composable
+fun GlassButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentGlow: Boolean = false,
+    shape: Shape = RoundedCornerShape(14.dp),
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val borderColor = if (accentGlow) palette.glassBorderAccent else palette.glassBorder
+    val bgBrush = if (accentGlow) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = if (palette.isDark) 0.35f else 0.85f),
+                palette.accentDeep.copy(alpha = if (palette.isDark) 0.25f else 0.70f),
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (palette.isDark) 0.12f else 0.85f),
+                Color.White.copy(alpha = if (palette.isDark) 0.04f else 0.70f),
+            )
+        )
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier.clip(shape),
+        enabled = enabled,
         shape = shape,
-        color = CinetraColors.GlassSurface,
+        color = Color.Transparent,
         border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 4.dp,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
+        Row(
+            modifier = Modifier
+                .background(bgBrush)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
     }
 }
 
+/**
+ * Category/Genre filter chip with luxury frosted glass treatment.
+ */
+@Composable
+fun GlassChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    testTag: String? = null,
+) {
+    val palette = CinetraTheme.palette
+    val shape = RoundedCornerShape(999.dp)
+    val borderColor = if (selected) palette.accent else palette.glassBorder
+    val bgBrush = if (selected) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = if (palette.isDark) 0.85f else 0.90f),
+                palette.accentDeep.copy(alpha = if (palette.isDark) 0.75f else 0.85f),
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.85f),
+                Color.White.copy(alpha = if (palette.isDark) 0.04f else 0.70f),
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bgBrush)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (selected) palette.onAccent else palette.accentBright,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) palette.onAccent else palette.textPrimary,
+            )
+        }
+    }
+}
+
+/**
+ * Frosted Glass Search Bar with 1dp border and search icon.
+ */
+@Composable
+fun GlassSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+    placeholder: String = "Search movies, series, genres...",
+    modifier: Modifier = Modifier,
+    testTag: String = "glass_search_bar",
+) {
+    val palette = CinetraTheme.palette
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.90f),
+                        Color.White.copy(alpha = if (palette.isDark) 0.04f else 0.75f),
+                    )
+                )
+            )
+            .border(1.dp, palette.glassBorder, shape)
+            .padding(horizontal = 16.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = "Search",
+            tint = palette.accentBright,
+            modifier = Modifier.size(20.dp),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                cursorBrush = SolidColor(palette.accent),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Frosted Glass Poster Card for movies and TV series.
+ */
 @Composable
 fun PosterCard(
     title: String,
@@ -125,7 +491,10 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     width: Dp = 136.dp,
+    year: String? = null,
 ) {
+    val palette = CinetraTheme.palette
+    val cardBorderColor = if (palette.isDark) Color.White.copy(alpha = 0.24f) else palette.glassBorder
     Column(
         modifier = modifier
             .width(width)
@@ -137,8 +506,8 @@ fun PosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(CinetraColors.Charcoal)
-                .border(1.dp, CinetraColors.GlassBorder, RoundedCornerShape(16.dp)),
+                .background(palette.surface)
+                .border(1.dp, cardBorderColor, RoundedCornerShape(16.dp)),
         ) {
             if (posterUrl.isNotBlank()) {
                 AsyncImage(
@@ -157,7 +526,7 @@ fun PosterCard(
                 Icon(
                     imageVector = Icons.Default.Movie,
                     contentDescription = null,
-                    tint = CinetraColors.Ash.copy(alpha = 0.6f),
+                    tint = palette.textSecondary.copy(alpha = 0.6f),
                     modifier = Modifier
                         .size(36.dp)
                         .align(Alignment.Center),
@@ -175,12 +544,14 @@ fun PosterCard(
                     )
             )
 
+            // Frosted Glass Rating Badge
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -194,6 +565,7 @@ fun PosterCard(
                 Text(
                     text = String.format(Locale.US, "%.1f", rating),
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
             }
@@ -202,13 +574,14 @@ fun PosterCard(
                 Text(
                     text = badgeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    color = if (palette.isDark) Color.White else palette.onAccent,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(CinetraColors.Crimson)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .background(palette.accent)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
         }
@@ -216,30 +589,47 @@ fun PosterCard(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = CinetraColors.Chalk,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!year.isNullOrBlank()) {
+            Text(
+                text = year,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
 fun StatusPill(
     label: String,
-    color: Color = CinetraColors.Crimson,
+    color: Color? = null,
     modifier: Modifier = Modifier,
 ) {
+    val palette = CinetraTheme.palette
+    val resolvedBase = color ?: palette.accent
+    val pillTextColor = when {
+        color == null || color == palette.accent || color == CinetraColors.Crimson -> palette.accentBright
+        !palette.isDark -> CinetraColorMath.deriveBrightAccent(resolvedBase, isDark = false)
+        else -> resolvedBase
+    }
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = color.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
+        color = resolvedBase.copy(alpha = if (palette.isDark) 0.18f else 0.13f),
+        border = BorderStroke(1.dp, resolvedBase.copy(alpha = if (palette.isDark) 0.5f else 0.42f)),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (color == CinetraColors.Crimson) CinetraColors.CrimsonBright else color,
+            fontWeight = FontWeight.SemiBold,
+            color = pillTextColor,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -247,10 +637,11 @@ fun StatusPill(
 
 @Composable
 fun OfflineBanner(isConnected: Boolean) {
+    val palette = CinetraTheme.palette
     AnimatedVisibility(visible = !isConnected) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = CinetraColors.Amber.copy(alpha = 0.2f),
+            color = palette.amber.copy(alpha = if (palette.isDark) 0.2f else 0.15f),
         ) {
             Row(
                 modifier = Modifier
@@ -262,13 +653,13 @@ fun OfflineBanner(isConnected: Boolean) {
                 Icon(
                     imageVector = Icons.Default.CloudOff,
                     contentDescription = "Offline",
-                    tint = CinetraColors.Amber,
+                    tint = palette.amber,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "Offline mode: showing cached catalog data.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CinetraColors.Chalk,
+                    color = palette.textPrimary,
                 )
             }
         }
@@ -277,6 +668,7 @@ fun OfflineBanner(isConnected: Boolean) {
 
 @Composable
 fun LoadingView(message: String = "Loading Cinetra...") {
+    val palette = CinetraTheme.palette
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -284,8 +676,8 @@ fun LoadingView(message: String = "Loading Cinetra...") {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CircularProgressIndicator(color = CinetraColors.Crimson)
-            Text(text = message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+            CircularProgressIndicator(color = palette.accent)
+            Text(text = message, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
         }
     }
 }
@@ -297,6 +689,7 @@ fun EmptyStateView(
     icon: ImageVector = Icons.Default.Movie,
     modifier: Modifier = Modifier,
 ) {
+    val palette = CinetraTheme.palette
     GlassCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -308,19 +701,19 @@ fun EmptyStateView(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = CinetraColors.CrimsonBright,
+                tint = palette.accentBright,
                 modifier = Modifier.size(36.dp),
             )
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = CinetraColors.Chalk,
+                color = palette.textPrimary,
                 textAlign = TextAlign.Center,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = CinetraColors.Ash,
+                color = palette.textSecondary,
                 textAlign = TextAlign.Center,
             )
         }
@@ -333,6 +726,7 @@ fun ErrorStateView(
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val palette = CinetraTheme.palette
     GlassCard(modifier = modifier.fillMaxWidth(), accentBorder = true) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -342,19 +736,22 @@ fun ErrorStateView(
             Icon(
                 imageVector = Icons.Default.ErrorOutline,
                 contentDescription = "Error",
-                tint = CinetraColors.RoseError,
+                tint = palette.roseError,
                 modifier = Modifier.size(34.dp),
             )
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = CinetraColors.Chalk,
+                color = palette.textPrimary,
                 textAlign = TextAlign.Center,
             )
             if (onRetry != null) {
                 Button(
                     onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
                 ) {
                     Text("Retry")
                 }

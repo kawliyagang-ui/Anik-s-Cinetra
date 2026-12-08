@@ -22,6 +22,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,15 +45,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -75,8 +72,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.cinetra.shared.model.Episode
-import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.theme.CinetraTheme
+import com.cinetra.shared.ui.CinetraGlassBackground
+import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
+import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UrlValidator
 import org.json.JSONObject
@@ -146,6 +146,8 @@ fun VidRiftPlayerScreen(
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
+    val palette = CinetraTheme.palette
+    val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
 
     var isLoading by remember(embedUrl) { mutableStateOf(true) }
     var errorMessage by remember(embedUrl) { mutableStateOf<String?>(null) }
@@ -380,7 +382,12 @@ fun VidRiftPlayerScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Color.Black.copy(alpha = 0.62f))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xCC1E0E16), Color(0xCC10080D))
+                                )
+                            )
+                            .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
                             .padding(end = 14.dp),
                     ) {
                         IconButton(
@@ -407,7 +414,7 @@ fun VidRiftPlayerScreen(
                                 Text(
                                     text = subtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CinetraColors.Ash,
+                                    color = Color(0xFFB6B6C2),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -425,7 +432,8 @@ fun VidRiftPlayerScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.62f)),
+                            .background(Color(0xCC180B12))
+                            .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.55f), CircleShape),
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reload player", tint = Color.White)
                     }
@@ -439,16 +447,10 @@ fun VidRiftPlayerScreen(
                     ) {
                         items(episodes, key = { it.id }) { ep ->
                             val selected = ep.id == currentEpisodeId
-                            FilterChip(
+                            GlassChip(
                                 selected = selected,
                                 onClick = { onSelectEpisode(ep) },
-                                label = { Text("E${ep.episodeNumber}") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CinetraColors.Crimson,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = Color.Black.copy(alpha = 0.65f),
-                                    labelColor = CinetraColors.Chalk,
-                                ),
+                                label = "E${ep.episodeNumber}",
                             )
                         }
                     }
@@ -463,10 +465,17 @@ fun VidRiftPlayerScreen(
                     .background(Color.Black.copy(alpha = 0.45f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = CinetraColors.CrimsonBright)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xD9140A10))
+                        .border(1.dp, hudAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
+                ) {
+                    CircularProgressIndicator(color = hudAccent)
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Loading Cinetra Player...", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Chalk)
+                    Text("Loading Cinetra Player...", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFF5F5F7))
                 }
             }
         }
@@ -495,45 +504,49 @@ private fun PlayerErrorOverlay(
     onExit: () -> Unit,
     showRetry: Boolean,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CinetraColors.Obsidian.copy(alpha = 0.94f))
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        GlassCard(accentBorder = true) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ErrorOutline,
-                    contentDescription = "Playback Error",
-                    tint = CinetraColors.CrimsonBright,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(title, style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
-                Text(message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (showRetry) {
-                        Button(
-                            onClick = onRetry,
-                            colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+    val palette = CinetraTheme.palette
+    CinetraGlassBackground(scrimAlpha = 0.35f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlassCard(accentBorder = true) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = "Playback Error",
+                        tint = palette.accentBright,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text(message, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (showRetry) {
+                            GlassButton(
+                                onClick = onRetry,
+                                accentGlow = true,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                val fg = if (palette.isDark) Color.White else palette.onAccent
+                                Icon(Icons.Default.Refresh, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry", color = fg)
+                            }
+                        }
+                        GlassButton(
+                            onClick = onExit,
+                            accentGlow = false,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Close, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Retry", color = Color.White)
+                            Text("Exit", color = palette.textPrimary)
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onExit,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = null, tint = CinetraColors.Chalk, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Exit", color = CinetraColors.Chalk)
                     }
                 }
             }
