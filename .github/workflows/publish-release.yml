@@ -30,4 +30,4 @@ jobs:
         run: |
           ls -l app/build/outputs/apk/debug/
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
-          gh release create v1.2 --title "Cinetra v1.2" --notes "Cinetra v1.2 — ad gate fixed: the Smart Link ad now actually appears before Play and Download (10 seconds, then 6 hours ad-free)."
+          gh release create v1.2 --title "Cinetra v1.2" --notes "Cinetra v1.2 — ad gate fixed: the Smart Link ad now actually appears before Play and Download (10 seconds, then 6 hours ad-free)." cinetra-main-debug.apk
