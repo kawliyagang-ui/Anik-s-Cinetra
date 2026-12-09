@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.unit.sp
 import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.tmdb.TmdbGenreDto
@@ -118,6 +120,8 @@ import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.UiState
+import com.example.viewmodel.BrowseDestination
+import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
 import java.util.Locale
 
@@ -143,13 +147,15 @@ private val STATIC_GENRES = listOf(
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
+    listState: LazyListState = rememberLazyListState(),
     onOpenMovie: (Movie) -> Unit,
     onOpenTv: (TvSeries) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenLocalLibrary: () -> Unit,
-    onOpenMoviesTab: () -> Unit,
-    onOpenTvTab: () -> Unit,
+    onOpenSection: (BrowseDestination.Section) -> Unit,
+    onOpenPlatform: (OttPlatform) -> Unit,
+    onOpenGenre: (Int, String) -> Unit,
     onOpenSearchTab: () -> Unit,
     onHeroWatchClick: (Movie) -> Unit = onOpenMovie,
 ) {
@@ -246,6 +252,7 @@ fun HomeScreen(
         }
     )
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent),
@@ -388,7 +395,6 @@ fun HomeScreen(
                         Column(modifier = Modifier.padding(top = 20.dp)) {
                             HomeSectionHeader(
                                 title = "Categories & Genres",
-                                onSeeAll = onOpenMoviesTab,
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
@@ -407,8 +413,7 @@ fun HomeScreen(
                                         icon = genreIconFor(genre.name),
                                         selected = isSelected,
                                         onClick = {
-                                            viewModel.setGenreFilter(genre.name)
-                                            onOpenMoviesTab()
+                                            onOpenGenre(genre.id, genre.name)
                                         },
                                     )
                                 }
@@ -435,7 +440,15 @@ fun HomeScreen(
                                 title = "Latest Releases",
                                 movies = latestReleasedMovies,
                                 badgeLabel = "NEW",
-                                onSeeAll = onOpenMoviesTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.LATEST_MOVIES,
+                                            title = "Latest Releases",
+                                            subtitle = "Recently released movies on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenMovie = onOpenMovie,
                             )
                         }
@@ -445,7 +458,15 @@ fun HomeScreen(
                             TvRowSection(
                                 title = "Latest TV Series",
                                 seriesList = latestReleasedTv,
-                                onSeeAll = onOpenTvTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.LATEST_TV,
+                                            title = "Latest TV Series",
+                                            subtitle = "Recently aired series on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenTv = onOpenTv,
                             )
                         }
@@ -468,7 +489,15 @@ fun HomeScreen(
                                 title = "Popular Movies",
                                 movies = popularMovies,
                                 badgeLabel = "HOT",
-                                onSeeAll = onOpenMoviesTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.POPULAR_MOVIES,
+                                            title = "Popular Movies",
+                                            subtitle = "Popular cinema on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenMovie = onOpenMovie,
                             )
                         }
@@ -478,7 +507,15 @@ fun HomeScreen(
                             TvRowSection(
                                 title = "Popular TV Series",
                                 seriesList = popularTv,
-                                onSeeAll = onOpenTvTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.POPULAR_TV,
+                                            title = "Popular TV Series",
+                                            subtitle = "Popular series on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenTv = onOpenTv,
                             )
                         }
@@ -535,7 +572,7 @@ fun HomeScreen(
                             HomeSectionHeader(
                                 title = "Trending on OTT",
                                 subtitle = "Popular streaming provider availability • Curated for Cinetra",
-                                onSeeAll = onOpenMoviesTab,
+                                onSeeAll = { onOpenPlatform(activePlatform) },
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
@@ -546,7 +583,10 @@ fun HomeScreen(
                                     OttPlatformGlassTile(
                                         platformKey = platform.key,
                                         selected = activePlatform.key == platform.key,
-                                        onClick = { selectedOttPlatform = platform.key },
+                                        onClick = {
+                                            selectedOttPlatform = platform.key
+                                            onOpenPlatform(platform)
+                                        },
                                     )
                                 }
                             }
@@ -604,7 +644,15 @@ fun HomeScreen(
                                 title = "Top 10 Movies Today",
                                 subtitle = "Top ranked cinema on Cinetra",
                                 movies = top10Items,
-                                onSeeAll = onOpenMoviesTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.TOP_10_MOVIES,
+                                            title = "Top 10 Movies Today",
+                                            subtitle = "Top ranked cinema on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenMovie = onOpenMovie,
                             )
                         }
@@ -622,7 +670,15 @@ fun HomeScreen(
                                 title = "Top 10 TV Shows Today",
                                 subtitle = "Top ranked series on Cinetra",
                                 seriesList = top10TvItems,
-                                onSeeAll = onOpenTvTab,
+                                onSeeAll = {
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.TOP_10_TV,
+                                            title = "Top 10 TV Shows Today",
+                                            subtitle = "Top ranked series on Cinetra",
+                                        )
+                                    )
+                                },
                                 onOpenTv = onOpenTv,
                             )
                         }
@@ -653,7 +709,19 @@ fun HomeScreen(
                             HomeSectionHeader(
                                 title = "Browse by Language",
                                 subtitle = "Explore cinema from across the globe",
-                                onSeeAll = onOpenMoviesTab,
+                                onSeeAll = {
+                                    val langName = languageList.firstOrNull { it.first == selectedLanguage }?.second
+                                        ?: selectedLanguage.uppercase(Locale.US)
+                                    onOpenSection(
+                                        BrowseDestination.Section(
+                                            kind = HomeSectionKind.LANGUAGE,
+                                            title = "Browse by Language",
+                                            subtitle = "Explore cinema from across the globe",
+                                            languageCode = selectedLanguage,
+                                            languageName = langName,
+                                        )
+                                    )
+                                },
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
@@ -717,7 +785,15 @@ fun HomeScreen(
                                 HomeSectionHeader(
                                     title = "Upcoming Movies & Series",
                                     subtitle = "Coming soon to theaters & streaming • Chronological order",
-                                    onSeeAll = onOpenMoviesTab,
+                                    onSeeAll = {
+                                        onOpenSection(
+                                            BrowseDestination.Section(
+                                                kind = HomeSectionKind.UPCOMING,
+                                                title = "Upcoming Movies & Series",
+                                                subtitle = "Coming soon to theaters & streaming",
+                                            )
+                                        )
+                                    },
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 LazyRow(
@@ -1443,7 +1519,7 @@ private fun HomeSectionHeader(
     }
 }
 
-private fun genreIconFor(name: String): ImageVector = when (name.lowercase(Locale.US)) {
+internal fun genreIconFor(name: String): ImageVector = when (name.lowercase(Locale.US)) {
     "action" -> Icons.Outlined.LocalFireDepartment
     "adventure" -> Icons.Outlined.Explore
     "animation" -> Icons.Outlined.AutoAwesome
@@ -1564,116 +1640,7 @@ private fun OttPlatformGlassTile(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            when (platformKey) {
-                "netflix" -> Text(
-                    text = "NETFLIX",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.6.sp,
-                    ),
-                    color = Color(0xFFE50914),
-                    maxLines = 1,
-                )
-                "prime" -> Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color(0xFF00A8E1), fontWeight = FontWeight.ExtraBold)) {
-                            append("prime ")
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = if (palette.isDark) Color.White else palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        ) {
-                            append("video")
-                        }
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                )
-                "disney" -> Text(
-                    text = "Disney+",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                    ),
-                    color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
-                    maxLines = 1,
-                )
-                "max" -> Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF002BE7),
-                                fontWeight = FontWeight.Black,
-                            )
-                        ) {
-                            append("max")
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = palette.textSecondary,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp,
-                            )
-                        ) {
-                            append(" • HBO")
-                        }
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                )
-                "apple_tv" -> Text(
-                    text = "Apple TV+",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = if (palette.isDark) Color.White else palette.textPrimary,
-                    maxLines = 1,
-                )
-                "hulu" -> Text(
-                    text = "hulu",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.5.sp,
-                    ),
-                    color = Color(0xFF1CE783),
-                    maxLines = 1,
-                )
-                "paramount" -> Text(
-                    text = "Paramount+",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                    ),
-                    color = if (palette.isDark) Color(0xFF4C9AFF) else Color(0xFF0064FF),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                "peacock" -> Text(
-                    text = "peacock",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.3.sp,
-                    ),
-                    color = if (palette.isDark) Color(0xFFFACC15) else Color(0xFFD97706),
-                    maxLines = 1,
-                )
-                "crunchyroll" -> Text(
-                    text = "Crunchyroll",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                    ),
-                    color = Color(0xFFF47521),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                else -> Text(
-                    text = OttPlatform.fromKey(platformKey)?.displayName ?: platformKey,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            OttPlatformWordmark(platformKey = platformKey)
             Text(
                 text = "Trending",
                 style = MaterialTheme.typography.labelSmall,
@@ -1686,6 +1653,121 @@ private fun OttPlatformGlassTile(
             contentDescription = null,
             tint = if (selected) palette.accentBright else palette.textSecondary,
             modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+internal fun OttPlatformWordmark(platformKey: String) {
+    val palette = CinetraTheme.palette
+    when (platformKey) {
+        "netflix" -> Text(
+            text = "NETFLIX",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+            ),
+            color = Color(0xFFE50914),
+            maxLines = 1,
+        )
+        "prime" -> Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = Color(0xFF00A8E1), fontWeight = FontWeight.ExtraBold)) {
+                    append("prime ")
+                }
+                withStyle(
+                    SpanStyle(
+                        color = if (palette.isDark) Color.White else palette.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                ) {
+                    append("video")
+                }
+            },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+        )
+        "disney" -> Text(
+            text = "Disney+",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+            maxLines = 1,
+        )
+        "max" -> Text(
+            text = buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        color = if (palette.isDark) Color(0xFF60A5FA) else Color(0xFF002BE7),
+                        fontWeight = FontWeight.Black,
+                    )
+                ) {
+                    append("max")
+                }
+                withStyle(
+                    SpanStyle(
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                    )
+                ) {
+                    append(" • HBO")
+                }
+            },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+        )
+        "apple_tv" -> Text(
+            text = "Apple TV+",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+            color = if (palette.isDark) Color.White else palette.textPrimary,
+            maxLines = 1,
+        )
+        "hulu" -> Text(
+            text = "hulu",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.5.sp,
+            ),
+            color = Color(0xFF1CE783),
+            maxLines = 1,
+        )
+        "paramount" -> Text(
+            text = "Paramount+",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = if (palette.isDark) Color(0xFF4C9AFF) else Color(0xFF0064FF),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        "peacock" -> Text(
+            text = "peacock",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.3.sp,
+            ),
+            color = if (palette.isDark) Color(0xFFFACC15) else Color(0xFFD97706),
+            maxLines = 1,
+        )
+        "crunchyroll" -> Text(
+            text = "Crunchyroll",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = Color(0xFFF47521),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        else -> Text(
+            text = OttPlatform.fromKey(platformKey)?.displayName ?: platformKey,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2092,7 +2174,7 @@ fun TvShowsScreen(
 }
 
 @Composable
-private fun CatalogLoadMoreFooter(
+internal fun CatalogLoadMoreFooter(
     isLoading: Boolean,
     hasMore: Boolean,
     currentPage: Int,

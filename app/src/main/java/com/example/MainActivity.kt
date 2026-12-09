@@ -44,6 +44,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -83,6 +86,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Movie
+import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbRepository
@@ -99,6 +103,9 @@ import com.example.data.downloads.DownloadedMediaEntity
 import com.example.data.downloads.DownloadsRepository
 import com.example.data.localmedia.LocalMediaRepository
 import com.example.data.localmedia.LocalVideoEntity
+import com.example.notifications.NotificationDeepLinkParser
+import com.example.notifications.NotificationDeepLinkTarget
+import com.example.notifications.ReleaseNotificationHelper
 import com.example.player.PlayerSettingsStore
 import com.example.player.UniversalPlaybackItem
 import com.example.ui.player.CinetraUniversalPlayerScreen
@@ -120,6 +127,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.screens.ActivePlayerRequest
 import com.example.ui.screens.AppearanceAndThemeScreen
+import com.example.ui.screens.CatalogBrowseScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LegalDocType
 import com.example.ui.screens.LegalDocumentScreen
@@ -129,11 +137,12 @@ import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.MyDownloadsScreen
 import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.ProfileScreen
-import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartLinkAdGateScreen
+import com.example.ui.screens.StandaloneSearchScreen
 import com.example.ui.screens.TvSeriesDetailScreen
 import com.example.ui.screens.TvShowsScreen
+import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
@@ -161,11 +170,15 @@ class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
     private var openDownloadsSignal by mutableStateOf(0)
+    private var notificationDeepLinkTarget by mutableStateOf<NotificationDeepLinkTarget?>(null)
+    private var notificationDeepLinkSignal by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ReleaseNotificationHelper.ensureChannel(applicationContext)
         consumeOpenDownloadsIntent(intent)
+        consumeNotificationDeepLinkIntent(intent)
         val themeStore = ThemePreferencesStore(applicationContext)
         val initialTheme = themeStore.readInitialSync()
         setContent {
@@ -190,6 +203,9 @@ class MainActivity : ComponentActivity() {
                     isInPipMode = isInPipModeState,
                     themePreferencesStore = themeStore,
                     openDownloadsSignal = openDownloadsSignal,
+                    notificationDeepLinkTarget = notificationDeepLinkTarget,
+                    notificationDeepLinkSignal = notificationDeepLinkSignal,
+                    onNotificationDeepLinkConsumed = { notificationDeepLinkTarget = null },
                 )
             }
         }
@@ -199,6 +215,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeOpenDownloadsIntent(intent)
+        consumeNotificationDeepLinkIntent(intent)
     }
 
     private fun consumeOpenDownloadsIntent(intent: Intent?) {
@@ -206,6 +223,13 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(DownloadNotificationHelper.EXTRA_OPEN_DOWNLOADS)
             openDownloadsSignal += 1
         }
+    }
+
+    private fun consumeNotificationDeepLinkIntent(intent: Intent?) {
+        val parsed = NotificationDeepLinkParser.parse(intent) ?: return
+        NotificationDeepLinkParser.clearFromIntent(intent)
+        notificationDeepLinkTarget = parsed
+        notificationDeepLinkSignal += 1
     }
 
     override fun onPictureInPictureModeChanged(
@@ -222,6 +246,9 @@ fun CinetraMainRoot(
     isInPipMode: Boolean = false,
     themePreferencesStore: ThemePreferencesStore? = null,
     openDownloadsSignal: Int = 0,
+    notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
+    notificationDeepLinkSignal: Int = 0,
+    onNotificationDeepLinkConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = CinetraTheme.palette
@@ -242,6 +269,9 @@ fun CinetraMainRoot(
             isInPipMode = isInPipMode,
             themePreferencesStore = resolvedThemeStore,
             openDownloadsSignal = openDownloadsSignal,
+            notificationDeepLinkTarget = notificationDeepLinkTarget,
+            notificationDeepLinkSignal = notificationDeepLinkSignal,
+            onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
         )
     }
 }
@@ -251,6 +281,9 @@ private fun CinetraMainShell(
     isInPipMode: Boolean,
     themePreferencesStore: ThemePreferencesStore,
     openDownloadsSignal: Int = 0,
+    notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
+    notificationDeepLinkSignal: Int = 0,
+    onNotificationDeepLinkConsumed: () -> Unit = {},
 ) {
     val viewModel: MainViewModel = viewModel(
         factory = viewModelFactory {
@@ -288,6 +321,13 @@ private fun CinetraMainShell(
     val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    val homeListState = rememberLazyListState()
+    val searchGridState = rememberLazyGridState()
+    var activeBrowseDestination by remember { mutableStateOf<BrowseDestination?>(null) }
+    val browseGridStates = remember { mutableMapOf<String, LazyGridState>() }
+    val browseFilters = remember { mutableMapOf<String, String>() }
+    var searchFilterType by remember { mutableStateOf("All") }
+    var searchGenreFilter by remember { mutableStateOf<String?>(null) }
     var selectedMovie by remember { mutableStateOf<Movie?>(null) }
     var selectedTv by remember { mutableStateOf<TvSeries?>(null) }
     var showDownloadsScreen by remember { mutableStateOf(false) }
@@ -308,6 +348,7 @@ private fun CinetraMainShell(
         if (openDownloadsSignal > 0) {
             selectedMovie = null
             selectedTv = null
+            activeBrowseDestination = null
             showLocalLibrary = false
             showSearchScreen = false
             showPlayerSettings = false
@@ -317,6 +358,39 @@ private fun CinetraMainShell(
             showSecurityPolicy = false
             showDownloadsScreen = false
             currentTab = MainTab.DOWNLOADS
+        }
+    }
+
+    LaunchedEffect(notificationDeepLinkSignal, notificationDeepLinkTarget) {
+        val target = notificationDeepLinkTarget ?: return@LaunchedEffect
+        onNotificationDeepLinkConsumed()
+        activeBrowseDestination = null
+        showLocalLibrary = false
+        showSearchScreen = false
+        showPlayerSettings = false
+        showAppearanceSettings = false
+        showPrivacyPolicy = false
+        showTermsAndConditions = false
+        showSecurityPolicy = false
+        showDownloadsScreen = false
+        showNotifications = false
+        currentTab = MainTab.HOME
+
+        val (resolvedMovie, resolvedTv) = viewModel.resolveNotificationDeepLink(target)
+        when {
+            resolvedMovie != null -> {
+                selectedTv = null
+                selectedMovie = resolvedMovie
+            }
+            resolvedTv != null -> {
+                selectedMovie = null
+                selectedTv = resolvedTv
+            }
+            else -> {
+                selectedMovie = null
+                selectedTv = null
+                currentTab = MainTab.HOME
+            }
         }
     }
 
@@ -478,7 +552,6 @@ private fun CinetraMainShell(
         selectedTv != null ||
         showDownloadsScreen ||
         showLocalLibrary ||
-        showSearchScreen ||
         showPlayerSettings ||
         showAppearanceSettings ||
         showPrivacyPolicy ||
@@ -559,6 +632,7 @@ private fun CinetraMainShell(
                                                 showLocalLibrary = false
                                                 showDownloadsScreen = false
                                                 showSearchScreen = false
+                                                activeBrowseDestination = null
                                                 showPrivacyPolicy = false
                                                 showTermsAndConditions = false
                                                 showSecurityPolicy = false
@@ -657,15 +731,6 @@ private fun CinetraMainShell(
                     )
                 }
 
-                showSearchScreen -> {
-                    SearchScreen(
-                        viewModel = viewModel,
-                        onOpenMovie = openMovie,
-                        onOpenTv = openTv,
-                        onBack = { showSearchScreen = false },
-                    )
-                }
-
                 showPrivacyPolicy -> {
                     LegalDocumentScreen(
                         docType = LegalDocType.PRIVACY_POLICY,
@@ -709,16 +774,73 @@ private fun CinetraMainShell(
                     )
                 }
 
+                showSearchScreen -> {
+                    StandaloneSearchScreen(
+                        viewModel = viewModel,
+                        filterType = searchFilterType,
+                        onFilterTypeChange = { searchFilterType = it },
+                        genreFilter = searchGenreFilter,
+                        onGenreFilterChange = { searchGenreFilter = it },
+                        gridState = searchGridState,
+                        onOpenMovie = openMovie,
+                        onOpenTv = openTv,
+                        onBack = { showSearchScreen = false },
+                    )
+                }
+
+                activeBrowseDestination != null -> {
+                    val dest = activeBrowseDestination!!
+                    val browseGridState = remember(dest.feedKey) {
+                        browseGridStates.getOrPut(dest.feedKey) { LazyGridState() }
+                    }
+                    var filterForDest by remember(dest.feedKey) {
+                        mutableStateOf(browseFilters[dest.feedKey] ?: "All")
+                    }
+                    CatalogBrowseScreen(
+                        destination = dest,
+                        viewModel = viewModel,
+                        mediaTypeFilter = filterForDest,
+                        onMediaTypeFilterChange = { nextFilter ->
+                            filterForDest = nextFilter
+                            browseFilters[dest.feedKey] = nextFilter
+                        },
+                        gridState = browseGridState,
+                        onOpenMovie = openMovie,
+                        onOpenTv = openTv,
+                        onBack = {
+                            browseGridStates.remove(dest.feedKey)
+                            browseFilters.remove(dest.feedKey)
+                            activeBrowseDestination = null
+                        },
+                    )
+                }
+
                 else -> when (currentTab) {
                     MainTab.HOME -> HomeScreen(
                         viewModel = viewModel,
+                        listState = homeListState,
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
                         onOpenNotifications = { showNotifications = true },
                         onOpenDownloads = { showDownloadsScreen = true },
                         onOpenLocalLibrary = { showLocalLibrary = true },
-                        onOpenMoviesTab = { currentTab = MainTab.MOVIES },
-                        onOpenTvTab = { currentTab = MainTab.TV },
+                        onOpenSection = { sectionDest ->
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = sectionDest
+                        },
+                        onOpenPlatform = { platform: OttPlatform ->
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = BrowseDestination.Platform(
+                                platformKey = platform.key,
+                            )
+                        },
+                        onOpenGenre = { genreId: Int, genreName: String ->
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = BrowseDestination.Genre(
+                                genreId = genreId,
+                                genreName = genreName,
+                            )
+                        },
                         onOpenSearchTab = { showSearchScreen = true },
                         onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
                     )

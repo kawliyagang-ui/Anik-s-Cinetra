@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
@@ -56,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -382,6 +385,7 @@ fun GlassSearchBar(
     placeholder: String = "Search movies, series, genres...",
     modifier: Modifier = Modifier,
     testTag: String = "glass_search_bar",
+    onSearch: (() -> Unit)? = null,
 ) {
     val palette = CinetraTheme.palette
     val shape = RoundedCornerShape(999.dp)
@@ -426,6 +430,10 @@ fun GlassSearchBar(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                 cursorBrush = SolidColor(palette.accent),
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onSearch?.invoke() },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

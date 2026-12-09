@@ -51,12 +51,16 @@ import com.example.player.PlayerSettingsState
 import com.example.player.PlayerSettingsStore
 import com.example.player.ScreenOrientationPref
 import com.example.player.UniversalPlaybackItem
+import com.example.notifications.NotificationDeepLinkTarget
+import com.example.notifications.ReleaseNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,6 +73,91 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+enum class HomeSectionKind {
+    LATEST_MOVIES,
+    LATEST_TV,
+    POPULAR_MOVIES,
+    POPULAR_TV,
+    TOP_10_MOVIES,
+    TOP_10_TV,
+    LANGUAGE,
+    UPCOMING,
+}
+
+sealed interface BrowseDestination {
+    val feedKey: String
+
+    data class Section(
+        val kind: HomeSectionKind,
+        val title: String,
+        val subtitle: String? = null,
+        val languageCode: String? = null,
+        val languageName: String? = null,
+    ) : BrowseDestination {
+        override val feedKey: String
+            get() = "section:${kind.name}:${languageCode.orEmpty()}"
+    }
+
+    data class Platform(
+        val platformKey: String,
+    ) : BrowseDestination {
+        override val feedKey: String get() = "platform:$platformKey"
+    }
+
+    data class Genre(
+        val genreId: Int,
+        val genreName: String,
+    ) : BrowseDestination {
+        override val feedKey: String get() = "genre:$genreId"
+    }
+}
+
+data class PagedBrowseFeedState(
+    val feedKey: String,
+    val extraMovies: List<TmdbMediaDto> = emptyList(),
+    val extraTv: List<TmdbMediaDto> = emptyList(),
+    val moviePage: Int = 0,
+    val movieTotalPages: Int = 1,
+    val tvPage: Int = 0,
+    val tvTotalPages: Int = 1,
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val initialized: Boolean = false,
+) {
+    val hasMoreMovies: Boolean get() = moviePage < movieTotalPages
+    val hasMoreTv: Boolean get() = tvPage < tvTotalPages
+    val hasMoreAny: Boolean get() = hasMoreMovies || hasMoreTv
+}
+
+data class SearchUiState(
+    val query: String = "",
+    val isLoading: Boolean = false,
+    val results: List<TmdbMediaDto> = emptyList(),
+    val error: String? = null,
+    val hasSearchedRemote: Boolean = false,
+)
+
+object BrowseGenreMapper {
+    fun tvGenreIdFor(movieGenreId: Int, genreName: String): Int? = when (movieGenreId) {
+        28, 12 -> 10759 // Action / Adventure -> Action & Adventure
+        16 -> 16        // Animation
+        35 -> 35        // Comedy
+        80 -> 80        // Crime
+        99 -> 99        // Documentary
+        18 -> 18        // Drama
+        10751 -> 10751  // Family
+        14, 878 -> 10765 // Fantasy / Sci-Fi -> Sci-Fi & Fantasy
+        9648 -> 9648    // Mystery
+        10752 -> 10768  // War -> War & Politics
+        else -> when {
+            genreName.equals("Action", true) || genreName.equals("Adventure", true) -> 10759
+            genreName.equals("Fantasy", true) || genreName.equals("Science Fiction", true) -> 10765
+            genreName.equals("War", true) -> 10768
+            else -> null
+        }
+    }
+}
 
 data class TmdbDiscoveryState(
     val isLoading: Boolean = false,
@@ -358,6 +447,13 @@ class MainViewModel(
     private val _tmdbSearchResults = MutableStateFlow<List<TmdbMediaDto>>(emptyList())
     val tmdbSearchResults: StateFlow<List<TmdbMediaDto>> = _tmdbSearchResults.asStateFlow()
 
+    private val _searchUiState = MutableStateFlow(SearchUiState())
+    val searchUiState: StateFlow<SearchUiState> = _searchUiState.asStateFlow()
+    private var searchJob: Job? = null
+
+    private val _browseFeedsState = MutableStateFlow<Map<String, PagedBrowseFeedState>>(emptyMap())
+    val browseFeedsState: StateFlow<Map<String, PagedBrowseFeedState>> = _browseFeedsState.asStateFlow()
+
     private val _selectedGenreFilter = MutableStateFlow<String?>(null)
     val selectedGenreFilter: StateFlow<String?> = _selectedGenreFilter.asStateFlow()
 
@@ -388,6 +484,12 @@ class MainViewModel(
     init {
         refreshTmdb()
         downloadManager.recoverInterruptedIfAny()
+        viewModelScope.launch {
+            val alertsEnabled = runCatching {
+                localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
+            }.getOrDefault(true)
+            ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
+        }
     }
 
     fun refreshTmdb() {
@@ -546,17 +648,328 @@ class MainViewModel(
         }
     }
 
-    fun updateSearchQuery(query: String) {
+    fun ensureBrowseFeedLoaded(destination: BrowseDestination) {
+        val key = destination.feedKey
+        val existing = _browseFeedsState.value[key]
+        if (existing?.initialized == true || existing?.isLoading == true) return
+
+        val initialState = when (destination) {
+            is BrowseDestination.Section -> when (destination.kind) {
+                HomeSectionKind.LATEST_MOVIES -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 1,
+                    movieTotalPages = 10,
+                    tvPage = 0,
+                    tvTotalPages = 0,
+                    initialized = true,
+                )
+                HomeSectionKind.LATEST_TV -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 0,
+                    movieTotalPages = 0,
+                    tvPage = 1,
+                    tvTotalPages = _tmdbState.value.tvTotalPages.coerceAtLeast(2),
+                    initialized = true,
+                )
+                HomeSectionKind.POPULAR_MOVIES -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 1,
+                    movieTotalPages = _tmdbState.value.moviesTotalPages.coerceAtLeast(2),
+                    tvPage = 0,
+                    tvTotalPages = 0,
+                    initialized = true,
+                )
+                HomeSectionKind.POPULAR_TV -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 0,
+                    movieTotalPages = 0,
+                    tvPage = 1,
+                    tvTotalPages = _tmdbState.value.tvTotalPages.coerceAtLeast(2),
+                    initialized = true,
+                )
+                HomeSectionKind.TOP_10_MOVIES -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 1,
+                    movieTotalPages = 10,
+                    tvPage = 0,
+                    tvTotalPages = 0,
+                    initialized = true,
+                )
+                HomeSectionKind.TOP_10_TV -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 0,
+                    movieTotalPages = 0,
+                    tvPage = 1,
+                    tvTotalPages = 10,
+                    initialized = true,
+                )
+                HomeSectionKind.LANGUAGE -> {
+                    val lang = destination.languageCode ?: _selectedLanguageFilter.value
+                    if (lang == _selectedLanguageFilter.value &&
+                        (_languageMoviesState.value.isNotEmpty() || _languageTvState.value.isNotEmpty())
+                    ) {
+                        PagedBrowseFeedState(
+                            feedKey = key,
+                            extraMovies = _languageMoviesState.value,
+                            extraTv = _languageTvState.value,
+                            moviePage = 1,
+                            movieTotalPages = 10,
+                            tvPage = 1,
+                            tvTotalPages = 10,
+                            initialized = true,
+                        )
+                    } else {
+                        PagedBrowseFeedState(feedKey = key, moviePage = 0, movieTotalPages = 1, tvPage = 0, tvTotalPages = 1)
+                    }
+                }
+                HomeSectionKind.UPCOMING -> PagedBrowseFeedState(
+                    feedKey = key,
+                    moviePage = 1,
+                    movieTotalPages = 10,
+                    tvPage = 1,
+                    tvTotalPages = 10,
+                    initialized = true,
+                )
+            }
+            is BrowseDestination.Platform -> PagedBrowseFeedState(
+                feedKey = key,
+                moviePage = 1,
+                movieTotalPages = 10,
+                tvPage = 1,
+                tvTotalPages = 10,
+                initialized = true,
+            )
+            is BrowseDestination.Genre -> PagedBrowseFeedState(
+                feedKey = key,
+                moviePage = 0,
+                movieTotalPages = 1,
+                tvPage = 0,
+                tvTotalPages = if (BrowseGenreMapper.tvGenreIdFor(destination.genreId, destination.genreName) != null) 1 else 0,
+            )
+        }
+
+        _browseFeedsState.value = _browseFeedsState.value + (key to initialState)
+        if (!initialState.initialized) {
+            loadMoreBrowseFeed(destination, mediaTypeFilter = "All")
+        }
+    }
+
+    fun loadMoreBrowseFeed(
+        destination: BrowseDestination,
+        mediaTypeFilter: String = "All",
+    ) {
+        if (!tmdbRepository.isConfigured()) return
+        val key = destination.feedKey
+        val current = _browseFeedsState.value[key] ?: PagedBrowseFeedState(feedKey = key)
+        if (current.isLoading) return
+
+        val wantMovies = mediaTypeFilter != "TV Shows" && current.hasMoreMovies
+        val wantTv = mediaTypeFilter != "Movies" && current.hasMoreTv
+        if (current.initialized && !wantMovies && !wantTv) return
+
+        _browseFeedsState.value = _browseFeedsState.value + (key to current.copy(isLoading = true, error = null))
+
+        viewModelScope.launch {
+            val nextMoviePage = if (current.moviePage == 0) 1 else current.moviePage + 1
+            val nextTvPage = if (current.tvPage == 0) 1 else current.tvPage + 1
+            val tmdbSnapshot = _tmdbState.value
+
+            var updatedMoviePage = current.moviePage
+            var updatedMovieTotal = current.movieTotalPages
+            var updatedTvPage = current.tvPage
+            var updatedTvTotal = current.tvTotalPages
+            val newMovies = mutableListOf<TmdbMediaDto>()
+            val newTv = mutableListOf<TmdbMediaDto>()
+            var firstError: String? = null
+
+            val seenKeys = buildSeedKeysForDestination(destination, tmdbSnapshot, current)
+
+            coroutineScope {
+                val movieDeferred = if (wantMovies || !current.initialized && current.moviePage == 0) {
+                    async {
+                        when (destination) {
+                            is BrowseDestination.Section -> when (destination.kind) {
+                                HomeSectionKind.LATEST_MOVIES -> tmdbRepository.fetchLatestMoviesPage(nextMoviePage)
+                                HomeSectionKind.POPULAR_MOVIES -> tmdbRepository.fetchPopularMoviesPage(nextMoviePage)
+                                HomeSectionKind.TOP_10_MOVIES -> tmdbRepository.fetchTopRatedMoviesPage(nextMoviePage)
+                                HomeSectionKind.LANGUAGE -> tmdbRepository.discoverMoviesByLanguagePage(
+                                    destination.languageCode ?: _selectedLanguageFilter.value,
+                                    nextMoviePage,
+                                )
+                                HomeSectionKind.UPCOMING -> tmdbRepository.fetchUpcomingMoviesPage(nextMoviePage)
+                                HomeSectionKind.LATEST_TV, HomeSectionKind.POPULAR_TV, HomeSectionKind.TOP_10_TV -> null
+                            }
+                            is BrowseDestination.Platform -> {
+                                val providerId = OttPlatform.fromKey(destination.platformKey)?.tmdbProviderId
+                                providerId?.let { tmdbRepository.discoverMoviesByProviderPage(it, nextMoviePage) }
+                            }
+                            is BrowseDestination.Genre -> tmdbRepository.discoverMoviesByGenrePage(destination.genreId, nextMoviePage)
+                        }
+                    }
+                } else null
+
+                val tvDeferred = if (wantTv || (!current.initialized && current.tvPage == 0 && current.tvTotalPages > 0)) {
+                    async {
+                        when (destination) {
+                            is BrowseDestination.Section -> when (destination.kind) {
+                                HomeSectionKind.LATEST_TV -> tmdbRepository.fetchPopularTvPage(nextTvPage)
+                                HomeSectionKind.POPULAR_TV -> tmdbRepository.fetchPopularTvPage(nextTvPage)
+                                HomeSectionKind.TOP_10_TV -> tmdbRepository.fetchTopRatedTvPage(nextTvPage)
+                                HomeSectionKind.LANGUAGE -> tmdbRepository.discoverTvByLanguagePage(
+                                    destination.languageCode ?: _selectedLanguageFilter.value,
+                                    nextTvPage,
+                                )
+                                HomeSectionKind.UPCOMING -> tmdbRepository.fetchUpcomingTvPage(nextTvPage)
+                                HomeSectionKind.LATEST_MOVIES, HomeSectionKind.POPULAR_MOVIES, HomeSectionKind.TOP_10_MOVIES -> null
+                            }
+                            is BrowseDestination.Platform -> {
+                                val providerId = OttPlatform.fromKey(destination.platformKey)?.tmdbProviderId
+                                providerId?.let { tmdbRepository.discoverTvByProviderPage(it, nextTvPage) }
+                            }
+                            is BrowseDestination.Genre -> {
+                                val tvGenreId = BrowseGenreMapper.tvGenreIdFor(destination.genreId, destination.genreName)
+                                tvGenreId?.let { tmdbRepository.discoverTvByGenrePage(it, nextTvPage) }
+                            }
+                        }
+                    }
+                } else null
+
+                movieDeferred?.await()?.fold(
+                    onSuccess = { pageRes ->
+                        updatedMoviePage = pageRes.page
+                        updatedMovieTotal = pageRes.totalPages
+                        pageRes.items.forEach { dto ->
+                            if (seenKeys.add("movie_${dto.id}")) newMovies += dto
+                        }
+                    },
+                    onFailure = { err -> firstError = err.localizedMessage ?: "Failed to load titles." },
+                )
+
+                tvDeferred?.await()?.fold(
+                    onSuccess = { pageRes ->
+                        updatedTvPage = pageRes.page
+                        updatedTvTotal = pageRes.totalPages
+                        pageRes.items.forEach { dto ->
+                            if (seenKeys.add("tv_${dto.id}")) newTv += dto
+                        }
+                    },
+                    onFailure = { err -> if (firstError == null) firstError = err.localizedMessage ?: "Failed to load TV titles." },
+                )
+            }
+
+            val latest = _browseFeedsState.value[key] ?: current
+            _browseFeedsState.value = _browseFeedsState.value + (
+                key to latest.copy(
+                    extraMovies = latest.extraMovies + newMovies,
+                    extraTv = latest.extraTv + newTv,
+                    moviePage = updatedMoviePage,
+                    movieTotalPages = updatedMovieTotal,
+                    tvPage = updatedTvPage,
+                    tvTotalPages = updatedTvTotal,
+                    isLoading = false,
+                    error = if (newMovies.isEmpty() && newTv.isEmpty()) firstError else null,
+                    initialized = true,
+                )
+            )
+        }
+    }
+
+    private fun buildSeedKeysForDestination(
+        destination: BrowseDestination,
+        tmdb: TmdbDiscoveryState,
+        current: PagedBrowseFeedState,
+    ): HashSet<String> {
+        val set = HashSet<String>()
+        when (destination) {
+            is BrowseDestination.Section -> when (destination.kind) {
+                HomeSectionKind.LATEST_MOVIES -> tmdb.latestMovies.forEach { set.add("movie_${it.id}") }
+                HomeSectionKind.LATEST_TV, HomeSectionKind.POPULAR_TV -> tmdb.popularTv.forEach { set.add("tv_${it.id}") }
+                HomeSectionKind.POPULAR_MOVIES -> tmdb.popularMovies.forEach { set.add("movie_${it.id}") }
+                HomeSectionKind.TOP_10_MOVIES -> {
+                    tmdb.topRatedMovies.forEach { set.add("movie_${it.id}") }
+                    tmdb.trending.filter { it.resolvedMediaType == "movie" }.forEach { set.add("movie_${it.id}") }
+                }
+                HomeSectionKind.TOP_10_TV -> {
+                    tmdb.topRatedTv.forEach { set.add("tv_${it.id}") }
+                    tmdb.popularTv.forEach { set.add("tv_${it.id}") }
+                }
+                HomeSectionKind.UPCOMING -> {
+                    tmdb.upcomingMovies.forEach { set.add("movie_${it.id}") }
+                    tmdb.upcomingTv.forEach { set.add("tv_${it.id}") }
+                }
+                HomeSectionKind.LANGUAGE -> Unit
+            }
+            is BrowseDestination.Platform -> {
+                tmdb.ottMoviesByPlatform[destination.platformKey].orEmpty().forEach { set.add("movie_${it.id}") }
+                tmdb.ottTvByPlatform[destination.platformKey].orEmpty().forEach { set.add("tv_${it.id}") }
+            }
+            is BrowseDestination.Genre -> Unit
+        }
+        current.extraMovies.forEach { set.add("movie_${it.id}") }
+        current.extraTv.forEach { set.add("tv_${it.id}") }
+        return set
+    }
+
+    fun updateSearchQuery(query: String, immediate: Boolean = false) {
         _searchQuery.value = query
-        if (query.isBlank()) {
+        searchJob?.cancel()
+
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
             _tmdbSearchResults.value = emptyList()
+            _searchUiState.value = SearchUiState(query = query)
             return
         }
-        if (tmdbRepository.isConfigured()) {
-            viewModelScope.launch {
-                _tmdbSearchResults.value = tmdbRepository.search(query).getOrElse { emptyList() }
-            }
+
+        if (!tmdbRepository.isConfigured()) {
+            _tmdbSearchResults.value = emptyList()
+            _searchUiState.value = SearchUiState(
+                query = query,
+                isLoading = false,
+                results = emptyList(),
+                error = "Configure TMDB_API_KEY in Secrets to search TMDB.",
+                hasSearchedRemote = true,
+            )
+            return
         }
+
+        _searchUiState.value = _searchUiState.value.copy(
+            query = query,
+            isLoading = true,
+            error = null,
+        )
+
+        searchJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(360L)
+            }
+            val result = tmdbRepository.search(trimmed)
+            result.fold(
+                onSuccess = { items ->
+                    _tmdbSearchResults.value = items
+                    _searchUiState.value = SearchUiState(
+                        query = query,
+                        isLoading = false,
+                        results = items,
+                        error = null,
+                        hasSearchedRemote = true,
+                    )
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    _searchUiState.value = _searchUiState.value.copy(
+                        query = query,
+                        isLoading = false,
+                        error = err.localizedMessage ?: "Search failed. Check your connection and retry.",
+                        hasSearchedRemote = true,
+                    )
+                },
+            )
+        }
+    }
+
+    fun retrySearch() {
+        updateSearchQuery(_searchQuery.value, immediate = true)
     }
 
     fun setGenreFilter(genre: String?) {
@@ -646,6 +1059,84 @@ class MainViewModel(
         viewModelScope.launch {
             localLibrary.updateNotificationPreferences(movies, series, episodes, announcements, downloadComplete)
             _actionMessage.value = "Notification preferences saved"
+        }
+    }
+
+    fun updateNewReleaseAlerts(enabled: Boolean) {
+        viewModelScope.launch {
+            localLibrary.setNewReleaseAlertsEnabled(enabled)
+            ReleaseNotificationHelper.syncTopicSubscription(enabled)
+            _actionMessage.value = if (enabled) {
+                "New release alerts enabled"
+            } else {
+                "New release alerts disabled"
+            }
+        }
+    }
+
+    suspend fun resolveNotificationDeepLink(target: NotificationDeepLinkTarget): Pair<Movie?, TvSeries?> {
+        if (target.tmdbId <= 0L) return null to null
+        val tmdbSnapshot = _tmdbState.value
+        val genreMap = tmdbSnapshot.genres.associate { it.id to it.name }
+
+        return if (target.mediaType == "tv") {
+            val fromFirestore = (tvSeriesState.value as? UiState.Success)?.data
+                ?.firstOrNull { it.tmdbId == target.tmdbId }
+            if (fromFirestore != null) {
+                return null to fromFirestore
+            }
+            val fromCache = (tmdbSnapshot.popularTv + tmdbSnapshot.topRatedTv + tmdbSnapshot.upcomingTv + tmdbSnapshot.tvCatalogExtra)
+                .firstOrNull { it.id == target.tmdbId }
+                ?.let { tmdbDtoToTv(it, genreMap) }
+            if (fromCache != null) {
+                return null to fromCache
+            }
+            val detail = loadTmdbTvDetail(target.tmdbId) ?: return null to null
+            null to TvSeries(
+                id = "tmdb_tv_${detail.id}",
+                tmdbId = detail.id,
+                title = detail.name.ifBlank { target.title.ifBlank { "Untitled" } },
+                overview = detail.overview,
+                posterUrl = TmdbImageUrl.poster(detail.posterPath).ifBlank { target.posterUrl },
+                backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                rating = detail.voteAverage,
+                firstAirDate = detail.firstAirDate.orEmpty(),
+                genres = detail.genres.map { it.name },
+                seasonCount = detail.numberOfSeasons,
+                published = true,
+            )
+        } else {
+            val fromFirestore = (moviesState.value as? UiState.Success)?.data
+                ?.firstOrNull { it.tmdbId == target.tmdbId }
+            if (fromFirestore != null) {
+                return fromFirestore to null
+            }
+            val fromCache = (
+                tmdbSnapshot.latestMovies +
+                    tmdbSnapshot.popularMovies +
+                    tmdbSnapshot.topRatedMovies +
+                    tmdbSnapshot.upcomingMovies +
+                    tmdbSnapshot.moviesCatalogExtra
+                )
+                .firstOrNull { it.id == target.tmdbId }
+                ?.let { tmdbDtoToMovie(it, genreMap) }
+            if (fromCache != null) {
+                return fromCache to null
+            }
+            val detail = loadTmdbMovieDetail(target.tmdbId) ?: return null to null
+            Movie(
+                id = "tmdb_${detail.id}",
+                tmdbId = detail.id,
+                title = detail.title.ifBlank { target.title.ifBlank { "Untitled" } },
+                overview = detail.overview,
+                posterUrl = TmdbImageUrl.poster(detail.posterPath).ifBlank { target.posterUrl },
+                backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                rating = detail.voteAverage,
+                releaseDate = detail.releaseDate.orEmpty(),
+                runtimeMinutes = detail.runtime ?: 0,
+                genres = detail.genres.map { it.name },
+                published = true,
+            ) to null
         }
     }
 

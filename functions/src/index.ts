@@ -1,6 +1,8 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import * as logger from "firebase-functions/logger";
 import { defineSecret } from "firebase-functions/params";
 
 admin.initializeApp();
@@ -149,5 +151,255 @@ export const onMoviePublished = onDocumentUpdated(
         updatedAt: now,
       });
     }
+  }
+);
+
+const LATEST_RELEASES_TOPIC = "latest_releases";
+const NOTIFIED_RELEASES_COLLECTION = "notified_releases";
+const MAX_NOTIFICATIONS_PER_RUN = 3;
+const RECENT_WINDOW_DAYS = 45;
+const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500";
+
+interface TmdbReleaseItem {
+  id?: number;
+  title?: string;
+  name?: string;
+  poster_path?: string | null;
+  release_date?: string | null;
+  first_air_date?: string | null;
+  popularity?: number;
+  adult?: boolean;
+}
+
+interface NormalizedReleaseCandidate {
+  docId: string;
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: string;
+  releaseDate: string;
+  posterUrl: string;
+  popularity: number;
+}
+
+function formatUtcIsoDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function isReleasedDate(dateStr: unknown, todayIso: string): boolean {
+  if (typeof dateStr !== "string") return false;
+  const trimmed = dateStr.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  return trimmed <= todayIso;
+}
+
+async function fetchTmdbList(endpoint: string, params: Record<string, string>, apiKey: string): Promise<TmdbReleaseItem[]> {
+  const url = new URL(`https://api.themoviedb.org/3/${endpoint}`);
+  url.searchParams.set("api_key", apiKey);
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, v);
+  }
+  const response = await fetch(url.toString());
+  if (!response.ok) {
+    throw new Error(`TMDB ${endpoint} returned status ${response.status}`);
+  }
+  const json = (await response.json()) as { results?: TmdbReleaseItem[] };
+  return Array.isArray(json.results) ? json.results : [];
+}
+
+async function writeDedupeDocs(items: NormalizedReleaseCandidate[], seededSilently: boolean): Promise<void> {
+  const batchLimit = 400;
+  for (let i = 0; i < items.length; i += batchLimit) {
+    const chunk = items.slice(i, i + batchLimit);
+    const batch = db.batch();
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    for (const item of chunk) {
+      const ref = db.collection(NOTIFIED_RELEASES_COLLECTION).doc(item.docId);
+      batch.set(ref, {
+        title: item.title,
+        mediaType: item.mediaType,
+        tmdbId: item.tmdbId,
+        releaseDate: item.releaseDate,
+        notifiedAt: now,
+        seededSilently,
+      });
+    }
+    await batch.commit();
+  }
+}
+
+/**
+ * Scheduled job running every 3 hours to detect newly released TMDB titles,
+ * deduplicate against notified_releases, and notify subscribers on topic latest_releases.
+ */
+export const checkLatestReleases = onSchedule(
+  {
+    schedule: "every 3 hours",
+    region: "asia-south1",
+    secrets: [tmdbApiKey],
+    timeZone: "UTC",
+  },
+  async () => {
+    const apiKey = (tmdbApiKey.value() || process.env.TMDB_API_KEY || "").trim();
+    if (!apiKey || apiKey === "MY_TMDB_API_KEY") {
+      logger.warn("[checkLatestReleases] skipped: TMDB_API_KEY secret is not configured.");
+      return;
+    }
+
+    const nowDate = new Date();
+    const todayIso = formatUtcIsoDate(nowDate);
+    const windowStartIso = formatUtcIsoDate(new Date(nowDate.getTime() - RECENT_WINDOW_DAYS * 24 * 60 * 60 * 1000));
+
+    const [nowPlayingMovies, discoverMovies, onTheAirTv, discoverTv] = await Promise.all([
+      fetchTmdbList("movie/now_playing", { page: "1" }, apiKey),
+      fetchTmdbList(
+        "discover/movie",
+        {
+          sort_by: "popularity.desc",
+          "primary_release_date.lte": todayIso,
+          "primary_release_date.gte": windowStartIso,
+          include_adult: "false",
+          page: "1",
+        },
+        apiKey
+      ),
+      fetchTmdbList("tv/on_the_air", { page: "1" }, apiKey),
+      fetchTmdbList(
+        "discover/tv",
+        {
+          sort_by: "popularity.desc",
+          "first_air_date.lte": todayIso,
+          "first_air_date.gte": windowStartIso,
+          include_adult: "false",
+          page: "1",
+        },
+        apiKey
+      ),
+    ]);
+
+    const candidatesMap = new Map<string, NormalizedReleaseCandidate>();
+
+    for (const raw of [...nowPlayingMovies, ...discoverMovies]) {
+      const id = Number(raw.id);
+      const title = String(raw.title || "").trim();
+      const releaseDate = String(raw.release_date || "").trim().slice(0, 10);
+      if (!Number.isFinite(id) || id <= 0 || !title || raw.adult === true) continue;
+      if (!isReleasedDate(releaseDate, todayIso) || releaseDate < windowStartIso) continue;
+      const docId = `movie_${id}`;
+      if (candidatesMap.has(docId)) continue;
+      candidatesMap.set(docId, {
+        docId,
+        tmdbId: id,
+        mediaType: "movie",
+        title,
+        year: releaseDate.slice(0, 4),
+        releaseDate,
+        posterUrl: raw.poster_path ? `${TMDB_IMAGE_BASE}${raw.poster_path}` : "",
+        popularity: Number(raw.popularity || 0),
+      });
+    }
+
+    for (const raw of [...onTheAirTv, ...discoverTv]) {
+      const id = Number(raw.id);
+      const title = String(raw.name || "").trim();
+      const firstAirDate = String(raw.first_air_date || "").trim().slice(0, 10);
+      if (!Number.isFinite(id) || id <= 0 || !title || raw.adult === true) continue;
+      if (!isReleasedDate(firstAirDate, todayIso) || firstAirDate < windowStartIso) continue;
+      const docId = `tv_${id}`;
+      if (candidatesMap.has(docId)) continue;
+      candidatesMap.set(docId, {
+        docId,
+        tmdbId: id,
+        mediaType: "tv",
+        title,
+        year: firstAirDate.slice(0, 4),
+        releaseDate: firstAirDate,
+        posterUrl: raw.poster_path ? `${TMDB_IMAGE_BASE}${raw.poster_path}` : "",
+        popularity: Number(raw.popularity || 0),
+      });
+    }
+
+    const candidates = Array.from(candidatesMap.values()).sort((a, b) => b.popularity - a.popularity);
+    if (candidates.length === 0) {
+      logger.info("[checkLatestReleases] checked=0 new=0 sent=0");
+      return;
+    }
+
+    const seedCheck = await db.collection(NOTIFIED_RELEASES_COLLECTION).limit(1).get();
+    if (seedCheck.empty) {
+      await writeDedupeDocs(candidates, true);
+      logger.info(`[checkLatestReleases] checked=${candidates.length} new=${candidates.length} sent=0 seed=true`);
+      return;
+    }
+
+    const existingIds = new Set<string>();
+    const refChunkSize = 100;
+    for (let i = 0; i < candidates.length; i += refChunkSize) {
+      const refs = candidates.slice(i, i + refChunkSize).map((item) => db.collection(NOTIFIED_RELEASES_COLLECTION).doc(item.docId));
+      const snaps = await db.getAll(...refs);
+      for (const snap of snaps) {
+        if (snap.exists) {
+          existingIds.add(snap.id);
+        }
+      }
+    }
+
+    const newItems = candidates.filter((item) => !existingIds.has(item.docId));
+    if (newItems.length === 0) {
+      logger.info(`[checkLatestReleases] checked=${candidates.length} new=0 sent=0`);
+      return;
+    }
+
+    const toNotify = newItems.slice(0, MAX_NOTIFICATIONS_PER_RUN);
+    const toSilence = newItems.slice(MAX_NOTIFICATIONS_PER_RUN);
+    let sentCount = 0;
+
+    for (const item of toNotify) {
+      const titleYear = item.year ? `${item.title} (${item.year})` : item.title;
+      const body = `${titleYear} is now available — tap to watch`;
+      const message: admin.messaging.TopicMessage = {
+        topic: LATEST_RELEASES_TOPIC,
+        notification: {
+          title: "🎬 New on Cinetra",
+          body,
+          ...(item.posterUrl ? { imageUrl: item.posterUrl } : {}),
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "cinetra_new_releases",
+            color: "#E50914",
+            ...(item.posterUrl ? { imageUrl: item.posterUrl } : {}),
+          },
+        },
+        data: {
+          tmdbId: String(item.tmdbId),
+          mediaType: item.mediaType,
+          title: item.title,
+          ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+        },
+      };
+
+      try {
+        await admin.messaging().send(message);
+        await db.collection(NOTIFIED_RELEASES_COLLECTION).doc(item.docId).set({
+          title: item.title,
+          mediaType: item.mediaType,
+          tmdbId: item.tmdbId,
+          releaseDate: item.releaseDate,
+          notifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+          seededSilently: false,
+        });
+        sentCount += 1;
+      } catch (err) {
+        logger.error(`[checkLatestReleases] failed sending ${item.docId}`, err);
+      }
+    }
+
+    if (toSilence.length > 0) {
+      await writeDedupeDocs(toSilence, true);
+    }
+
+    logger.info(`[checkLatestReleases] checked=${candidates.length} new=${newItems.length} sent=${sentCount}`);
   }
 );

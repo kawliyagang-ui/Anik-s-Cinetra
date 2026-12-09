@@ -720,6 +720,15 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
+                    // New Release Alerts Toggle (TMDB latest_releases FCM topic)
+                    SettingsInlineToggle(
+                        label = "New Release Alerts",
+                        description = "Automatic push alerts when new latest releases arrive",
+                        checked = notificationPrefs.notifyNewReleaseAlerts,
+                        onCheckedChange = { viewModel.updateNewReleaseAlerts(it) },
+                        testTag = "toggle_new_release_alerts",
+                    )
+
                     // New Releases Toggle
                     SettingsInlineToggle(
                         label = "New Releases",

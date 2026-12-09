@@ -18,6 +18,7 @@ import org.json.JSONObject
 private val Context.cinetraLibraryDataStore: DataStore<Preferences> by preferencesDataStore(name = "cinetra_library")
 
 data class NotificationPreferences(
+    val notifyNewReleaseAlerts: Boolean = true,
     val notifyMovies: Boolean = true,
     val notifySeries: Boolean = true,
     val notifyEpisodes: Boolean = true,
@@ -39,6 +40,7 @@ class LocalLibraryStore(private val context: Context) {
         val FAVORITES_JSON = stringPreferencesKey("favorites_json")
         val WATCHLIST_JSON = stringPreferencesKey("watchlist_json")
         val RECENTLY_VIEWED_JSON = stringPreferencesKey("recently_viewed_json")
+        val NOTIFY_NEW_RELEASE_ALERTS = booleanPreferencesKey("notify_new_release_alerts")
         val NOTIFY_MOVIES = booleanPreferencesKey("notify_movies")
         val NOTIFY_SERIES = booleanPreferencesKey("notify_series")
         val NOTIFY_EPISODES = booleanPreferencesKey("notify_episodes")
@@ -128,6 +130,7 @@ class LocalLibraryStore(private val context: Context) {
 
     val notificationPreferences: Flow<NotificationPreferences> = context.cinetraLibraryDataStore.data.map { prefs ->
         NotificationPreferences(
+            notifyNewReleaseAlerts = prefs[Keys.NOTIFY_NEW_RELEASE_ALERTS] ?: true,
             notifyMovies = prefs[Keys.NOTIFY_MOVIES] ?: true,
             notifySeries = prefs[Keys.NOTIFY_SERIES] ?: true,
             notifyEpisodes = prefs[Keys.NOTIFY_EPISODES] ?: true,
@@ -218,6 +221,12 @@ class LocalLibraryStore(private val context: Context) {
                 )
             )
             prefs[Keys.RECENTLY_VIEWED_JSON] = encodeRecentlyViewed(current.take(50))
+        }
+    }
+
+    suspend fun setNewReleaseAlertsEnabled(enabled: Boolean) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.NOTIFY_NEW_RELEASE_ALERTS] = enabled
         }
     }
 

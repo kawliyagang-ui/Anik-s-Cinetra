@@ -455,3 +455,28 @@ test("Ordinary users can only read published catalog and cannot mutate catalog o
   await assertFails(bobDb.collection("favorites").doc(`${ALICE_UID}_pub_m`).get());
   await assertFails(bobDb.collection("favorites").doc(`${ALICE_UID}_pub_m`).delete());
 });
+
+test("Client reads and writes to notified_releases are strictly denied", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("notified_releases").doc("movie_550").set({
+      title: "Fight Club",
+      notifiedAt: new Date(Date.now() - 5000),
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const admDb = adminContext().firestore();
+
+  await assertFails(unauthDb.collection("notified_releases").doc("movie_550").get());
+  await assertFails(aliceDb.collection("notified_releases").doc("movie_550").get());
+  await assertFails(admDb.collection("notified_releases").doc("movie_550").get());
+  await assertFails(admDb.collection("notified_releases").get());
+
+  await assertFails(
+    admDb.collection("notified_releases").doc("movie_999").set({
+      title: "Blocked",
+      notifiedAt: new Date(Date.now() - 1000),
+    })
+  );
+});

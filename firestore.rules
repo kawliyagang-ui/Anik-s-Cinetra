@@ -535,5 +535,10 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(watchlistId) && isValidUserMediaEntry(incoming()) && existing().userId == request.auth.uid && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
       allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
+
+    // Server-only latest-release notification deduplication log (Cloud Functions Admin SDK only)
+    match /notified_releases/{releaseId} {
+      allow read, write: if false;
+    }
   }
 }

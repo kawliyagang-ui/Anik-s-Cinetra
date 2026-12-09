@@ -300,6 +300,20 @@
         "viewedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "mediaType", "targetId", "title", "posterUrl", "rating", "viewedAt"]
+    },
+    "NotifiedRelease": {
+      "title": "NotifiedRelease",
+      "description": "Server-only deduplication record for automatic TMDB latest-release push notifications.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "tmdbId": { "type": "integer" },
+        "releaseDate": { "type": "string" },
+        "seededSilently": { "type": "boolean" },
+        "notifiedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "notifiedAt"]
     }
   },
   "firestore": {
@@ -366,6 +380,10 @@
     "/watchlists/{watchlistId}": {
       "schema": { "$ref": "#/entities/UserMediaEntry" },
       "description": "User watchlist items."
+    },
+    "/notified_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/NotifiedRelease" },
+      "description": "Server-only latest-release push deduplication records."
     }
   }
 }
