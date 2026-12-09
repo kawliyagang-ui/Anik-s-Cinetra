@@ -68,19 +68,27 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -874,17 +882,94 @@ private fun HeroMovieBanner(
     }
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { releasedMovies.size })
-    var isUserInteracting by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    val isResumed = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    val latestIsResumed by rememberUpdatedState(isResumed)
+    val latestPageCount by rememberUpdatedState(releasedMovies.size)
 
-    // Auto-slide timer: 6 seconds per slide, paused on interaction or when lifecycle is not resumed
-    androidx.compose.runtime.LaunchedEffect(pagerState.currentPage, isUserInteracting, releasedMovies.size) {
-        if (releasedMovies.size <= 1) return@LaunchedEffect
-        if (isUserInteracting) return@LaunchedEffect
-        kotlinx.coroutines.delay(6000L)
-        if (!isUserInteracting && lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            val next = (pagerState.currentPage + 1) % releasedMovies.size
-            runCatching { pagerState.animateScrollToPage(next) }
+    var isPointerDown by remember { mutableStateOf(false) }
+    var interactionResetNonce by remember { mutableIntStateOf(0) }
+    var dotScrollJob by remember { mutableStateOf<Job?>(null) }
+
+    // Keyed strictly on pagerState so currentPage crossing 0.5f, pointer touches,
+    // or list re-emissions NEVER cancel an in-flight animateScrollToPage mid-flight.
+    LaunchedEffect(pagerState) {
+        val stepMs = 150L
+        var idleElapsedMs = 0L
+        var lastObservedSettledPage = pagerState.settledPage
+        var lastObservedResetNonce = interactionResetNonce
+
+        while (isActive) {
+            delay(stepMs)
+            val count = latestPageCount
+            if (count <= 1) {
+                idleElapsedMs = 0L
+                continue
+            }
+
+            // Pause the timer while Home is not visible / app backgrounded (without cancelling in-flight transitions)
+            if (!latestIsResumed) {
+                idleElapsedMs = 0L
+                continue
+            }
+
+            // Pause & reset timer while touching, manually swiping, or dot-scrolling
+            if (isPointerDown || pagerState.isScrollInProgress || dotScrollJob?.isActive == true) {
+                idleElapsedMs = 0L
+                lastObservedSettledPage = pagerState.settledPage
+                lastObservedResetNonce = interactionResetNonce
+                continue
+            }
+
+            // Self-heal any fractional resting offset when idle and untouched
+            if (kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f) {
+                val snapTarget = pagerState.currentPage.coerceIn(0, count - 1)
+                try {
+                    pagerState.animateScrollToPage(
+                        page = snapTarget,
+                        animationSpec = androidx.compose.animation.core.tween(
+                            durationMillis = 350,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                        ),
+                    )
+                } catch (c: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw c
+                }
+                idleElapsedMs = 0L
+                lastObservedSettledPage = pagerState.settledPage
+                lastObservedResetNonce = interactionResetNonce
+                continue
+            }
+
+            val settled = pagerState.settledPage
+            val currentNonce = interactionResetNonce
+            if (settled != lastObservedSettledPage || currentNonce != lastObservedResetNonce) {
+                lastObservedSettledPage = settled
+                lastObservedResetNonce = currentNonce
+                idleElapsedMs = 0L
+                continue
+            }
+
+            idleElapsedMs += stepMs
+            if (idleElapsedMs >= 6000L) {
+                val targetPage = (settled + 1) % count
+                try {
+                    pagerState.animateScrollToPage(
+                        page = targetPage,
+                        animationSpec = androidx.compose.animation.core.tween(
+                            durationMillis = 550,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                        ),
+                    )
+                } catch (c: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw c
+                }
+                idleElapsedMs = 0L
+                lastObservedSettledPage = pagerState.settledPage
+                lastObservedResetNonce = interactionResetNonce
+            }
         }
     }
 
@@ -898,26 +983,24 @@ private fun HeroMovieBanner(
                 .border(1.2.dp, palette.accent.copy(alpha = 0.78f), RoundedCornerShape(24.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(false)
-                        isUserInteracting = true
-                        val up = waitForUpOrCancellation()
-                        if (up != null) {
-                            // Resume auto-slide after brief inactivity
-                            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                                kotlinx.coroutines.delay(8000L)
-                                isUserInteracting = false
-                            }
-                        } else {
-                            isUserInteracting = false
+                        awaitFirstDown(requireUnconsumed = false)
+                        isPointerDown = true
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            isPointerDown = false
+                            interactionResetNonce++
                         }
                     }
                 },
         ) {
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
+                key = { page -> releasedMovies.getOrNull(page)?.id ?: page },
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val movie = releasedMovies[page]
+                val movie = releasedMovies.getOrNull(page) ?: return@HorizontalPager
                 HeroSlideContent(
                     movie = movie,
                     badge = "FEATURED",
@@ -927,7 +1010,7 @@ private fun HeroMovieBanner(
             }
         }
 
-        // Small red/white page dots cleanly UNDER the hero card
+        // Small red/white page dots cleanly UNDER the hero card (driven by settledPage)
         if (releasedMovies.size > 1) {
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -938,7 +1021,7 @@ private fun HeroMovieBanner(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 releasedMovies.indices.forEach { index ->
-                    val selected = pagerState.currentPage == index
+                    val selected = pagerState.settledPage == index
                     val dotWidth by androidx.compose.animation.core.animateDpAsState(
                         targetValue = if (selected) 20.dp else 7.dp,
                         animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
@@ -955,11 +1038,16 @@ private fun HeroMovieBanner(
                                 else if (palette.isDark) Color.White.copy(alpha = 0.45f) else palette.textMuted.copy(alpha = 0.45f)
                             )
                             .clickable {
-                                isUserInteracting = true
-                                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                                    pagerState.animateScrollToPage(index)
-                                    kotlinx.coroutines.delay(6000L)
-                                    isUserInteracting = false
+                                interactionResetNonce++
+                                dotScrollJob?.cancel()
+                                dotScrollJob = coroutineScope.launch {
+                                    pagerState.animateScrollToPage(
+                                        page = index,
+                                        animationSpec = androidx.compose.animation.core.tween(
+                                            durationMillis = 500,
+                                            easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                                        ),
+                                    )
                                 }
                             },
                     )
@@ -971,6 +1059,15 @@ private fun HeroMovieBanner(
 
 @Composable
 private fun KenBurnsBackdropImage(url: String, title: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val imageRequest = remember(url, context) {
+        coil.request.ImageRequest.Builder(context)
+            .data(url)
+            .crossfade(false)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .build()
+    }
     val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "ken_burns")
     val scale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
@@ -982,16 +1079,15 @@ private fun KenBurnsBackdropImage(url: String, title: String) {
         label = "kb_scale",
     )
     AsyncImage(
-        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-            .data(url)
-            .crossfade(false)
-            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-            .build(),
+        model = imageRequest,
         contentDescription = title,
         modifier = Modifier
             .fillMaxSize()
-            .scale(scale),
+            .graphicsLayer {
+                val s = scale
+                scaleX = s
+                scaleY = s
+            },
         contentScale = ContentScale.Crop,
     )
 }

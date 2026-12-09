@@ -5,18 +5,24 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
+import android.webkit.ConsoleMessage
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -29,13 +35,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +53,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,10 +63,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +85,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.CinetraGlassBackground
@@ -79,14 +96,29 @@ import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UrlValidator
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+
+private const val PLAYER_LOAD_TIMEOUT_MS = 20_000L
 
 private class VidRiftJsBridge(
     private val onValidatedExit: () -> Unit,
     private val onValidatedError: (String) -> Unit,
+    private val onValidatedReady: () -> Unit,
     private val onValidatedEpisodeSync: (season: Int, episode: Int) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun onFrameEvent(event: String?) {
+        val kind = event?.trim()?.lowercase().orEmpty()
+        mainHandler.post {
+            when (kind) {
+                "load" -> onValidatedReady()
+                "error" -> onValidatedError("Stream failed to initialize in player. Tap Retry.")
+            }
+        }
+    }
 
     @JavascriptInterface
     fun onPlayerMessage(origin: String?, rawPayload: String?) {
@@ -99,6 +131,7 @@ private class VidRiftJsBridge(
         if (payload.isEmpty()) return
 
         mainHandler.post {
+            onValidatedReady()
             try {
                 if (payload.startsWith("{")) {
                     val json = JSONObject(payload)
@@ -146,40 +179,94 @@ fun VidRiftPlayerScreen(
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val palette = CinetraTheme.palette
     val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
 
     var isLoading by remember(embedUrl) { mutableStateOf(true) }
     var errorMessage by remember(embedUrl) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+    var renderGeneration by remember { mutableIntStateOf(0) }
+    var isLandscapeLocked by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    // Configure immersive fullscreen playback & restore orientation/bars on exit
-    DisposableEffect(Unit) {
+    val securityManager = remember(embedUrl) {
+        SmartWebViewSecurityManager(
+            profile = WebViewSecurityProfile.VIDRIFT_PLAYER,
+            initialUrl = embedUrl,
+        )
+    }
+    val currentSecurityManager by rememberUpdatedState(securityManager)
+    val currentEmbedUrl by rememberUpdatedState(embedUrl)
+    val currentEpisodes by rememberUpdatedState(episodes)
+    val latestEpisodeId by rememberUpdatedState(currentEpisodeId)
+    val latestOnSelectEpisode by rememberUpdatedState(onSelectEpisode)
+    val latestOnExit by rememberUpdatedState(onExit)
+
+    // Timeout watchdog so broken/stalled embeds never leave an infinite spinner
+    LaunchedEffect(embedUrl, reloadNonce, isLoading, errorMessage) {
+        if (isLoading && errorMessage == null) {
+            delay(PLAYER_LOAD_TIMEOUT_MS)
+            if (isLoading && errorMessage == null) {
+                isLoading = false
+                errorMessage = "Player timed out while loading the stream. Check your connection and tap Retry."
+            }
+        }
+    }
+
+    // Pause/resume WebView safely with Android lifecycle
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { webViewRef?.onPause() }
+                Lifecycle.Event.ON_RESUME -> runCatching { webViewRef?.onResume() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Apply immersive bars & dynamic landscape/sensor orientation
+    DisposableEffect(isLandscapeLocked, customFullscreenView) {
         val activity = context.findActivity()
         val window = activity?.window
         val controller = if (window != null) WindowCompat.getInsetsController(window, hostView) else null
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        activity?.requestedOrientation = if (isLandscapeLocked || customFullscreenView != null) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        }
+        onDispose { }
+    }
 
+    // Restore system bars, orientation, and dispose WebView when leaving VidRiftPlayerScreen
+    DisposableEffect(Unit) {
+        val activity = context.findActivity()
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val window = activity?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, hostView) else null
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            customViewCallback?.onCustomViewHidden()
-            webViewRef?.apply {
-                stopLoading()
-                destroy()
-            }
+            activity?.requestedOrientation = originalOrientation
+            runCatching { customViewCallback?.onCustomViewHidden() }
+            customViewCallback = null
+            customFullscreenView = null
+            SmartWebViewSecurityManager.disposeWebViewSafely(webViewRef)
+            webViewRef = null
         }
     }
 
     BackHandler {
         when {
             customFullscreenView != null -> {
-                customViewCallback?.onCustomViewHidden()
+                runCatching { customViewCallback?.onCustomViewHidden() }
                 customFullscreenView = null
                 customViewCallback = null
             }
@@ -194,7 +281,7 @@ fun VidRiftPlayerScreen(
         PlayerErrorOverlay(
             title = title,
             message = "Invalid or missing HTTPS stream URL.",
-            onRetry = { onExit() },
+            onRetry = onExit,
             onExit = onExit,
             showRetry = false,
         )
@@ -202,9 +289,6 @@ fun VidRiftPlayerScreen(
     }
 
     val isVidRiftEmbed = embedUrl.startsWith(ProviderUrlBuilder.VIDRIFT_ORIGIN)
-    val wrapperHtml = remember(embedUrl) {
-        buildUnsandboxedEmbedHtml(embedUrl)
-    }
 
     Box(
         modifier = Modifier
@@ -212,135 +296,247 @@ fun VidRiftPlayerScreen(
             .background(Color.Black)
             .testTag("vidrift_player_screen"),
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        loadsImagesAutomatically = true
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        setSupportMultipleWindows(false)
-                    }
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        key(renderGeneration) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        currentSecurityManager.configureWebView(
+                            webView = this,
+                            requireJavaScript = true,
+                            allowMediaAutoplay = true,
+                        )
 
-                    addJavascriptInterface(
-                        VidRiftJsBridge(
-                            onValidatedExit = onExit,
-                            onValidatedError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            onValidatedEpisodeSync = { s, e ->
-                                val matched = episodes.firstOrNull { it.seasonNumber == s && it.episodeNumber == e }
-                                if (matched != null && matched.id != currentEpisodeId) {
-                                    onSelectEpisode?.invoke(matched)
-                                }
-                            },
-                        ),
-                        "CinetraPlayerBridge",
-                    )
+                        addJavascriptInterface(
+                            VidRiftJsBridge(
+                                onValidatedExit = { latestOnExit() },
+                                onValidatedError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                onValidatedReady = {
+                                    isLoading = false
+                                },
+                                onValidatedEpisodeSync = { s, e ->
+                                    val matched = currentEpisodes.firstOrNull {
+                                        it.seasonNumber == s && it.episodeNumber == e
+                                    }
+                                    if (matched != null && matched.id != latestEpisodeId) {
+                                        latestOnSelectEpisode?.invoke(matched)
+                                    }
+                                },
+                            ),
+                            "CinetraPlayerBridge",
+                        )
 
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                            if (view == null) return
-                            customViewCallback?.onCustomViewHidden()
-                            customFullscreenView = view
-                            customViewCallback = callback
-                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: Message?,
+                            ): Boolean = false
 
-                        override fun onHideCustomView() {
-                            customViewCallback?.onCustomViewHidden()
-                            customFullscreenView = null
-                            customViewCallback = null
-                        }
-
-                        override fun onCloseWindow(window: WebView?) {
-                            onExit()
-                        }
-                    }
-
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            isLoading = false
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?,
-                        ) {
-                            if (request?.isForMainFrame == true) {
-                                isLoading = false
-                                errorMessage = error?.description?.toString()
-                                    ?: "Unable to load streaming source."
-                            }
-                        }
-
-                        override fun onReceivedHttpError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            errorResponse: WebResourceResponse?,
-                        ) {
-                            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 200) >= 400) {
-                                isLoading = false
-                                errorMessage = "Player returned HTTP ${errorResponse?.statusCode}."
-                            }
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val next = request?.url?.toString().orEmpty()
-                            if (next.startsWith("cinetra://exit")) {
-                                onExit()
+                            override fun onJsAlert(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?,
+                            ): Boolean {
+                                result?.cancel()
                                 return true
                             }
-                            return !next.startsWith("https://")
+
+                            override fun onJsConfirm(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?,
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onJsPrompt(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                defaultValue: String?,
+                                result: JsPromptResult?,
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onGeolocationPermissionsShowPrompt(
+                                origin: String?,
+                                callback: GeolocationPermissions.Callback?,
+                            ) {
+                                callback?.invoke(origin, false, false)
+                            }
+
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                currentSecurityManager.handlePermissionRequest(request)
+                            }
+
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (currentSecurityManager.isEmbeddingRestrictionConsoleMessage(consoleMessage?.message())) {
+                                    isLoading = false
+                                    errorMessage = "This streaming source blocks embedded playback or requires its own supported player."
+                                }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
+
+                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                if (view == null) return
+                                runCatching { customViewCallback?.onCustomViewHidden() }
+                                customFullscreenView = view
+                                customViewCallback = callback
+                            }
+
+                            override fun onHideCustomView() {
+                                runCatching { customViewCallback?.onCustomViewHidden() }
+                                customFullscreenView = null
+                                customViewCallback = null
+                            }
+
+                            override fun onCloseWindow(window: WebView?) {
+                                latestOnExit()
+                            }
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? = currentSecurityManager.shouldBlockResourceRequest(request)
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                if (url != null && !url.startsWith(SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN)) {
+                                    errorMessage = null
+                                }
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                currentSecurityManager.injectSafeHardeningShim(view)
+                                // For local iframe host wrapper, wait for iframe onload / postMessage
+                                // instead of hiding loading immediately when local HTML parses.
+                                val activeIsVidRift = currentEmbedUrl.startsWith(ProviderUrlBuilder.VIDRIFT_ORIGIN)
+                                if (!activeIsVidRift || (url != null && !url.startsWith(SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN))) {
+                                    isLoading = false
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                val code = error?.errorCode ?: ERROR_UNKNOWN
+                                // Ignore transient aborts (-3) from redirects/blocked subresources
+                                if (currentSecurityManager.isCriticalEmbedNavigation(request) && code != -3) {
+                                    isLoading = false
+                                    errorMessage = currentSecurityManager.mapWebErrorToMessage(error)
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?,
+                            ) {
+                                val status = errorResponse?.statusCode ?: 200
+                                if (currentSecurityManager.isCriticalEmbedNavigation(request) && status >= 400) {
+                                    isLoading = false
+                                    errorMessage = SmartWebViewSecurityManager.mapHttpErrorToMessage(status)
+                                }
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val target = request?.url?.toString().orEmpty()
+                                val decision = currentSecurityManager.evaluateNavigation(
+                                    url = target,
+                                    currentPageHost = SmartWebViewSecurityManager.extractHost(currentEmbedUrl),
+                                    isMainFrame = request?.isForMainFrame == true,
+                                    hasUserGesture = request?.hasGesture() == true,
+                                    isRedirect = request?.isRedirect == true,
+                                )
+                                return when (decision) {
+                                    NavigationDecision.Allow -> false
+                                    NavigationDecision.TriggerAppExit -> {
+                                        latestOnExit()
+                                        true
+                                    }
+                                    is NavigationDecision.Block -> {
+                                        Log.d("VidRiftPlayer", decision.reason)
+                                        true
+                                    }
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                Log.w("VidRiftPlayer", "WebView render process gone (crashed=${detail?.didCrash()})")
+                                SmartWebViewSecurityManager.disposeWebViewSafely(view)
+                                if (webViewRef === view) webViewRef = null
+                                isLoading = false
+                                errorMessage = "Video player encountered a display issue. Tap Retry to reload."
+                                return true
+                            }
+                        }
+
+                        webViewRef = this
+                        val initialTag = "$embedUrl#$reloadNonce#$renderGeneration"
+                        tag = initialTag
+                        if (isVidRiftEmbed) {
+                            loadDataWithBaseURL(
+                                SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN,
+                                buildUnsandboxedEmbedHtml(embedUrl),
+                                "text/html",
+                                "UTF-8",
+                                null,
+                            )
+                        } else {
+                            loadUrl(embedUrl)
                         }
                     }
-
-                    webViewRef = this
-                    if (isVidRiftEmbed) {
-                        loadDataWithBaseURL("https://app.cinetra.local/", wrapperHtml, "text/html", "UTF-8", null)
-                    } else {
-                        loadUrl(embedUrl)
+                },
+                update = { webView ->
+                    val tagKey = "$embedUrl#$reloadNonce#$renderGeneration"
+                    if (webView.tag != tagKey) {
+                        webView.tag = tagKey
+                        isLoading = true
+                        errorMessage = null
+                        if (isVidRiftEmbed) {
+                            webView.loadDataWithBaseURL(
+                                SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN,
+                                buildUnsandboxedEmbedHtml(embedUrl),
+                                "text/html",
+                                "UTF-8",
+                                null,
+                            )
+                        } else {
+                            webView.loadUrl(embedUrl)
+                        }
                     }
-                }
-            },
-            update = { webView ->
-                val tagKey = "$embedUrl#$reloadNonce"
-                if (webView.tag != tagKey) {
-                    webView.tag = tagKey
-                    isLoading = true
-                    errorMessage = null
-                    if (isVidRiftEmbed) {
-                        webView.loadDataWithBaseURL(
-                            "https://app.cinetra.local/",
-                            buildUnsandboxedEmbedHtml(embedUrl),
-                            "text/html",
-                            "UTF-8",
-                            null,
-                        )
-                    } else {
-                        webView.loadUrl(embedUrl)
-                    }
-                }
-            },
-        )
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    SmartWebViewSecurityManager.disposeWebViewSafely(view)
+                },
+            )
+        }
 
         // HTML5 Fullscreen custom view host (landscape/fullscreen video expansion)
         customFullscreenView?.let { fsView ->
@@ -360,6 +556,9 @@ fun VidRiftPlayerScreen(
                         )
                     }
                 },
+                onRelease = { container ->
+                    container.removeAllViews()
+                },
             )
         }
 
@@ -370,6 +569,7 @@ fun VidRiftPlayerScreen(
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Row(
@@ -393,7 +593,7 @@ fun VidRiftPlayerScreen(
                         IconButton(
                             onClick = onExit,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("player_exit_button"),
                         ) {
                             Icon(
@@ -424,16 +624,38 @@ fun VidRiftPlayerScreen(
 
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
+                        onClick = { isLandscapeLocked = !isLandscapeLocked },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC180B12))
+                            .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.55f), CircleShape)
+                            .testTag("player_fullscreen_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isLandscapeLocked) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isLandscapeLocked) "Exit landscape fullscreen" else "Landscape fullscreen",
+                            tint = Color.White,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
                         onClick = {
                             errorMessage = null
                             isLoading = true
-                            reloadNonce++
+                            if (webViewRef == null) {
+                                renderGeneration++
+                            } else {
+                                reloadNonce++
+                            }
                         },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0xCC180B12))
-                            .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.55f), CircleShape),
+                            .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.55f), CircleShape)
+                            .testTag("player_reload_button"),
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reload player", tint = Color.White)
                     }
@@ -487,7 +709,11 @@ fun VidRiftPlayerScreen(
                 onRetry = {
                     errorMessage = null
                     isLoading = true
-                    reloadNonce++
+                    if (webViewRef == null) {
+                        renderGeneration++
+                    } else {
+                        reloadNonce++
+                    }
                 },
                 onExit = onExit,
                 showRetry = true,
@@ -509,10 +735,15 @@ private fun PlayerErrorOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            GlassCard(accentBorder = true) {
+            GlassCard(
+                modifier = Modifier.widthIn(max = 520.dp),
+                accentBorder = true,
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -530,7 +761,9 @@ private fun PlayerErrorOverlay(
                             GlassButton(
                                 onClick = onRetry,
                                 accentGlow = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("player_retry_button"),
                             ) {
                                 val fg = if (palette.isDark) Color.White else palette.onAccent
                                 Icon(Icons.Default.Refresh, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
@@ -541,7 +774,9 @@ private fun PlayerErrorOverlay(
                         GlassButton(
                             onClick = onExit,
                             accentGlow = false,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("player_error_exit_button"),
                         ) {
                             Icon(Icons.Default.Close, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -602,6 +837,19 @@ private fun buildUnsandboxedEmbedHtml(embedUrl: String): String {
           <script>
             (function() {
               var TRUSTED_ORIGIN = "${ProviderUrlBuilder.VIDRIFT_ORIGIN}";
+              var frame = document.getElementById("vidrift-player");
+              if (frame) {
+                frame.addEventListener("load", function() {
+                  if (window.CinetraPlayerBridge && window.CinetraPlayerBridge.onFrameEvent) {
+                    window.CinetraPlayerBridge.onFrameEvent("load");
+                  }
+                });
+                frame.addEventListener("error", function() {
+                  if (window.CinetraPlayerBridge && window.CinetraPlayerBridge.onFrameEvent) {
+                    window.CinetraPlayerBridge.onFrameEvent("error");
+                  }
+                });
+              }
               window.addEventListener("message", function(event) {
                 if (event.origin !== TRUSTED_ORIGIN) {
                   return;
