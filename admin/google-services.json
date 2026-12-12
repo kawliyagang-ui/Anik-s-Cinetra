@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "815090682121",
+    "project_id": "cinetra-4aed5",
+    "storage_bucket": "cinetra-4aed5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:815090682121:android:5e6a3e2ffdcf6bd1bda1de",
+        "android_client_info": {
+          "package_name": "com.cinetra.admin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC0LrC5JhHkJ3DkIu0zR8X2yW6vT9sP4qA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:815090682121:android:9a8b7c6d5e4f3210fedcba",
+        "android_client_info": {
+          "package_name": "com.cinetra.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC0LrC5JhHkJ3DkIu0zR8X2yW6vT9sP4qA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
