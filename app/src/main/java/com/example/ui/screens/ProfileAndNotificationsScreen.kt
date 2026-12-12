@@ -769,6 +769,58 @@ fun SettingsScreen(
         item {
             SettingsSectionHeader(title = "About & Community")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Visit Website (Prominent top row)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Visit Website",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "cinetra.site — new movies & series every day",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                        GlassButton(
+                            onClick = { launchExternalUrl("https://www.cinetra.site/") },
+                            accentGlow = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.testTag("settings_visit_website_btn"),
+                        ) {
+                            Text("Visit", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                        }
+                    }
+                }
+
                 // Facebook Page (Shown only if configured in AppSettings)
                 if (appSettings.facebookPageUrl.isNotBlank()) {
                     GlassCard(modifier = Modifier.fillMaxWidth()) {

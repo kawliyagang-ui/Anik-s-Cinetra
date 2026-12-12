@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -358,6 +359,32 @@ fun HomeScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val visitWebsite = {
+                        try {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.cinetra.site/"))
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            android.widget.Toast.makeText(context, "No browser found to open cinetra.site", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        Unit
+                    }
+                    IconButton(
+                        onClick = visitWebsite,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(pillBrush)
+                            .border(1.dp, palette.glassBorder, CircleShape)
+                            .testTag("home_visit_website_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = "Visit Website cinetra.site",
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                     IconButton(
                         onClick = onOpenLocalLibrary,
                         modifier = Modifier
