@@ -1,9 +1,11 @@
 package com.cinetra.shared.tmdb
 
+import com.cinetra.shared.util.ReleaseEligibilityGate
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.time.LocalDate
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -18,6 +20,69 @@ object TmdbImageUrl {
 
     fun backdrop(path: String?): String =
         if (path.isNullOrBlank()) "" else if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w780$path"
+
+    fun posterWithFallback(posterPath: String?, backdropPath: String?): String =
+        poster(posterPath).ifBlank { backdrop(backdropPath) }
+}
+
+data class LatestMoviesQueryParams(
+    val primaryReleaseDateGte: String,
+    val primaryReleaseDateLte: String,
+    val sortBy: String = "primary_release_date.desc",
+    val voteCountGte: Int = 5,
+)
+
+data class LatestTvQueryParams(
+    val firstAirDateGte: String? = null,
+    val firstAirDateLte: String? = null,
+    val airDateGte: String? = null,
+    val airDateLte: String? = null,
+    val sortBy: String,
+)
+
+data class OttProviderWindowParams(
+    val releaseDateGte: String,
+    val releaseDateLte: String,
+    val sortBy: String = "popularity.desc",
+)
+
+object TmdbDiscoveryQueryBuilder {
+    const val LATEST_MOVIES_WINDOW_DAYS = 45L
+    const val LATEST_MOVIES_MIN_VOTES = 5
+    const val LATEST_TV_PREMIERE_WINDOW_DAYS = 90L
+    const val LATEST_TV_AIRING_FALLBACK_DAYS = 14L
+    const val LATEST_TV_MIN_RESULTS = 6
+    const val OTT_RECENT_WINDOW_DAYS = 540L
+    const val OTT_MIN_RESULTS = 6
+
+    fun latestMoviesParams(today: LocalDate = LocalDate.now()): LatestMoviesQueryParams =
+        LatestMoviesQueryParams(
+            primaryReleaseDateGte = today.minusDays(LATEST_MOVIES_WINDOW_DAYS).toString(),
+            primaryReleaseDateLte = today.toString(),
+            sortBy = "primary_release_date.desc",
+            voteCountGte = LATEST_MOVIES_MIN_VOTES,
+        )
+
+    fun latestTvPrimaryParams(today: LocalDate = LocalDate.now()): LatestTvQueryParams =
+        LatestTvQueryParams(
+            firstAirDateGte = today.minusDays(LATEST_TV_PREMIERE_WINDOW_DAYS).toString(),
+            firstAirDateLte = today.toString(),
+            sortBy = "first_air_date.desc",
+        )
+
+    fun latestTvFallbackParams(today: LocalDate = LocalDate.now()): LatestTvQueryParams =
+        LatestTvQueryParams(
+            airDateGte = today.minusDays(LATEST_TV_AIRING_FALLBACK_DAYS).toString(),
+            airDateLte = today.toString(),
+            sortBy = "popularity.desc",
+        )
+
+    fun ottProviderWindowParams(today: LocalDate = LocalDate.now()): OttProviderWindowParams =
+        OttProviderWindowParams(
+            releaseDateGte = today.minusDays(OTT_RECENT_WINDOW_DAYS).toString(),
+            releaseDateLte = today.toString(),
+            sortBy = "popularity.desc",
+        )
 }
 
 @JsonClass(generateAdapter = true)
@@ -126,6 +191,18 @@ interface TmdbApiService {
     @GET("trending/all/day")
     suspend fun getTrendingAll(@Query("api_key") apiKey: String): TmdbPagedResponse
 
+    @GET("trending/movie/day")
+    suspend fun getTrendingMoviesDay(
+        @Query("api_key") apiKey: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
+
+    @GET("trending/tv/day")
+    suspend fun getTrendingTvDay(
+        @Query("api_key") apiKey: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
+
     @GET("movie/popular")
     suspend fun getPopularMovies(
         @Query("api_key") apiKey: String,
@@ -190,6 +267,9 @@ interface TmdbApiService {
         @Query("sort_by") sortBy: String? = null,
         @Query("with_watch_providers") watchProviders: String? = null,
         @Query("watch_region") watchRegion: String? = null,
+        @Query("primary_release_date.gte") primaryReleaseDateGte: String? = null,
+        @Query("primary_release_date.lte") primaryReleaseDateLte: String? = null,
+        @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
 
@@ -201,6 +281,11 @@ interface TmdbApiService {
         @Query("sort_by") sortBy: String? = null,
         @Query("with_watch_providers") watchProviders: String? = null,
         @Query("watch_region") watchRegion: String? = null,
+        @Query("first_air_date.gte") firstAirDateGte: String? = null,
+        @Query("first_air_date.lte") firstAirDateLte: String? = null,
+        @Query("air_date.gte") airDateGte: String? = null,
+        @Query("air_date.lte") airDateLte: String? = null,
+        @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
 
@@ -248,6 +333,32 @@ class TmdbRepository(private val apiKey: String) {
         service.getTrendingAll(apiKey).results.filter { it.resolvedMediaType in listOf("movie", "tv") }
     }
 
+    suspend fun fetchTrendingMoviesDay(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getTrendingMoviesDay(apiKey, page = 1).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun fetchTrendingMoviesDayPage(page: Int = 1): Result<TmdbPagedResult> = runSafe {
+        val response = service.getTrendingMoviesDay(apiKey, page = page.coerceAtLeast(1))
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "movie") },
+        )
+    }
+
+    suspend fun fetchTrendingTvDay(): Result<List<TmdbMediaDto>> = runSafe {
+        service.getTrendingTvDay(apiKey, page = 1).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun fetchTrendingTvDayPage(page: Int = 1): Result<TmdbPagedResult> = runSafe {
+        val response = service.getTrendingTvDay(apiKey, page = page.coerceAtLeast(1))
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "tv") },
+        )
+    }
+
     suspend fun fetchPopularMovies(): Result<List<TmdbMediaDto>> = runSafe {
         service.getPopularMovies(apiKey).results.map { it.copy(mediaType = "movie") }
     }
@@ -275,7 +386,6 @@ class TmdbRepository(private val apiKey: String) {
     }
 
     suspend fun fetchTopRatedTv(): Result<List<TmdbMediaDto>> = runSafe {
-        // use popular tv sorted or discover top rated tv
         service.getPopularTv(apiKey).results.map { it.copy(mediaType = "tv") }.sortedByDescending { it.voteAverage }
     }
 
@@ -288,17 +398,77 @@ class TmdbRepository(private val apiKey: String) {
         )
     }
 
-    suspend fun fetchLatestMovies(): Result<List<TmdbMediaDto>> = runSafe {
-        service.getNowPlayingMovies(apiKey).results.map { it.copy(mediaType = "movie") }
-    }
+    suspend fun fetchLatestMovies(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> =
+        fetchLatestMoviesPage(page = 1, today = today).map { it.items }
 
-    suspend fun fetchLatestMoviesPage(page: Int = 1): Result<TmdbPagedResult> = runSafe {
-        val response = service.getNowPlayingMovies(apiKey, page = page.coerceAtLeast(1))
+    suspend fun fetchLatestMoviesPage(
+        page: Int = 1,
+        today: LocalDate = LocalDate.now(),
+    ): Result<TmdbPagedResult> = runSafe {
+        val params = TmdbDiscoveryQueryBuilder.latestMoviesParams(today)
+        val response = service.discoverMovies(
+            apiKey = apiKey,
+            sortBy = params.sortBy,
+            primaryReleaseDateGte = params.primaryReleaseDateGte,
+            primaryReleaseDateLte = params.primaryReleaseDateLte,
+            voteCountGte = params.voteCountGte,
+            page = page.coerceAtLeast(1),
+        )
+        val releasedItems = response.results
+            .map { it.copy(mediaType = "movie") }
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
         TmdbPagedResult(
             page = response.page,
             totalPages = response.totalPages.coerceAtLeast(response.page),
-            items = response.results.map { it.copy(mediaType = "movie") },
+            items = releasedItems,
         )
+    }
+
+    suspend fun fetchLatestTv(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> =
+        fetchLatestTvPage(page = 1, today = today).map { it.items }
+
+    suspend fun fetchLatestTvPage(
+        page: Int = 1,
+        today: LocalDate = LocalDate.now(),
+    ): Result<TmdbPagedResult> = runSafe {
+        val safePage = page.coerceAtLeast(1)
+        val primary = TmdbDiscoveryQueryBuilder.latestTvPrimaryParams(today)
+        val primaryResp = service.discoverTv(
+            apiKey = apiKey,
+            sortBy = primary.sortBy,
+            firstAirDateGte = primary.firstAirDateGte,
+            firstAirDateLte = primary.firstAirDateLte,
+            page = safePage,
+        )
+        val primaryItems = primaryResp.results
+            .map { it.copy(mediaType = "tv") }
+            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+
+        if (primaryItems.size >= TmdbDiscoveryQueryBuilder.LATEST_TV_MIN_RESULTS) {
+            TmdbPagedResult(
+                page = primaryResp.page,
+                totalPages = primaryResp.totalPages.coerceAtLeast(primaryResp.page),
+                items = primaryItems,
+            )
+        } else {
+            val fallback = TmdbDiscoveryQueryBuilder.latestTvFallbackParams(today)
+            val fallbackResp = service.discoverTv(
+                apiKey = apiKey,
+                sortBy = fallback.sortBy,
+                airDateGte = fallback.airDateGte,
+                airDateLte = fallback.airDateLte,
+                page = safePage,
+            )
+            val fallbackItems = fallbackResp.results
+                .map { it.copy(mediaType = "tv") }
+                .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+            val merged = (primaryItems + fallbackItems).distinctBy { it.id }
+            TmdbPagedResult(
+                page = maxOf(primaryResp.page, fallbackResp.page),
+                totalPages = maxOf(primaryResp.totalPages, fallbackResp.totalPages).coerceAtLeast(safePage),
+                items = merged,
+            )
+        }
     }
 
     suspend fun fetchPopularTv(): Result<List<TmdbMediaDto>> = runSafe {
@@ -388,48 +558,112 @@ class TmdbRepository(private val apiKey: String) {
         )
     }
 
-    suspend fun discoverMoviesByProvider(providerId: String, region: String = "US"): Result<List<TmdbMediaDto>> = runSafe {
-        service.discoverMovies(apiKey, watchProviders = providerId, watchRegion = region).results.map { it.copy(mediaType = "movie") }
-    }
+    suspend fun discoverMoviesByProvider(
+        providerId: String,
+        region: String = "US",
+        today: LocalDate = LocalDate.now(),
+    ): Result<List<TmdbMediaDto>> =
+        discoverMoviesByProviderPage(providerId = providerId, page = 1, region = region, today = today).map { it.items }
 
     suspend fun discoverMoviesByProviderPage(
         providerId: String,
         page: Int = 1,
         region: String = "US",
+        today: LocalDate = LocalDate.now(),
     ): Result<TmdbPagedResult> = runSafe {
-        val response = service.discoverMovies(
-            apiKey,
+        val safePage = page.coerceAtLeast(1)
+        val window = TmdbDiscoveryQueryBuilder.ottProviderWindowParams(today)
+        val windowedResp = service.discoverMovies(
+            apiKey = apiKey,
+            sortBy = window.sortBy,
             watchProviders = providerId,
             watchRegion = region,
-            page = page.coerceAtLeast(1),
+            primaryReleaseDateGte = window.releaseDateGte,
+            primaryReleaseDateLte = window.releaseDateLte,
+            page = safePage,
         )
-        TmdbPagedResult(
-            page = response.page,
-            totalPages = response.totalPages.coerceAtLeast(response.page),
-            items = response.results.map { it.copy(mediaType = "movie") },
-        )
+        val windowedItems = windowedResp.results
+            .map { it.copy(mediaType = "movie") }
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+
+        if (windowedItems.size >= TmdbDiscoveryQueryBuilder.OTT_MIN_RESULTS || safePage > 1) {
+            TmdbPagedResult(
+                page = windowedResp.page,
+                totalPages = windowedResp.totalPages.coerceAtLeast(windowedResp.page),
+                items = windowedItems,
+            )
+        } else {
+            val allTimeResp = service.discoverMovies(
+                apiKey = apiKey,
+                sortBy = window.sortBy,
+                watchProviders = providerId,
+                watchRegion = region,
+                primaryReleaseDateLte = window.releaseDateLte,
+                page = safePage,
+            )
+            val allTimeItems = allTimeResp.results
+                .map { it.copy(mediaType = "movie") }
+                .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+            TmdbPagedResult(
+                page = allTimeResp.page,
+                totalPages = allTimeResp.totalPages.coerceAtLeast(allTimeResp.page),
+                items = (windowedItems + allTimeItems).distinctBy { it.id },
+            )
+        }
     }
 
-    suspend fun discoverTvByProvider(providerId: String, region: String = "US"): Result<List<TmdbMediaDto>> = runSafe {
-        service.discoverTv(apiKey, watchProviders = providerId, watchRegion = region).results.map { it.copy(mediaType = "tv") }
-    }
+    suspend fun discoverTvByProvider(
+        providerId: String,
+        region: String = "US",
+        today: LocalDate = LocalDate.now(),
+    ): Result<List<TmdbMediaDto>> =
+        discoverTvByProviderPage(providerId = providerId, page = 1, region = region, today = today).map { it.items }
 
     suspend fun discoverTvByProviderPage(
         providerId: String,
         page: Int = 1,
         region: String = "US",
+        today: LocalDate = LocalDate.now(),
     ): Result<TmdbPagedResult> = runSafe {
-        val response = service.discoverTv(
-            apiKey,
+        val safePage = page.coerceAtLeast(1)
+        val window = TmdbDiscoveryQueryBuilder.ottProviderWindowParams(today)
+        val windowedResp = service.discoverTv(
+            apiKey = apiKey,
+            sortBy = window.sortBy,
             watchProviders = providerId,
             watchRegion = region,
-            page = page.coerceAtLeast(1),
+            firstAirDateGte = window.releaseDateGte,
+            firstAirDateLte = window.releaseDateLte,
+            page = safePage,
         )
-        TmdbPagedResult(
-            page = response.page,
-            totalPages = response.totalPages.coerceAtLeast(response.page),
-            items = response.results.map { it.copy(mediaType = "tv") },
-        )
+        val windowedItems = windowedResp.results
+            .map { it.copy(mediaType = "tv") }
+            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+
+        if (windowedItems.size >= TmdbDiscoveryQueryBuilder.OTT_MIN_RESULTS || safePage > 1) {
+            TmdbPagedResult(
+                page = windowedResp.page,
+                totalPages = windowedResp.totalPages.coerceAtLeast(windowedResp.page),
+                items = windowedItems,
+            )
+        } else {
+            val allTimeResp = service.discoverTv(
+                apiKey = apiKey,
+                sortBy = window.sortBy,
+                watchProviders = providerId,
+                watchRegion = region,
+                firstAirDateLte = window.releaseDateLte,
+                page = safePage,
+            )
+            val allTimeItems = allTimeResp.results
+                .map { it.copy(mediaType = "tv") }
+                .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+            TmdbPagedResult(
+                page = allTimeResp.page,
+                totalPages = allTimeResp.totalPages.coerceAtLeast(allTimeResp.page),
+                items = (windowedItems + allTimeItems).distinctBy { it.id },
+            )
+        }
     }
 
     suspend fun search(query: String): Result<List<TmdbMediaDto>> = runSafe {

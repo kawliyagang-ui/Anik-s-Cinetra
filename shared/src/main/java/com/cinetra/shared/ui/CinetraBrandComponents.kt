@@ -43,7 +43,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -454,6 +457,63 @@ fun GlassSearchBar(
 }
 
 /**
+ * Branded fallback shown when poster & backdrop are missing or image loading fails:
+ * dark obsidian surface, red C mark, and the title text.
+ */
+@Composable
+fun BrandedPosterPlaceholder(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val darkSurfaceTop = Color(0xFF180A10)
+    val darkSurfaceBottom = Color(0xFF0A0608)
+    Box(
+        modifier = modifier
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(darkSurfaceTop, darkSurfaceBottom)
+                )
+            )
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF1C0910))
+                    .border(1.4.dp, CinetraColors.Crimson.copy(alpha = 0.78f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "C",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Black,
+                    ),
+                    color = CinetraColors.Crimson,
+                )
+            }
+            Text(
+                text = title.ifBlank { "Cinetra" },
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 15.sp,
+                ),
+                color = Color.White.copy(alpha = 0.90f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
  * Frosted Glass Poster Card for movies and TV series.
  */
 @Composable
@@ -466,9 +526,13 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     width: Dp = 136.dp,
     year: String? = null,
+    backdropUrl: String = "",
 ) {
     val palette = CinetraTheme.palette
     val cardBorderColor = if (palette.isDark) Color.White.copy(alpha = 0.24f) else palette.glassBorder
+    val effectiveImageUrl = posterUrl.trim().ifBlank { backdropUrl.trim() }
+    var loadFailed by remember(effectiveImageUrl) { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .width(width)
@@ -480,35 +544,34 @@ fun PosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(palette.surface)
+                .background(Color(0xFF0E080B))
                 .border(1.dp, cardBorderColor, RoundedCornerShape(16.dp)),
         ) {
-            if (posterUrl.isNotBlank()) {
-                AsyncImage(
-                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                        .data(posterUrl)
+            if (effectiveImageUrl.isNotBlank() && !loadFailed) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val request = remember(effectiveImageUrl, context) {
+                    coil.request.ImageRequest.Builder(context)
+                        .data(effectiveImageUrl)
+                        .placeholder(R.drawable.ic_poster_placeholder)
+                        .error(R.drawable.ic_poster_placeholder)
+                        .fallback(R.drawable.ic_poster_placeholder)
                         .crossfade(false)
                         .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                         .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
                     contentDescription = title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    onError = { loadFailed = true },
+                    onSuccess = { loadFailed = false },
                 )
             } else {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_fallback),
-                    contentDescription = title,
+                BrandedPosterPlaceholder(
+                    title = title,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-                Icon(
-                    imageVector = Icons.Default.Movie,
-                    contentDescription = null,
-                    tint = palette.textSecondary.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .align(Alignment.Center),
                 )
             }
 

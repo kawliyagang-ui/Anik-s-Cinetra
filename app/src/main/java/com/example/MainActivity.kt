@@ -95,6 +95,7 @@ import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
 import com.cinetra.shared.util.observeNetworkConnected
 import com.example.data.CinetraMainRepository
+import com.example.data.HomeCatalogCacheStore
 import com.example.data.LocalLibraryStore
 import com.example.data.downloads.CinetraDatabase
 import com.example.data.downloads.CinetraDownloadManager
@@ -304,6 +305,7 @@ private fun CinetraMainShell(
                     playerSettingsStore = playerSettingsStore,
                     themePreferencesStore = themePreferencesStore,
                     tmdbRepository = TmdbRepository(BuildConfig.TMDB_API_KEY),
+                    homeCatalogCacheStore = HomeCatalogCacheStore(app.applicationContext),
                 )
             }
         },

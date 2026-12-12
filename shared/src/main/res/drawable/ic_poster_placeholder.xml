@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="300dp"
+    android:viewportWidth="200"
+    android:viewportHeight="300">
+    <!-- Dark luxury surface -->
+    <path
+        android:fillColor="#0E080B"
+        android:pathData="M0,0h200v300h-200z" />
+    <!-- Subtle inner crimson vignette card glow -->
+    <path
+        android:fillColor="#1E0C12"
+        android:pathData="M16,24h168v252h-168z" />
+    <!-- Centered badge ring -->
+    <path
+        android:fillColor="#16090E"
+        android:strokeColor="#66E50914"
+        android:strokeWidth="2"
+        android:pathData="M100,104m-32,0a32,32 0,1 1,64 0a32,32 0,1 1,-64 0" />
+    <!-- Bold crimson C mark -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M102.5,84c-11.2,0 -19.5,8.4 -19.5,20s8.3,20 19.5,20c7.4,0 13.4,-3.5 16.5,-9.3l-7.2,-4.1c-1.8,3.4 -5.1,5.3 -9.2,5.3c-6.4,0 -10.8,-4.7 -10.8,-11.9s4.4,-11.9 10.8,-11.9c4.1,0 7.4,1.9 9.2,5.3l7.2,-4.1C115.9,87.5 109.9,84 102.5,84z" />
+</vector>

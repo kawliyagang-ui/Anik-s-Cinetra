@@ -45,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,10 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.theme.CinetraTheme
+import com.cinetra.shared.ui.BrandedPosterPlaceholder
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
@@ -71,6 +75,7 @@ import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
+import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.ReleaseEligibilityGate
 import com.cinetra.shared.util.UiState
 import com.example.viewmodel.BrowseDestination
@@ -98,6 +103,7 @@ private sealed interface BrowseGridEntry {
             get() = customKey ?: (movie.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${movie.id}")
         override val title: String get() = movie.title
         override val posterUrl: String get() = movie.posterUrl
+        val backdropUrl: String get() = movie.backdropUrl
         override val rating: Double get() = movie.rating
         override val year: String? get() = movie.releaseDate.take(4).ifBlank { null }
         override val overview: String get() = movie.overview
@@ -113,6 +119,7 @@ private sealed interface BrowseGridEntry {
             get() = customKey ?: (series.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${series.id}")
         override val title: String get() = series.title
         override val posterUrl: String get() = series.posterUrl
+        val backdropUrl: String get() = series.backdropUrl
         override val rating: Double get() = series.rating
         override val year: String? get() = series.firstAirDate.take(4).ifBlank { null }
         override val overview: String get() = series.overview
@@ -193,7 +200,7 @@ fun CatalogBrowseScreen(
 
                 HomeSectionKind.LATEST_TV -> {
                     val page1 = (firestoreTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) } +
-                        tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) })
+                        tmdb.latestTv.map { viewModel.tmdbDtoToTv(it, genreMap) })
                         .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
                         .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
                         .sortedByDescending { it.firstAirDate }
@@ -206,21 +213,35 @@ fun CatalogBrowseScreen(
                 }
 
                 HomeSectionKind.POPULAR_MOVIES -> {
-                    val page1 = firestoreMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) } +
-                        tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-                    val extra = feed.extraMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-                    (page1 + extra)
+                    val adminPage1 = firestoreMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                    val tmdbDailyMovies = DailyRotation.shuffleForDate(
+                        items = tmdb.trendingMovies.ifEmpty { tmdb.popularMovies }
+                            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                            .map { viewModel.tmdbDtoToMovie(it, genreMap) },
+                        date = today,
+                        salt = "popular_movies",
+                    )
+                    val extra = feed.extraMovies
                         .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                        .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+                    (adminPage1 + tmdbDailyMovies + extra)
                         .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
                         .map { BrowseGridEntry.MovieEntry(it, badgeLabel = "HOT") }
                 }
 
                 HomeSectionKind.POPULAR_TV -> {
-                    val page1 = firestoreTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) } +
-                        tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
-                    val extra = feed.extraTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
-                    (page1 + extra)
+                    val adminPage1 = firestoreTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                    val tmdbDailyTv = DailyRotation.shuffleForDate(
+                        items = tmdb.trendingTv.ifEmpty { tmdb.popularTv }
+                            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                            .map { viewModel.tmdbDtoToTv(it, genreMap) },
+                        date = today,
+                        salt = "popular_tv",
+                    )
+                    val extra = feed.extraTv
                         .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                        .map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    (adminPage1 + tmdbDailyTv + extra)
                         .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
                         .map { BrowseGridEntry.TvEntry(it, badgeLabel = "TV") }
                 }
@@ -333,11 +354,18 @@ fun CatalogBrowseScreen(
                     it.ottPlatform.equals(platform.key, ignoreCase = true) &&
                         ReleaseEligibilityGate.isReleased(it.releaseDate, today)
                 }
-                val tmdbMovies = (rawTmdbMovies + feed.extraMovies)
+                val tmdbPage1Movies = DailyRotation.shuffleForDate(
+                    items = rawTmdbMovies
+                        .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                        .map { viewModel.tmdbDtoToMovie(it, genreMap) },
+                    date = today,
+                    salt = "ott_${platform.key}_movies",
+                )
+                val tmdbExtraMovies = feed.extraMovies
                     .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
                     .map { viewModel.tmdbDtoToMovie(it, genreMap) }
 
-                val movies = if (activeFilter == "TV Shows") emptyList() else (adminMovies + tmdbMovies)
+                val movies = if (activeFilter == "TV Shows") emptyList() else (adminMovies + tmdbPage1Movies + tmdbExtraMovies)
                     .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
                     .map { BrowseGridEntry.MovieEntry(it, badgeLabel = badge) }
 
@@ -345,11 +373,18 @@ fun CatalogBrowseScreen(
                     it.ottPlatform.equals(platform.key, ignoreCase = true) &&
                         ReleaseEligibilityGate.isReleased(it.firstAirDate, today)
                 }
-                val tmdbTv = (tmdb.ottTvByPlatform[platform.key].orEmpty() + feed.extraTv)
+                val tmdbPage1Tv = DailyRotation.shuffleForDate(
+                    items = tmdb.ottTvByPlatform[platform.key].orEmpty()
+                        .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                        .map { viewModel.tmdbDtoToTv(it, genreMap) },
+                    date = today,
+                    salt = "ott_${platform.key}_tv",
+                )
+                val tmdbExtraTv = feed.extraTv
                     .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
                     .map { viewModel.tmdbDtoToTv(it, genreMap) }
 
-                val tvList = if (activeFilter == "Movies") emptyList() else (adminTv + tmdbTv)
+                val tvList = if (activeFilter == "Movies") emptyList() else (adminTv + tmdbPage1Tv + tmdbExtraTv)
                     .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
                     .map { BrowseGridEntry.TvEntry(it, badgeLabel = badge) }
 
@@ -522,6 +557,7 @@ fun CatalogBrowseScreen(
                                 PosterCard(
                                     title = entry.title,
                                     posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
@@ -533,6 +569,7 @@ fun CatalogBrowseScreen(
                                 PosterCard(
                                     title = entry.title,
                                     posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
@@ -929,6 +966,7 @@ fun StandaloneSearchScreen(
                                 is BrowseGridEntry.MovieEntry -> PosterCard(
                                     title = entry.title,
                                     posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
@@ -938,6 +976,7 @@ fun StandaloneSearchScreen(
                                 is BrowseGridEntry.TvEntry -> PosterCard(
                                     title = entry.title,
                                     posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
@@ -1050,6 +1089,7 @@ fun StandaloneSearchScreen(
                             is BrowseGridEntry.MovieEntry -> PosterCard(
                                 title = entry.title,
                                 posterUrl = entry.posterUrl,
+                                backdropUrl = entry.backdropUrl,
                                 rating = entry.rating,
                                 badgeLabel = entry.badgeLabel,
                                 year = entry.year,
@@ -1059,6 +1099,7 @@ fun StandaloneSearchScreen(
                             is BrowseGridEntry.TvEntry -> PosterCard(
                                 title = entry.title,
                                 posterUrl = entry.posterUrl,
+                                backdropUrl = entry.backdropUrl,
                                 rating = entry.rating,
                                 badgeLabel = entry.badgeLabel,
                                 year = entry.year,
@@ -1092,27 +1133,43 @@ private fun TopSearchResultCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val topImageUrl = when (entry) {
+                is BrowseGridEntry.MovieEntry -> entry.posterUrl.ifBlank { entry.backdropUrl }
+                is BrowseGridEntry.TvEntry -> entry.posterUrl.ifBlank { entry.backdropUrl }
+            }
+            var topImageFailed by remember(topImageUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(92.dp)
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surface)
+                    .background(Color(0xFF0E080B))
                     .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (entry.posterUrl.isNotBlank()) {
+                if (topImageUrl.isNotBlank() && !topImageFailed) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val request = remember(topImageUrl, context) {
+                        coil.request.ImageRequest.Builder(context)
+                            .data(topImageUrl)
+                            .placeholder(SharedR.drawable.ic_poster_placeholder)
+                            .error(SharedR.drawable.ic_poster_placeholder)
+                            .fallback(SharedR.drawable.ic_poster_placeholder)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = entry.posterUrl,
+                        model = request,
                         contentDescription = entry.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
+                        onError = { topImageFailed = true },
+                        onSuccess = { topImageFailed = false },
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Default.Movie,
-                        contentDescription = entry.title,
-                        tint = palette.textMuted,
+                    BrandedPosterPlaceholder(
+                        title = entry.title,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

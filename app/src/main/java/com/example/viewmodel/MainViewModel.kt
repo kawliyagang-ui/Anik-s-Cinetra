@@ -28,11 +28,14 @@ import com.cinetra.shared.tmdb.TmdbRepository
 import com.cinetra.shared.tmdb.TmdbSeasonDetailDto
 import com.cinetra.shared.tmdb.TmdbTvDetailDto
 import com.cinetra.shared.theme.CinetraThemeMode
+import com.cinetra.shared.util.HomeCacheFreshnessPolicy
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
 import com.example.theme.AppThemeState
 import com.example.theme.ThemePreferencesStore
+import com.example.data.CachedHomeCatalogSnapshot
 import com.example.data.CinetraMainRepository
+import com.example.data.HomeCatalogCacheStore
 import com.example.data.LocalLibraryStore
 import com.example.data.NotificationPreferences
 import com.example.data.downloads.CinetraDownloadManager
@@ -161,11 +164,17 @@ object BrowseGenreMapper {
 
 data class TmdbDiscoveryState(
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val fetchedAtMs: Long = 0L,
+    val fetchedDate: String = "",
     val trending: List<TmdbMediaDto> = emptyList(),
+    val trendingMovies: List<TmdbMediaDto> = emptyList(),
+    val trendingTv: List<TmdbMediaDto> = emptyList(),
     val popularMovies: List<TmdbMediaDto> = emptyList(),
     val latestMovies: List<TmdbMediaDto> = emptyList(),
     val topRatedMovies: List<TmdbMediaDto> = emptyList(),
     val popularTv: List<TmdbMediaDto> = emptyList(),
+    val latestTv: List<TmdbMediaDto> = emptyList(),
     val netflixMovies: List<TmdbMediaDto> = emptyList(),
     val primeMovies: List<TmdbMediaDto> = emptyList(),
     val disneyMovies: List<TmdbMediaDto> = emptyList(),
@@ -238,6 +247,7 @@ class MainViewModel(
     private val playerSettingsStore: PlayerSettingsStore,
     private val themePreferencesStore: ThemePreferencesStore,
     private val tmdbRepository: TmdbRepository,
+    private val homeCatalogCacheStore: HomeCatalogCacheStore? = null,
 ) : ViewModel() {
 
     private companion object {
@@ -481,8 +491,10 @@ class MainViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    private var refreshTmdbJob: Job? = null
+
     init {
-        refreshTmdb()
+        refreshTmdb(force = false)
         downloadManager.recoverInterruptedIfAny()
         viewModelScope.launch {
             val alertsEnabled = runCatching {
@@ -492,87 +504,237 @@ class MainViewModel(
         }
     }
 
-    fun refreshTmdb() {
+    fun forceRefreshHome() {
+        refreshTmdb(force = true)
+    }
+
+    fun ensureHomeFreshness() {
+        val current = _tmdbState.value
+        if (current.isLoading || current.isRefreshing) return
+        if (HomeCacheFreshnessPolicy.isCacheExpired(current.fetchedAtMs, current.fetchedDate)) {
+            refreshTmdb(force = true)
+        }
+    }
+
+    fun refreshTmdb(force: Boolean = false) {
         if (!tmdbRepository.isConfigured()) {
             _tmdbState.value = TmdbDiscoveryState(
                 isLoading = false,
+                isRefreshing = false,
                 error = "Configure TMDB_API_KEY in AI Studio Secrets for live TMDB feeds.",
             )
             return
         }
-        viewModelScope.launch {
+        if (force) {
+            refreshTmdbJob?.cancel()
+        } else if (refreshTmdbJob?.isActive == true) {
+            return
+        }
+
+        refreshTmdbJob = viewModelScope.launch {
+            val today = java.time.LocalDate.now()
+            val todayIso = today.toString()
+            val nowMs = System.currentTimeMillis()
+
+            if (!force) {
+                val memState = _tmdbState.value
+                if (memState.fetchedAtMs > 0L &&
+                    !HomeCacheFreshnessPolicy.isCacheExpired(memState.fetchedAtMs, memState.fetchedDate, nowMs, todayIso) &&
+                    (memState.trendingMovies.isNotEmpty() || memState.latestMovies.isNotEmpty() || memState.popularMovies.isNotEmpty())
+                ) {
+                    return@launch
+                }
+
+                val cached = homeCatalogCacheStore?.readIfFresh(nowMs = nowMs, todayDate = todayIso)
+                if (cached != null &&
+                    (cached.trendingMovies.isNotEmpty() || cached.latestMovies.isNotEmpty() || cached.popularMovies.isNotEmpty())
+                ) {
+                    _tmdbState.value = TmdbDiscoveryState(
+                        isLoading = false,
+                        isRefreshing = false,
+                        fetchedAtMs = cached.fetchedAtMs,
+                        fetchedDate = cached.fetchedDate,
+                        trending = cached.trending,
+                        trendingMovies = cached.trendingMovies,
+                        trendingTv = cached.trendingTv,
+                        popularMovies = cached.popularMovies,
+                        latestMovies = cached.latestMovies,
+                        topRatedMovies = cached.topRatedMovies,
+                        popularTv = cached.popularTv,
+                        latestTv = cached.latestTv,
+                        netflixMovies = cached.ottMoviesByPlatform[OttPlatform.NETFLIX.key].orEmpty(),
+                        primeMovies = cached.ottMoviesByPlatform[OttPlatform.PRIME.key].orEmpty(),
+                        disneyMovies = cached.ottMoviesByPlatform[OttPlatform.DISNEY.key].orEmpty(),
+                        ottMoviesByPlatform = cached.ottMoviesByPlatform,
+                        ottTvByPlatform = cached.ottTvByPlatform,
+                        topRatedTv = cached.topRatedTv,
+                        upcomingMovies = cached.upcomingMovies,
+                        upcomingTv = cached.upcomingTv,
+                        genres = cached.genres,
+                        moviesPage = 1,
+                        moviesTotalPages = cached.moviesTotalPages.coerceAtLeast(1),
+                        tvPage = 1,
+                        tvTotalPages = cached.tvTotalPages.coerceAtLeast(1),
+                    )
+                    if (_languageMoviesState.value.isEmpty() && _languageTvState.value.isEmpty()) {
+                        setLanguageFilter(_selectedLanguageFilter.value)
+                    }
+                    return@launch
+                }
+            } else {
+                homeCatalogCacheStore?.clear()
+                _browseFeedsState.value = emptyMap()
+            }
+
+            val hasExistingData = _tmdbState.value.trendingMovies.isNotEmpty() ||
+                _tmdbState.value.latestMovies.isNotEmpty() ||
+                _tmdbState.value.popularMovies.isNotEmpty()
+
             _tmdbState.value = _tmdbState.value.copy(
-                isLoading = true,
+                isLoading = !hasExistingData,
+                isRefreshing = force,
                 error = null,
                 moviesLoadMoreError = null,
                 tvLoadMoreError = null,
             )
-            coroutineScope {
-                val trendingDeferred = async { tmdbRepository.fetchTrending().getOrElse { emptyList() } }
-                val popularMoviesDeferred = async {
-                    tmdbRepository.fetchPopularMoviesPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
-                }
-                val latestDeferred = async { tmdbRepository.fetchLatestMovies().getOrElse { emptyList() } }
-                val topRatedDeferred = async { tmdbRepository.fetchTopRatedMovies().getOrElse { emptyList() } }
-                val popularTvDeferred = async {
-                    tmdbRepository.fetchPopularTvPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
-                }
-                val topTvDeferred = async { tmdbRepository.fetchTopRatedTv().getOrElse { emptyList() } }
-                val upMoviesDeferred = async { tmdbRepository.fetchUpcomingMovies().getOrElse { emptyList() } }
-                val upTvDeferred = async { tmdbRepository.fetchUpcomingTv().getOrElse { emptyList() } }
-                val genresDeferred = async { tmdbRepository.fetchAllGenres().getOrElse { emptyList() } }
 
-                val ottDeferred = OttPlatform.all.map { platform ->
-                    async {
-                        val moviesRes = async {
-                            tmdbRepository.discoverMoviesByProvider(platform.tmdbProviderId).getOrElse { emptyList() }
-                        }
-                        val tvRes = async {
-                            tmdbRepository.discoverTvByProvider(platform.tmdbProviderId).getOrElse { emptyList() }
-                        }
-                        Triple(platform.key, moviesRes.await(), tvRes.await())
+            try {
+                coroutineScope {
+                    val trendingMoviesDeferred = async { tmdbRepository.fetchTrendingMoviesDay().getOrElse { emptyList() } }
+                    val trendingTvDeferred = async { tmdbRepository.fetchTrendingTvDay().getOrElse { emptyList() } }
+                    val trendingAllDeferred = async { tmdbRepository.fetchTrending().getOrElse { emptyList() } }
+                    val popularMoviesDeferred = async {
+                        tmdbRepository.fetchPopularMoviesPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
                     }
+                    val latestDeferred = async { tmdbRepository.fetchLatestMovies(today).getOrElse { emptyList() } }
+                    val topRatedDeferred = async { tmdbRepository.fetchTopRatedMovies().getOrElse { emptyList() } }
+                    val popularTvDeferred = async {
+                        tmdbRepository.fetchPopularTvPage(1).getOrElse { TmdbPagedResult(1, 1, emptyList()) }
+                    }
+                    val latestTvDeferred = async { tmdbRepository.fetchLatestTv(today).getOrElse { emptyList() } }
+                    val topTvDeferred = async { tmdbRepository.fetchTopRatedTv().getOrElse { emptyList() } }
+                    val upMoviesDeferred = async { tmdbRepository.fetchUpcomingMovies().getOrElse { emptyList() } }
+                    val upTvDeferred = async { tmdbRepository.fetchUpcomingTv().getOrElse { emptyList() } }
+                    val genresDeferred = async { tmdbRepository.fetchAllGenres().getOrElse { emptyList() } }
+
+                    val ottDeferred = OttPlatform.all.map { platform ->
+                        async {
+                            val moviesRes = async {
+                                tmdbRepository.discoverMoviesByProvider(platform.tmdbProviderId, today = today)
+                                    .getOrElse { emptyList() }
+                            }
+                            val tvRes = async {
+                                tmdbRepository.discoverTvByProvider(platform.tmdbProviderId, today = today)
+                                    .getOrElse { emptyList() }
+                            }
+                            Triple(platform.key, moviesRes.await(), tvRes.await())
+                        }
+                    }
+
+                    val trendingMovies = trendingMoviesDeferred.await()
+                    val trendingTv = trendingTvDeferred.await()
+                    val trendingAll = trendingAllDeferred.await()
+                    val popularMoviesPage = popularMoviesDeferred.await()
+                    val latest = latestDeferred.await()
+                    val topRated = topRatedDeferred.await()
+                    val popularTvPage = popularTvDeferred.await()
+                    val latestTv = latestTvDeferred.await()
+                    val topTv = topTvDeferred.await()
+                    val upMovies = upMoviesDeferred.await()
+                    val upTv = upTvDeferred.await()
+                    val genres = genresDeferred.await()
+                    val ottResults = ottDeferred.awaitAll()
+
+                    val mergedTrending = buildList {
+                        val maxLen = maxOf(trendingMovies.size, trendingTv.size)
+                        for (i in 0 until maxLen) {
+                            trendingMovies.getOrNull(i)?.let { add(it) }
+                            trendingTv.getOrNull(i)?.let { add(it) }
+                        }
+                        addAll(trendingAll)
+                    }.distinctBy { "${it.resolvedMediaType}_${it.id}" }
+
+                    val ottMoviesMap = ottResults.associate { (key, movies, _) -> key to movies }
+                    val ottTvMap = ottResults.associate { (key, _, tv) -> key to tv }
+                    val completedMs = System.currentTimeMillis()
+                    val completedDate = java.time.LocalDate.now().toString()
+
+                    val hasAnyCatalog = mergedTrending.isNotEmpty() ||
+                        latest.isNotEmpty() ||
+                        latestTv.isNotEmpty() ||
+                        popularMoviesPage.items.isNotEmpty() ||
+                        popularTvPage.items.isNotEmpty()
+
+                    if (hasAnyCatalog) {
+                        homeCatalogCacheStore?.write(
+                            CachedHomeCatalogSnapshot(
+                                fetchedAtMs = completedMs,
+                                fetchedDate = completedDate,
+                                trending = mergedTrending,
+                                trendingMovies = trendingMovies,
+                                trendingTv = trendingTv,
+                                popularMovies = popularMoviesPage.items,
+                                latestMovies = latest,
+                                topRatedMovies = topRated,
+                                popularTv = popularTvPage.items,
+                                latestTv = latestTv,
+                                topRatedTv = topTv,
+                                upcomingMovies = upMovies,
+                                upcomingTv = upTv,
+                                ottMoviesByPlatform = ottMoviesMap,
+                                ottTvByPlatform = ottTvMap,
+                                genres = genres,
+                                moviesTotalPages = popularMoviesPage.totalPages,
+                                tvTotalPages = popularTvPage.totalPages,
+                            )
+                        )
+                    }
+
+                    _tmdbState.value = TmdbDiscoveryState(
+                        isLoading = false,
+                        isRefreshing = false,
+                        fetchedAtMs = if (hasAnyCatalog) completedMs else 0L,
+                        fetchedDate = if (hasAnyCatalog) completedDate else "",
+                        trending = mergedTrending,
+                        trendingMovies = trendingMovies,
+                        trendingTv = trendingTv,
+                        popularMovies = popularMoviesPage.items,
+                        latestMovies = latest,
+                        topRatedMovies = topRated,
+                        popularTv = popularTvPage.items,
+                        latestTv = latestTv,
+                        netflixMovies = ottMoviesMap[OttPlatform.NETFLIX.key].orEmpty(),
+                        primeMovies = ottMoviesMap[OttPlatform.PRIME.key].orEmpty(),
+                        disneyMovies = ottMoviesMap[OttPlatform.DISNEY.key].orEmpty(),
+                        ottMoviesByPlatform = ottMoviesMap,
+                        ottTvByPlatform = ottTvMap,
+                        topRatedTv = topTv,
+                        upcomingMovies = upMovies,
+                        upcomingTv = upTv,
+                        genres = genres,
+                        moviesPage = popularMoviesPage.page,
+                        moviesTotalPages = popularMoviesPage.totalPages,
+                        moviesCatalogExtra = emptyList(),
+                        tvPage = popularTvPage.page,
+                        tvTotalPages = popularTvPage.totalPages,
+                        tvCatalogExtra = emptyList(),
+                    )
                 }
-
-                val trending = trendingDeferred.await()
-                val popularMoviesPage = popularMoviesDeferred.await()
-                val latest = latestDeferred.await()
-                val topRated = topRatedDeferred.await()
-                val popularTvPage = popularTvDeferred.await()
-                val topTv = topTvDeferred.await()
-                val upMovies = upMoviesDeferred.await()
-                val upTv = upTvDeferred.await()
-                val genres = genresDeferred.await()
-                val ottResults = ottDeferred.awaitAll()
-
-                val ottMoviesMap = ottResults.associate { (key, movies, _) -> key to movies }
-                val ottTvMap = ottResults.associate { (key, _, tv) -> key to tv }
-
-                _tmdbState.value = TmdbDiscoveryState(
+                setLanguageFilter(_selectedLanguageFilter.value)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed refreshing Home TMDB catalog", e)
+                _tmdbState.value = _tmdbState.value.copy(
                     isLoading = false,
-                    trending = trending,
-                    popularMovies = popularMoviesPage.items,
-                    latestMovies = latest,
-                    topRatedMovies = topRated,
-                    popularTv = popularTvPage.items,
-                    netflixMovies = ottMoviesMap[OttPlatform.NETFLIX.key].orEmpty(),
-                    primeMovies = ottMoviesMap[OttPlatform.PRIME.key].orEmpty(),
-                    disneyMovies = ottMoviesMap[OttPlatform.DISNEY.key].orEmpty(),
-                    ottMoviesByPlatform = ottMoviesMap,
-                    ottTvByPlatform = ottTvMap,
-                    topRatedTv = topTv,
-                    upcomingMovies = upMovies,
-                    upcomingTv = upTv,
-                    genres = genres,
-                    moviesPage = popularMoviesPage.page,
-                    moviesTotalPages = popularMoviesPage.totalPages,
-                    moviesCatalogExtra = emptyList(),
-                    tvPage = popularTvPage.page,
-                    tvTotalPages = popularTvPage.totalPages,
-                    tvCatalogExtra = emptyList(),
+                    isRefreshing = false,
+                    error = if (!hasExistingData) (e.localizedMessage ?: "Failed to load catalog.") else null,
                 )
+            } finally {
+                if (_tmdbState.value.isRefreshing || _tmdbState.value.isLoading) {
+                    _tmdbState.value = _tmdbState.value.copy(isLoading = false, isRefreshing = false)
+                }
             }
-            setLanguageFilter(_selectedLanguageFilter.value)
         }
     }
 
@@ -790,7 +952,7 @@ class MainViewModel(
                         when (destination) {
                             is BrowseDestination.Section -> when (destination.kind) {
                                 HomeSectionKind.LATEST_MOVIES -> tmdbRepository.fetchLatestMoviesPage(nextMoviePage)
-                                HomeSectionKind.POPULAR_MOVIES -> tmdbRepository.fetchPopularMoviesPage(nextMoviePage)
+                                HomeSectionKind.POPULAR_MOVIES -> tmdbRepository.fetchTrendingMoviesDayPage(nextMoviePage)
                                 HomeSectionKind.TOP_10_MOVIES -> tmdbRepository.fetchTopRatedMoviesPage(nextMoviePage)
                                 HomeSectionKind.LANGUAGE -> tmdbRepository.discoverMoviesByLanguagePage(
                                     destination.languageCode ?: _selectedLanguageFilter.value,
@@ -812,8 +974,8 @@ class MainViewModel(
                     async {
                         when (destination) {
                             is BrowseDestination.Section -> when (destination.kind) {
-                                HomeSectionKind.LATEST_TV -> tmdbRepository.fetchPopularTvPage(nextTvPage)
-                                HomeSectionKind.POPULAR_TV -> tmdbRepository.fetchPopularTvPage(nextTvPage)
+                                HomeSectionKind.LATEST_TV -> tmdbRepository.fetchLatestTvPage(nextTvPage)
+                                HomeSectionKind.POPULAR_TV -> tmdbRepository.fetchTrendingTvDayPage(nextTvPage)
                                 HomeSectionKind.TOP_10_TV -> tmdbRepository.fetchTopRatedTvPage(nextTvPage)
                                 HomeSectionKind.LANGUAGE -> tmdbRepository.discoverTvByLanguagePage(
                                     destination.languageCode ?: _selectedLanguageFilter.value,
@@ -883,8 +1045,15 @@ class MainViewModel(
         when (destination) {
             is BrowseDestination.Section -> when (destination.kind) {
                 HomeSectionKind.LATEST_MOVIES -> tmdb.latestMovies.forEach { set.add("movie_${it.id}") }
-                HomeSectionKind.LATEST_TV, HomeSectionKind.POPULAR_TV -> tmdb.popularTv.forEach { set.add("tv_${it.id}") }
-                HomeSectionKind.POPULAR_MOVIES -> tmdb.popularMovies.forEach { set.add("movie_${it.id}") }
+                HomeSectionKind.LATEST_TV -> tmdb.latestTv.forEach { set.add("tv_${it.id}") }
+                HomeSectionKind.POPULAR_TV -> {
+                    tmdb.trendingTv.forEach { set.add("tv_${it.id}") }
+                    tmdb.popularTv.forEach { set.add("tv_${it.id}") }
+                }
+                HomeSectionKind.POPULAR_MOVIES -> {
+                    tmdb.trendingMovies.forEach { set.add("movie_${it.id}") }
+                    tmdb.popularMovies.forEach { set.add("movie_${it.id}") }
+                }
                 HomeSectionKind.TOP_10_MOVIES -> {
                     tmdb.topRatedMovies.forEach { set.add("movie_${it.id}") }
                     tmdb.trending.filter { it.resolvedMediaType == "movie" }.forEach { set.add("movie_${it.id}") }
@@ -1085,7 +1254,14 @@ class MainViewModel(
             if (fromFirestore != null) {
                 return null to fromFirestore
             }
-            val fromCache = (tmdbSnapshot.popularTv + tmdbSnapshot.topRatedTv + tmdbSnapshot.upcomingTv + tmdbSnapshot.tvCatalogExtra)
+            val fromCache = (
+                tmdbSnapshot.latestTv +
+                    tmdbSnapshot.trendingTv +
+                    tmdbSnapshot.popularTv +
+                    tmdbSnapshot.topRatedTv +
+                    tmdbSnapshot.upcomingTv +
+                    tmdbSnapshot.tvCatalogExtra
+                )
                 .firstOrNull { it.id == target.tmdbId }
                 ?.let { tmdbDtoToTv(it, genreMap) }
             if (fromCache != null) {
@@ -1097,7 +1273,7 @@ class MainViewModel(
                 tmdbId = detail.id,
                 title = detail.name.ifBlank { target.title.ifBlank { "Untitled" } },
                 overview = detail.overview,
-                posterUrl = TmdbImageUrl.poster(detail.posterPath).ifBlank { target.posterUrl },
+                posterUrl = TmdbImageUrl.posterWithFallback(detail.posterPath, detail.backdropPath).ifBlank { target.posterUrl },
                 backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
                 rating = detail.voteAverage,
                 firstAirDate = detail.firstAirDate.orEmpty(),
@@ -1113,6 +1289,7 @@ class MainViewModel(
             }
             val fromCache = (
                 tmdbSnapshot.latestMovies +
+                    tmdbSnapshot.trendingMovies +
                     tmdbSnapshot.popularMovies +
                     tmdbSnapshot.topRatedMovies +
                     tmdbSnapshot.upcomingMovies +
@@ -1129,7 +1306,7 @@ class MainViewModel(
                 tmdbId = detail.id,
                 title = detail.title.ifBlank { target.title.ifBlank { "Untitled" } },
                 overview = detail.overview,
-                posterUrl = TmdbImageUrl.poster(detail.posterPath).ifBlank { target.posterUrl },
+                posterUrl = TmdbImageUrl.posterWithFallback(detail.posterPath, detail.backdropPath).ifBlank { target.posterUrl },
                 backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
                 rating = detail.voteAverage,
                 releaseDate = detail.releaseDate.orEmpty(),
@@ -1600,7 +1777,7 @@ class MainViewModel(
         tmdbId = dto.id,
         title = dto.displayTitle,
         overview = dto.overview.orEmpty(),
-        posterUrl = TmdbImageUrl.poster(dto.posterPath),
+        posterUrl = TmdbImageUrl.posterWithFallback(dto.posterPath, dto.backdropPath),
         backdropUrl = TmdbImageUrl.backdrop(dto.backdropPath),
         rating = dto.voteAverage,
         releaseDate = dto.displayDate,
@@ -1613,7 +1790,7 @@ class MainViewModel(
         tmdbId = dto.id,
         title = dto.displayTitle,
         overview = dto.overview.orEmpty(),
-        posterUrl = TmdbImageUrl.poster(dto.posterPath),
+        posterUrl = TmdbImageUrl.posterWithFallback(dto.posterPath, dto.backdropPath),
         backdropUrl = TmdbImageUrl.backdrop(dto.backdropPath),
         rating = dto.voteAverage,
         firstAirDate = dto.displayDate,
