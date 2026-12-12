@@ -56,6 +56,18 @@ class AdminViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val movieSearchController = AdminTmdbSearchController(
+        scope = viewModelScope,
+        searchCall = tmdbRepository::searchMovies,
+    )
+    val movieSearchState: StateFlow<AdminTmdbSearchUiState> = movieSearchController.state
+
+    private val tvSearchController = AdminTmdbSearchController(
+        scope = viewModelScope,
+        searchCall = tmdbRepository::searchTv,
+    )
+    val tvSearchState: StateFlow<AdminTmdbSearchUiState> = tvSearchController.state
+
     val movies: StateFlow<UiState<List<Movie>>> = repository.observeMovies().toState("movies")
     val tvSeries: StateFlow<UiState<List<TvSeries>>> = repository.observeTvSeries().toState("tv_series")
     val seasons: StateFlow<UiState<List<Season>>> = repository.observeSeasons().toState("seasons")
@@ -96,95 +108,113 @@ class AdminViewModel(
         }
     }
 
+    fun onMovieSearchQueryChange(query: String) = movieSearchController.onQueryChange(query)
+    fun retryMovieSearch() = movieSearchController.retry()
+    fun clearMovieSearch() = movieSearchController.clear()
+
+    fun onTvSearchQueryChange(query: String) = tvSearchController.onQueryChange(query)
+    fun retryTvSearch() = tvSearchController.retry()
+    fun clearTvSearch() = tvSearchController.clear()
+
     fun importMovieFromTmdb(tmdbId: Long, publishNow: Boolean, onLoaded: (Movie) -> Unit) {
         viewModelScope.launch {
-            val res = tmdbRepository.fetchMovieDetails(tmdbId)
-            res.fold(
-                onSuccess = { detail ->
-                    val movie = Movie(
-                        tmdbId = detail.id,
-                        title = detail.title,
-                        overview = detail.overview,
-                        posterUrl = TmdbImageUrl.poster(detail.posterPath),
-                        backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
-                        rating = detail.voteAverage,
-                        releaseDate = detail.releaseDate.orEmpty(),
-                        runtimeMinutes = detail.runtime ?: 0,
-                        genres = detail.genres.map { it.name },
-                        latest = true,
-                        published = publishNow,
-                    )
-                    onLoaded(movie)
-                    _toastMessage.value = "Imported '${movie.title}' from TMDB"
-                },
-                onFailure = { err ->
-                    _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB movie"
-                },
-            )
+            movieSearchController.setImporting(tmdbId)
+            try {
+                val res = tmdbRepository.fetchMovieDetails(tmdbId)
+                res.fold(
+                    onSuccess = { detail ->
+                        val movie = Movie(
+                            tmdbId = detail.id,
+                            title = detail.title,
+                            overview = detail.overview,
+                            posterUrl = TmdbImageUrl.poster(detail.posterPath),
+                            backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                            rating = detail.voteAverage,
+                            releaseDate = detail.releaseDate.orEmpty(),
+                            runtimeMinutes = detail.runtime ?: 0,
+                            genres = detail.genres.map { it.name },
+                            latest = true,
+                            published = publishNow,
+                        )
+                        onLoaded(movie)
+                        _toastMessage.value = "Imported '${movie.title}' from TMDB"
+                    },
+                    onFailure = { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB movie"
+                    },
+                )
+            } finally {
+                movieSearchController.setImporting(null)
+            }
         }
     }
 
     fun importTvFromTmdb(tmdbId: Long, publishNow: Boolean) {
         viewModelScope.launch {
-            val res = tmdbRepository.fetchTvDetails(tmdbId)
-            res.fold(
-                onSuccess = { detail ->
-                    val series = TvSeries(
-                        tmdbId = detail.id,
-                        title = detail.name,
-                        overview = detail.overview,
-                        posterUrl = TmdbImageUrl.poster(detail.posterPath),
-                        backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
-                        rating = detail.voteAverage,
-                        firstAirDate = detail.firstAirDate.orEmpty(),
-                        genres = detail.genres.map { it.name },
-                        popular = true,
-                        published = publishNow,
-                        seasonCount = detail.numberOfSeasons,
-                    )
-                    val seriesRes = repository.saveTvSeries(series)
-                    val seriesId = seriesRes.getOrNull()
-                    if (seriesId != null) {
-                        detail.seasons.filter { it.seasonNumber > 0 }.take(5).forEach { sSummary ->
-                            val seasonId = repository.saveSeason(
-                                Season(
-                                    seriesId = seriesId,
-                                    seasonNumber = sSummary.seasonNumber,
-                                    title = sSummary.name.ifBlank { "Season ${sSummary.seasonNumber}" },
-                                    overview = sSummary.overview,
-                                    posterUrl = TmdbImageUrl.poster(sSummary.posterPath),
-                                    episodeCount = sSummary.episodeCount,
-                                    published = publishNow,
-                                )
-                            ).getOrNull()
-                            if (seasonId != null) {
-                                tmdbRepository.fetchSeasonDetails(tmdbId, sSummary.seasonNumber).getOrNull()?.episodes?.forEach { ep ->
-                                    repository.saveEpisode(
-                                        Episode(
-                                            seriesId = seriesId,
-                                            seasonId = seasonId,
-                                            seasonNumber = ep.seasonNumber,
-                                            episodeNumber = ep.episodeNumber,
-                                            title = ep.name.ifBlank { "Episode ${ep.episodeNumber}" },
-                                            overview = ep.overview,
-                                            thumbnailUrl = TmdbImageUrl.poster(ep.stillPath),
-                                            runtimeMinutes = ep.runtime ?: 0,
-                                            airDate = ep.airDate.orEmpty(),
-                                            published = publishNow,
-                                        )
+            tvSearchController.setImporting(tmdbId)
+            try {
+                val res = tmdbRepository.fetchTvDetails(tmdbId)
+                res.fold(
+                    onSuccess = { detail ->
+                        val series = TvSeries(
+                            tmdbId = detail.id,
+                            title = detail.name,
+                            overview = detail.overview,
+                            posterUrl = TmdbImageUrl.poster(detail.posterPath),
+                            backdropUrl = TmdbImageUrl.backdrop(detail.backdropPath),
+                            rating = detail.voteAverage,
+                            firstAirDate = detail.firstAirDate.orEmpty(),
+                            genres = detail.genres.map { it.name },
+                            popular = true,
+                            published = publishNow,
+                            seasonCount = detail.numberOfSeasons,
+                        )
+                        val seriesRes = repository.saveTvSeries(series)
+                        val seriesId = seriesRes.getOrNull()
+                        if (seriesId != null) {
+                            detail.seasons.filter { it.seasonNumber > 0 }.take(5).forEach { sSummary ->
+                                val seasonId = repository.saveSeason(
+                                    Season(
+                                        seriesId = seriesId,
+                                        seasonNumber = sSummary.seasonNumber,
+                                        title = sSummary.name.ifBlank { "Season ${sSummary.seasonNumber}" },
+                                        overview = sSummary.overview,
+                                        posterUrl = TmdbImageUrl.poster(sSummary.posterPath),
+                                        episodeCount = sSummary.episodeCount,
+                                        published = publishNow,
                                     )
+                                ).getOrNull()
+                                if (seasonId != null) {
+                                    tmdbRepository.fetchSeasonDetails(tmdbId, sSummary.seasonNumber).getOrNull()?.episodes?.forEach { ep ->
+                                        repository.saveEpisode(
+                                            Episode(
+                                                seriesId = seriesId,
+                                                seasonId = seasonId,
+                                                seasonNumber = ep.seasonNumber,
+                                                episodeNumber = ep.episodeNumber,
+                                                title = ep.name.ifBlank { "Episode ${ep.episodeNumber}" },
+                                                overview = ep.overview,
+                                                thumbnailUrl = TmdbImageUrl.poster(ep.stillPath),
+                                                runtimeMinutes = ep.runtime ?: 0,
+                                                airDate = ep.airDate.orEmpty(),
+                                                published = publishNow,
+                                            )
+                                        )
+                                    }
                                 }
                             }
+                            _toastMessage.value = "Imported '${series.title}' with seasons & episodes"
+                        } else {
+                            _toastMessage.value = seriesRes.exceptionOrNull()?.localizedMessage ?: "Failed saving series"
                         }
-                        _toastMessage.value = "Imported '${series.title}' with seasons & episodes"
-                    } else {
-                        _toastMessage.value = seriesRes.exceptionOrNull()?.localizedMessage ?: "Failed saving series"
-                    }
-                },
-                onFailure = { err ->
-                    _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB TV series"
-                },
-            )
+                    },
+                    onFailure = { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Failed to import TMDB TV series"
+                    },
+                )
+            } finally {
+                tvSearchController.setImporting(null)
+            }
         }
     }
 

@@ -240,6 +240,20 @@ interface TmdbApiService {
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
 
+    @GET("search/movie")
+    suspend fun searchMovies(
+        @Query("api_key") apiKey: String,
+        @Query("query") query: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
+
+    @GET("search/tv")
+    suspend fun searchTv(
+        @Query("api_key") apiKey: String,
+        @Query("query") query: String,
+        @Query("page") page: Int = 1,
+    ): TmdbPagedResponse
+
     @GET("movie/{movie_id}")
     suspend fun getMovieDetails(
         @Path("movie_id") movieId: Long,
@@ -671,6 +685,18 @@ class TmdbRepository(private val apiKey: String) {
         else service.searchMulti(apiKey, query).results.filter { it.resolvedMediaType in listOf("movie", "tv") }
     }
 
+    suspend fun searchMovies(query: String): Result<List<TmdbMediaDto>> = runSafe {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) emptyList()
+        else service.searchMovies(apiKey, trimmed).results.map { it.copy(mediaType = "movie") }
+    }
+
+    suspend fun searchTv(query: String): Result<List<TmdbMediaDto>> = runSafe {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) emptyList()
+        else service.searchTv(apiKey, trimmed).results.map { it.copy(mediaType = "tv") }
+    }
+
     suspend fun fetchMovieDetails(movieId: Long): Result<TmdbMovieDetailDto> = runSafe {
         service.getMovieDetails(movieId, apiKey)
     }
@@ -695,6 +721,8 @@ class TmdbRepository(private val apiKey: String) {
         }
         return try {
             Result.success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

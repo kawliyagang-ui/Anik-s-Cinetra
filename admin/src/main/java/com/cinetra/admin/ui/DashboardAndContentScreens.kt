@@ -3,7 +3,10 @@ package com.cinetra.admin.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,30 +25,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,26 +67,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import com.cinetra.admin.viewmodel.AdminTmdbSearchLogic
+import com.cinetra.admin.viewmodel.AdminTmdbSearchUiState
 import com.cinetra.admin.viewmodel.AdminViewModel
+import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.OttPlatform
 import com.cinetra.shared.model.Season
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.theme.CinetraColors
+import com.cinetra.shared.tmdb.TmdbImageUrl
+import com.cinetra.shared.tmdb.TmdbMediaDto
 import com.cinetra.shared.ui.CinetraLogoBadge
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.UiState
+import java.util.Locale
 
 @Composable
 fun AdminDashboardScreen(viewModel: AdminViewModel) {
@@ -206,9 +234,9 @@ private fun StatCard(label: String, value: String, icon: ImageVector, modifier: 
 @Composable
 fun AdminMoviesScreen(viewModel: AdminViewModel) {
     val moviesState by viewModel.movies.collectAsStateWithLifecycle()
+    val searchState by viewModel.movieSearchState.collectAsStateWithLifecycle()
     val movies = (moviesState as? UiState.Success)?.data.orEmpty()
     var editingMovie by remember { mutableStateOf<Movie?>(null) }
-    var tmdbInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -235,46 +263,62 @@ fun AdminMoviesScreen(viewModel: AdminViewModel) {
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = tmdbInput,
-                onValueChange = { tmdbInput = it.filter { ch -> ch.isDigit() } },
-                label = { Text("TMDB Movie ID (e.g. 550)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = {
-                    val id = tmdbInput.toLongOrNull() ?: return@Button
-                    viewModel.importMovieFromTmdb(id, publishNow = true) { imported ->
-                        editingMovie = imported
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.CrimsonDeep),
-                modifier = Modifier.height(54.dp),
-            ) {
-                Icon(Icons.Default.CloudDownload, contentDescription = "Import TMDB")
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Import", color = Color.White)
-            }
-        }
+        TmdbSearchBar(
+            query = searchState.query,
+            placeholder = "Search movie by name…",
+            isLoading = searchState.isLoading,
+            showMinLengthHint = searchState.showMinLengthHint,
+            onQueryChange = viewModel::onMovieSearchQueryChange,
+            onClear = viewModel::clearMovieSearch,
+            onSearchAction = viewModel::retryMovieSearch,
+            testTagPrefix = "movie",
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
-        if (movies.isEmpty()) {
-            EmptyStateView("No Movies Added", "Tap Add Movie or enter a TMDB Movie ID above.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            tmdbSearchResultsItems(
+                state = searchState,
+                isAlreadyAdded = { item -> AdminTmdbSearchLogic.isMovieAlreadyAdded(item, movies) },
+                yearProvider = { item -> AdminTmdbSearchLogic.releaseYear(item.releaseDate ?: item.displayDate) },
+                onRetry = viewModel::retryMovieSearch,
+                onClear = viewModel::clearMovieSearch,
+                onSelect = { item ->
+                    if (!AdminTmdbSearchLogic.isMovieAlreadyAdded(item, movies) && searchState.importingTmdbId == null) {
+                        viewModel.importMovieFromTmdb(item.id, publishNow = true) { imported ->
+                            editingMovie = imported
+                        }
+                    }
+                },
+                testTagPrefix = "movie",
+            )
+
+            if (movies.isEmpty()) {
+                item(key = "movies_empty_state") {
+                    EmptyStateView("No Movies Added", "Tap Add Movie or search by movie name above.")
+                }
+            } else {
+                if (searchState.results.isNotEmpty() || searchState.hasSearched) {
+                    item(key = "movies_catalog_header") {
+                        Text(
+                            text = "Your Movies (${movies.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CinetraColors.Ash,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
                 items(movies, key = { it.id }) { movie ->
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (movie.posterUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = movie.posterUrl,
-                                    contentDescription = movie.title,
-                                    modifier = Modifier.size(width = 56.dp, height = 82.dp).clip(RoundedCornerShape(10.dp)),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
+                            TmdbThumbnailPoster(
+                                title = movie.title,
+                                posterUrl = movie.posterUrl,
+                                backdropUrl = movie.backdropUrl,
+                                modifier = Modifier.size(width = 56.dp, height = 82.dp),
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(movie.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${movie.releaseDate} • ${movie.rating}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
@@ -464,6 +508,7 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
     val tvState by viewModel.tvSeries.collectAsStateWithLifecycle()
     val seasonsState by viewModel.seasons.collectAsStateWithLifecycle()
     val episodesState by viewModel.episodes.collectAsStateWithLifecycle()
+    val searchState by viewModel.tvSearchState.collectAsStateWithLifecycle()
 
     val tvList = (tvState as? UiState.Success)?.data.orEmpty()
     val allSeasons = (seasonsState as? UiState.Success)?.data.orEmpty()
@@ -471,7 +516,6 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
 
     var editingSeries by remember { mutableStateOf<TvSeries?>(null) }
     var managingSeries by remember { mutableStateOf<TvSeries?>(null) }
-    var tmdbTvInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -489,6 +533,7 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
             Button(
                 onClick = { editingSeries = TvSeries() },
                 colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
+                modifier = Modifier.testTag("add_series_button"),
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(4.dp))
@@ -497,47 +542,71 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = tmdbTvInput,
-                onValueChange = { tmdbTvInput = it.filter { ch -> ch.isDigit() } },
-                label = { Text("TMDB TV ID (e.g. 1396)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = {
-                    val id = tmdbTvInput.toLongOrNull() ?: return@Button
-                    viewModel.importTvFromTmdb(id, publishNow = true)
-                    tmdbTvInput = ""
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.CrimsonDeep),
-                modifier = Modifier.height(54.dp),
-            ) {
-                Icon(Icons.Default.CloudDownload, contentDescription = null)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Import", color = Color.White)
-            }
-        }
+        TmdbSearchBar(
+            query = searchState.query,
+            placeholder = "Search series by name…",
+            isLoading = searchState.isLoading,
+            showMinLengthHint = searchState.showMinLengthHint,
+            onQueryChange = viewModel::onTvSearchQueryChange,
+            onClear = viewModel::clearTvSearch,
+            onSearchAction = viewModel::retryTvSearch,
+            testTagPrefix = "tv",
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
-        if (tvList.isEmpty()) {
-            EmptyStateView("No TV Series Added", "Add a series manually or import seasons & episodes by TMDB TV ID.", Icons.Default.LiveTv)
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            tmdbSearchResultsItems(
+                state = searchState,
+                isAlreadyAdded = { item -> AdminTmdbSearchLogic.isTvAlreadyAdded(item, tvList) },
+                yearProvider = { item -> AdminTmdbSearchLogic.releaseYear(item.firstAirDate ?: item.displayDate) },
+                onRetry = viewModel::retryTvSearch,
+                onClear = viewModel::clearTvSearch,
+                onSelect = { item ->
+                    if (!AdminTmdbSearchLogic.isTvAlreadyAdded(item, tvList) && searchState.importingTmdbId == null) {
+                        viewModel.importTvFromTmdb(item.id, publishNow = true)
+                    }
+                },
+                testTagPrefix = "tv",
+            )
+
+            if (tvList.isEmpty()) {
+                item(key = "tv_empty_state") {
+                    EmptyStateView("No TV Series Added", "Add a series manually or search by series name above.", Icons.Default.LiveTv)
+                }
+            } else {
+                if (searchState.results.isNotEmpty() || searchState.hasSearched) {
+                    item(key = "tv_catalog_header") {
+                        Text(
+                            text = "Your TV Series (${tvList.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CinetraColors.Ash,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
                 items(tvList, key = { it.id }) { series ->
                     val sCount = allSeasons.count { it.seriesId == series.id }
                     val eCount = allEpisodes.count { it.seriesId == series.id }
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(series.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                                Text("$sCount seasons • $eCount episodes", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
-                            }
-                            StatusPill(
-                                label = if (series.published) "PUBLISHED" else "DRAFT",
-                                color = if (series.published) CinetraColors.Emerald else CinetraColors.Amber,
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TmdbThumbnailPoster(
+                                title = series.title,
+                                posterUrl = series.posterUrl,
+                                backdropUrl = series.backdropUrl,
+                                modifier = Modifier.size(width = 56.dp, height = 82.dp),
                             )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(series.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$sCount seasons • $eCount episodes", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                StatusPill(
+                                    label = if (series.published) "PUBLISHED" else "DRAFT",
+                                    color = if (series.published) CinetraColors.Emerald else CinetraColors.Amber,
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -828,5 +897,368 @@ internal fun ToggleLine(label: String, checked: Boolean, onCheckedChange: (Boole
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Chalk, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun TmdbSearchBar(
+    query: String,
+    placeholder: String,
+    isLoading: Boolean,
+    showMinLengthHint: Boolean,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onSearchAction: () -> Unit,
+    testTagPrefix: String,
+) {
+    val focusManager = LocalFocusManager.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text(placeholder, color = CinetraColors.Ash, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search TMDB",
+                    tint = CinetraColors.CrimsonBright,
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClear,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_search_clear_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = CinetraColors.Ash,
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    focusManager.clearFocus()
+                    onSearchAction()
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_search_input"),
+        )
+        AnimatedVisibility(visible = isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp)),
+                color = CinetraColors.CrimsonBright,
+                trackColor = CinetraColors.Charcoal,
+            )
+        }
+        AnimatedVisibility(visible = showMinLengthHint) {
+            Text(
+                text = "Type at least ${AdminTmdbSearchLogic.MIN_QUERY_LENGTH} characters to search TMDB.",
+                style = MaterialTheme.typography.bodySmall,
+                color = CinetraColors.Ash,
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.tmdbSearchResultsItems(
+    state: AdminTmdbSearchUiState,
+    isAlreadyAdded: (TmdbMediaDto) -> Boolean,
+    yearProvider: (TmdbMediaDto) -> String,
+    onRetry: () -> Unit,
+    onClear: () -> Unit,
+    onSelect: (TmdbMediaDto) -> Unit,
+    testTagPrefix: String,
+) {
+    when {
+        !state.error.isNullOrBlank() && state.trimmedQuery.length >= AdminTmdbSearchLogic.MIN_QUERY_LENGTH -> {
+            item(key = "${testTagPrefix}_search_error") {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${testTagPrefix}_search_error_card"),
+                    accentBorder = true,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = "Search error",
+                            tint = CinetraColors.RoseError,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Search failed",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CinetraColors.Chalk,
+                            )
+                            Text(
+                                text = state.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CinetraColors.Ash,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("${testTagPrefix}_search_retry_button"),
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = CinetraColors.CrimsonBright)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Retry", color = CinetraColors.Chalk)
+                        }
+                    }
+                }
+            }
+        }
+
+        state.hasSearched && !state.isLoading && state.results.isEmpty() && state.trimmedQuery.length >= AdminTmdbSearchLogic.MIN_QUERY_LENGTH -> {
+            item(key = "${testTagPrefix}_search_empty") {
+                EmptyStateView(
+                    title = "No results for '${state.trimmedQuery}'",
+                    subtitle = "Try another spelling or search in English or Bengali.",
+                    icon = Icons.Default.Search,
+                    modifier = Modifier.testTag("${testTagPrefix}_search_empty_state"),
+                )
+            }
+        }
+
+        state.results.isNotEmpty() -> {
+            item(key = "${testTagPrefix}_search_results_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "TMDB Results (${state.results.size}) • Tap to import",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CinetraColors.CrimsonBright,
+                    )
+                    TextButton(
+                        onClick = onClear,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text("Clear", color = CinetraColors.Ash)
+                    }
+                }
+            }
+            items(
+                items = state.results,
+                key = { item -> "${testTagPrefix}_result_${item.id}" },
+            ) { item ->
+                val added = isAlreadyAdded(item)
+                val importing = state.importingTmdbId == item.id
+                val busyOther = state.importingTmdbId != null && !importing
+                TmdbSearchResultRow(
+                    title = item.displayTitle,
+                    posterUrl = TmdbImageUrl.posterWithFallback(item.posterPath, item.backdropPath),
+                    backdropUrl = TmdbImageUrl.backdrop(item.backdropPath),
+                    year = yearProvider(item),
+                    rating = item.voteAverage,
+                    isAdded = added,
+                    isImporting = importing,
+                    enabled = !added && !importing && !busyOther,
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.testTag("${testTagPrefix}_search_result_${item.id}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TmdbSearchResultRow(
+    title: String,
+    posterUrl: String,
+    backdropUrl: String,
+    year: String,
+    rating: Double,
+    isAdded: Boolean,
+    isImporting: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    GlassCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(shape)
+            .clickable(enabled = enabled, onClick = onClick),
+        accentBorder = isImporting,
+        contentPadding = PaddingValues(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TmdbThumbnailPoster(
+                title = title,
+                posterUrl = posterUrl,
+                backdropUrl = backdropUrl,
+                modifier = Modifier.size(width = 52.dp, height = 78.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isAdded) CinetraColors.Ash else CinetraColors.Chalk,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (year.isNotBlank()) {
+                        Text(
+                            text = year,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CinetraColors.Ash,
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CinetraColors.Ash,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = CinetraColors.GoldStar,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (rating > 0.0) String.format(Locale.US, "%.1f", rating) else "NR",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CinetraColors.Chalk,
+                    )
+                }
+            }
+            when {
+                isAdded -> StatusPill(label = "Added", color = CinetraColors.Emerald)
+                isImporting -> CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = CinetraColors.CrimsonBright,
+                )
+                else -> Icon(
+                    imageVector = Icons.Default.CloudDownload,
+                    contentDescription = "Import $title",
+                    tint = if (enabled) CinetraColors.CrimsonBright else CinetraColors.Ash.copy(alpha = 0.5f),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TmdbThumbnailPoster(
+    title: String,
+    posterUrl: String,
+    backdropUrl: String,
+    modifier: Modifier = Modifier,
+) {
+    val effectiveImageUrl = posterUrl.trim().ifBlank { backdropUrl.trim() }
+    var loadFailed by remember(effectiveImageUrl) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xFF0E080B))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (effectiveImageUrl.isNotBlank() && !loadFailed) {
+            val context = LocalContext.current
+            val request = remember(effectiveImageUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(effectiveImageUrl)
+                    .placeholder(SharedR.drawable.ic_poster_placeholder)
+                    .error(SharedR.drawable.ic_poster_placeholder)
+                    .fallback(SharedR.drawable.ic_poster_placeholder)
+                    .crossfade(false)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                onSuccess = { loadFailed = false },
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF180A10), Color(0xFF0A0608))
+                        )
+                    )
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1C0910))
+                            .border(1.dp, CinetraColors.Crimson.copy(alpha = 0.8f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "C",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CinetraColors.Crimson,
+                        )
+                    }
+                    Text(
+                        text = title.ifBlank { "Cinetra" },
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
     }
 }
