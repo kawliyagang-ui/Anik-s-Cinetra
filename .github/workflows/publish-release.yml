@@ -1,4 +1,4 @@
-name: Publish Cinetra v1.6 release
+name: Publish Cinetra v1.6.1 release
 
 on:
   workflow_dispatch:
@@ -20,18 +20,23 @@ jobs:
           java-version: '17'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
+      - name: Create .env file for TMDB
+        run: |
+          echo "TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}" > .env
       - name: Build main debug APK
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
           ls -lh cinetra-main-debug.apk
-      - name: Publish release v1.6
+      - name: Publish release v1.6.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6
-          name: Cinetra v1.6
+          tag_name: v1.6.1
+          name: Cinetra v1.6.1
           body: |
-            Visit cinetra.site from the app, plus in-app updates: download and install new versions from inside Cinetra.
+            Fix: Home page movies and series loading.
           files: |
             cinetra-main-debug.apk
+          fail_on_unmatched_files: true
+          make_latest: 'true'
