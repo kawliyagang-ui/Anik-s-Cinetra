@@ -1,4 +1,4 @@
-name: Publish Cinetra v1.5 release
+name: Publish Cinetra v1.6 release
 
 on:
   workflow_dispatch:
@@ -20,14 +20,20 @@ jobs:
           java-version: '17'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
-      - name: Build main app debug APK
+      - name: Build main and admin debug APKs
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
-      - name: Create release v1.5 with main APK
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ls -l app/build/outputs/apk/debug/
+          ./gradlew :app:assembleDebug :admin:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
-          gh release create v1.5 --title "Cinetra v1.5" --notes "Admin app: add movies and series by searching by name instead of TMDB ID." cinetra-main-debug.apk
+          cp admin/build/outputs/apk/debug/admin-debug.apk cinetra-admin-debug.apk
+          ls -lh cinetra-main-debug.apk cinetra-admin-debug.apk
+      - name: Publish release v1.6
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.6
+          name: Cinetra v1.6
+          body: |
+            Visit cinetra.site from the app, plus in-app updates: download and install new versions from inside the app.
+          files: |
+            cinetra-main-debug.apk
+            cinetra-admin-debug.apk
