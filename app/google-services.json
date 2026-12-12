@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "759336827272",
+    "project_id": "gen-lang-client-0820859547",
+    "storage_bucket": "gen-lang-client-0820859547.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:759336827272:android:8f0f04e03c54a6be4a7efc",
+        "android_client_info": {
+          "package_name": "com.cinetra"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "759336827272-nqeb2pnd8tkd7m0v1nml0ftq2n8u6k3j.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbwG5oT6pH7nI1P6d3lJpP2vTj4kN8s0o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "759336827272-nqeb2pnd8tkd7m0v1nml0ftq2n8u6k3j.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:759336827272:android:1c2f3a4b5d6e7f8090a1b2",
+        "android_client_info": {
+          "package_name": "com.cinetra.admin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "759336827272-nqeb2pnd8tkd7m0v1nml0ftq2n8u6k3j.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbwG5oT6pH7nI1P6d3lJpP2vTj4kN8s0o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "759336827272-nqeb2pnd8tkd7m0v1nml0ftq2n8u6k3j.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
