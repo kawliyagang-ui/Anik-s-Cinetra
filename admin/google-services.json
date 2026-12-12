@@ -14,7 +14,7 @@
       },
       "oauth_client": [
         {
-          "client_id": "815090682121-jmialsj5j58qkaa45lqdaln6b7aj86n1.apps.googleusercontent.com",
+          "client_id": "815090682121-jmialsj5j58qkaa45lqda1n6b7aj86n1.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.admin",
@@ -28,7 +28,7 @@
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyC05qwuWhApqkS65wlrAyTxU_E8wvTUsgs"
+          "current_key": "AIzaSyC05qwuWhApqkS65w1rAyTxU_E8wvTUsgs"
         }
       ],
       "services": {
@@ -65,7 +65,7 @@
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyC05qwuWhApqkS65wlrAyTxU_E8wvTUsgs"
+          "current_key": "AIzaSyC05qwuWhApqkS65w1rAyTxU_E8wvTUsgs"
         }
       ],
       "services": {
