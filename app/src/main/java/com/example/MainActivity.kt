@@ -593,6 +593,9 @@ private fun CinetraMainShell(
             },
             onUpdateLongPressSpeed = viewModel::updateLongPressSpeed,
             onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
+            rememberedEngineForFile = viewModel.lookupRememberedEngine(universalReq),
+            onUpdateEnginePreference = viewModel::updatePlayerEngine,
+            onRememberSuccessfulEngine = viewModel::rememberSuccessfulEngine,
             onExit = { activeUniversalPlayer = null },
         )
         return

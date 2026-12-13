@@ -4,14 +4,24 @@ import android.net.Uri
 import android.os.Environment
 
 enum class PlaybackEnginePreference(val label: String, val subtitle: String) {
-    AUTO("Auto (Recommended)", "Try Media3 ExoPlayer first; auto-switch to LibVLC on decoder failure"),
-    MEDIA3_EXOPLAYER("Media3 ExoPlayer", "Android hardware-accelerated primary engine"),
-    LIBVLC("VLC / LibVLC", "Universal fallback engine with software decoding and sync controls"),
+    AUTO("Auto", "Smart selection with automatic Media3 ↔ LibVLC fallback"),
+    MEDIA3_EXOPLAYER("Media3", "Android hardware-accelerated ExoPlayer engine"),
+    LIBVLC("LibVLC", "Universal engine with broad codec & subtitle support"),
 }
 
 enum class PlaybackEngineType(val displayName: String) {
     MEDIA3_EXOPLAYER("Media3 ExoPlayer"),
     LIBVLC("LibVLC"),
+}
+
+enum class FallbackReason(val userSummary: String) {
+    NONE(""),
+    DECODER_INIT_ERROR("decoder initialization failed"),
+    UNSUPPORTED_FORMAT("unsupported container, codec, or track"),
+    AUDIO_ONLY_WITH_VIDEO("no video frame rendered while audio played"),
+    NO_FIRST_FRAME_TIMEOUT("no first video frame within timeout"),
+    FATAL_BUFFERING("repeated buffering stall"),
+    ENGINE_ERROR("playback engine error"),
 }
 
 enum class DecoderPreference(val label: String) {
@@ -76,14 +86,19 @@ data class TrackCodecInfo(
 data class MediaFormatInspection(
     val uriString: String,
     val containerLabel: String = "Unknown",
+    val containerExtension: String = "",
+    val detectedMimeType: String = "",
+    val isUnknownOrMisnamed: Boolean = false,
     val primaryVideoMime: String = "",
     val videoProfileLabel: String = "",
+    val hasHdrMetadata: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
     val durationMs: Long = 0L,
     val videoTracks: List<TrackCodecInfo> = emptyList(),
     val audioTracks: List<TrackCodecInfo> = emptyList(),
     val embeddedTextTrackCount: Int = 0,
+    val embeddedSubtitleMimes: List<String> = emptyList(),
     val exoMediaCodecSupported: Boolean = true,
     val exoHardwareSupported: Boolean = true,
     val exoSoftwareSupported: Boolean = false,
@@ -123,6 +138,7 @@ data class UniversalPlaybackItem(
     val seriesTitle: String? = null,
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
+    val knownMimeType: String? = null,
     val playlist: List<UniversalPlaybackItem> = emptyList(),
     val externalSubtitles: List<ExternalSubtitleSpec> = emptyList(),
 )
@@ -138,6 +154,7 @@ data class EngineCapabilities(
 
 data class UnifiedPlayerUiState(
     val activeEngine: PlaybackEngineType = PlaybackEngineType.MEDIA3_EXOPLAYER,
+    val selectedEnginePreference: PlaybackEnginePreference = PlaybackEnginePreference.AUTO,
     val decoderModeLabel: String = "Hardware / Auto",
     val capabilities: EngineCapabilities = EngineCapabilities(
         supportsAudioDelay = false,
@@ -150,6 +167,8 @@ data class UnifiedPlayerUiState(
     val isPreparing: Boolean = true,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isSeeking: Boolean = false,
+    val isMuted: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val videoWidth: Int = 0,
@@ -170,8 +189,10 @@ data class UnifiedPlayerUiState(
     val fatalErrorTitle: String? = null,
     val fatalErrorDetail: String? = null,
     val hasAttemptedAutoFallback: Boolean = false,
+    val attemptedEngines: Set<PlaybackEngineType> = emptySet(),
 ) {
     companion object {
-        val DEFAULT_DOWNLOAD_FOLDER_HINT: String = Environment.DIRECTORY_DOWNLOADS
+        val DEFAULT_DOWNLOAD_FOLDER_HINT: String
+            get() = Environment.DIRECTORY_DOWNLOADS ?: "Download"
     }
 }

@@ -1,10 +1,12 @@
 package com.example.data.downloads
 
+import com.example.player.MediaFormatCatalog
 import java.util.Locale
 
 object DownloadValidator {
 
-    private val videoExtensions = setOf("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts")
+    val videoExtensions: Set<String>
+        get() = MediaFormatCatalog.VIDEO_EXTENSIONS
 
     fun buildDownloadIdForMovie(movieId: String): String =
         "movie_${sanitizeFileName(movieId)}"
@@ -56,82 +58,104 @@ object DownloadValidator {
         if (mime == "application/octet-stream" ||
             mime == "binary/octet-stream" ||
             mime == "application/mp4" ||
-            mime == "application/x-matroska"
+            mime == "application/x-matroska" ||
+            mime == "application/vnd.rn-realmedia" ||
+            mime == "application/vnd.rn-realmedia-vbr" ||
+            mime == "application/mxf" ||
+            mime == "application/ogg" ||
+            mime == "application/x-shockwave-flash" ||
+            mime == "application/x-mpegurl" ||
+            mime == "application/vnd.apple.mpegurl" ||
+            mime == "application/dash+xml"
         ) {
             return true
         }
         val filename = extractFileNameFromDisposition(contentDisposition) ?: extractFileNameFromUrl(url)
         val ext = filename?.substringAfterLast('.', "")?.lowercase(Locale.US).orEmpty()
-        return ext in videoExtensions
+        return MediaFormatCatalog.isVideoExtension(ext)
     }
 
     fun isPlayableVideoSignature(headBytes: ByteArray): Boolean {
-        if (headBytes.size < 12) return false
         if (isHtmlOrTextPayload(null, headBytes)) return false
-
-        // ISO BMFF / MP4 / M4V / MOV: bytes 4..7 == "ftyp"
-        if (headBytes[4] == 'f'.code.toByte() &&
-            headBytes[5] == 't'.code.toByte() &&
-            headBytes[6] == 'y'.code.toByte() &&
-            headBytes[7] == 'p'.code.toByte()
-        ) {
-            return true
-        }
-        // Matroska / WebM EBML header: 1A 45 DF A3
-        if (headBytes[0] == 0x1A.toByte() &&
-            headBytes[1] == 0x45.toByte() &&
-            headBytes[2] == 0xDF.toByte() &&
-            headBytes[3] == 0xA3.toByte()
-        ) {
-            return true
-        }
-        // AVI: RIFF....AVI
-        if (headBytes[0] == 'R'.code.toByte() &&
-            headBytes[1] == 'I'.code.toByte() &&
-            headBytes[2] == 'F'.code.toByte() &&
-            headBytes[3] == 'F'.code.toByte() &&
-            headBytes[8] == 'A'.code.toByte() &&
-            headBytes[9] == 'V'.code.toByte() &&
-            headBytes[10] == 'I'.code.toByte()
-        ) {
-            return true
-        }
-        // FLV
-        if (headBytes[0] == 'F'.code.toByte() &&
-            headBytes[1] == 'L'.code.toByte() &&
-            headBytes[2] == 'V'.code.toByte()
-        ) {
-            return true
-        }
-        // Ogg
-        if (headBytes[0] == 'O'.code.toByte() &&
-            headBytes[1] == 'g'.code.toByte() &&
-            headBytes[2] == 'g'.code.toByte() &&
-            headBytes[3] == 'S'.code.toByte()
-        ) {
-            return true
-        }
-        // MPEG-TS sync byte 0x47
-        if (headBytes[0] == 0x47.toByte()) {
-            return true
-        }
-        return false
+        return MediaFormatCatalog.isPlayableVideoSignature(headBytes)
     }
 
-    fun resolveExtension(contentType: String?, contentDisposition: String?, url: String): String {
-        val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
-        when (mime) {
-            "video/mp4", "application/mp4" -> return "mp4"
-            "video/x-matroska", "application/x-matroska" -> return "mkv"
-            "video/webm" -> return "webm"
-            "video/quicktime" -> return "mov"
-            "video/x-m4v" -> return "m4v"
-            "video/x-msvideo" -> return "avi"
-        }
+    fun resolveExtension(
+        contentType: String?,
+        contentDisposition: String?,
+        url: String,
+        headBytes: ByteArray? = null,
+    ): String {
         val filename = extractFileNameFromDisposition(contentDisposition) ?: extractFileNameFromUrl(url)
-        val ext = filename?.substringAfterLast('.', "")?.lowercase(Locale.US)
-        if (ext != null && ext in videoExtensions) return ext
+        val declaredExt = filename?.substringAfterLast('.', "")?.lowercase(Locale.US)
+            ?.takeIf { MediaFormatCatalog.isVideoExtension(it) }
+        val mimeExt = MediaFormatCatalog.extensionForMimeType(contentType)
+        val sniffed = headBytes?.takeIf { it.isNotEmpty() }?.let { MediaFormatCatalog.sniffContainer(it) }
+        val sniffedExt = sniffed?.extension?.takeIf { it.isNotBlank() && MediaFormatCatalog.isVideoExtension(it) }
+
+        if (sniffedExt != null) {
+            // Keep compatible declared/MIME extensions (e.g., m4v/mov/3gp/f4v inside ftyp or mts/m2ts)
+            if (declaredExt != null && isCompatibleContainerExtension(declaredExt, sniffedExt)) {
+                return declaredExt
+            }
+            if (mimeExt != null && isCompatibleContainerExtension(mimeExt, sniffedExt)) {
+                return mimeExt
+            }
+            return sniffedExt
+        }
+        if (declaredExt != null && (mimeExt == null || isCompatibleContainerExtension(declaredExt, mimeExt))) {
+            return declaredExt
+        }
+        if (mimeExt != null) return mimeExt
+        if (declaredExt != null) return declaredExt
         return "mp4"
+    }
+
+    fun resolveMimeType(
+        contentType: String?,
+        contentDisposition: String?,
+        url: String,
+        headBytes: ByteArray? = null,
+    ): String {
+        val sniffed = headBytes?.takeIf { it.isNotEmpty() }?.let { MediaFormatCatalog.sniffContainer(it) }
+        if (sniffed != null && sniffed.mimeType.isNotBlank()) {
+            val rawMime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+            val mimeExt = MediaFormatCatalog.extensionForMimeType(rawMime)
+            if (rawMime.isBlank() ||
+                rawMime == "application/octet-stream" ||
+                rawMime == "binary/octet-stream" ||
+                (mimeExt != null && !isCompatibleContainerExtension(mimeExt, sniffed.extension))
+            ) {
+                return sniffed.mimeType
+            }
+            return rawMime
+        }
+        val cleanMime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        if (cleanMime.isNotBlank() &&
+            cleanMime != "application/octet-stream" &&
+            cleanMime != "binary/octet-stream"
+        ) {
+            return cleanMime
+        }
+        val ext = resolveExtension(contentType, contentDisposition, url, headBytes)
+        return MediaFormatCatalog.mimeTypeForExtension(ext)
+    }
+
+    private fun isCompatibleContainerExtension(candidate: String, sniffed: String): Boolean {
+        if (candidate == sniffed) return true
+        val bmffFamily = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "f4v")
+        if (candidate in bmffFamily && sniffed in bmffFamily) return true
+        val tsFamily = setOf("ts", "m2ts", "mts")
+        if (candidate in tsFamily && sniffed in tsFamily) return true
+        val mpegFamily = setOf("mpeg", "mpg", "mpe", "vob")
+        if (candidate in mpegFamily && sniffed in mpegFamily) return true
+        val asfFamily = setOf("wmv", "asf")
+        if (candidate in asfFamily && sniffed in asfFamily) return true
+        val rmFamily = setOf("rm", "rmvb")
+        if (candidate in rmFamily && sniffed in rmFamily) return true
+        val oggFamily = setOf("ogv", "ogg")
+        if (candidate in oggFamily && sniffed in oggFamily) return true
+        return false
     }
 
     private fun extractFileNameFromDisposition(disposition: String?): String? {

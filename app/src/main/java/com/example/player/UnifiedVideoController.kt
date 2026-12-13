@@ -19,12 +19,15 @@ import kotlinx.coroutines.withContext
 import org.videolan.libvlc.util.VLCVideoLayout
 
 /**
- * Unified playback orchestrator bridging Media3 ExoPlayer (primary) and LibVLC (secondary/universal).
+ * Unified playback orchestrator bridging Media3 ExoPlayer and LibVLC.
  * Handles:
- * - Real format/codec detection via MediaCapabilityInspector
- * - Intelligent selection & automatic single-pass fallback ExoPlayer -> LibVLC restoring position & tracks
- * - Loop-free engine switching and non-destructive error reporting
- * - MX Player style temporary long-press speed with guaranteed edge-case restoration
+ * - Magic-byte + MIME + extension format/codec detection via MediaCapabilityInspector
+ * - Smart Auto engine selection + per-file successful-engine memory
+ * - Bidirectional single-pass Auto fallback (Media3 <-> LibVLC) on decoder error,
+ *   unsupported format, audio-only with video track, no first frame timeout, or fatal buffering
+ * - Full state preservation (position, play/pause, speed, mute, aspect ratio, tracks)
+ * - Loop-free error reporting with detected container/codec summary
+ * - MX Player style temporary long-press speed with guaranteed restoration
  * - Audio Focus & background lifecycle management
  */
 class UnifiedVideoController(
@@ -37,7 +40,17 @@ class UnifiedVideoController(
         explicitSeekToStart: Boolean,
         completed: Boolean,
     ) -> Unit,
+    private val onRememberSuccessfulEngine: ((fileKey: String, engine: PlaybackEngineType) -> Unit)? = null,
+    private val onPersistEnginePreference: ((PlaybackEnginePreference) -> Unit)? = null,
 ) : EngineEventSink {
+
+    private companion object {
+        const val EXO_FIRST_FRAME_TIMEOUT_MS = 4_000L
+        const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
+        const val LOCAL_PREPARE_TIMEOUT_MS = 12_000L
+        const val NETWORK_PREPARE_TIMEOUT_MS = 20_000L
+        const val LOCAL_FATAL_BUFFERING_MS = 10_000L
+    }
 
     private data class TrackMatchSpec(
         val label: String,
@@ -80,12 +93,20 @@ class UnifiedVideoController(
 
     private var currentItem: UniversalPlaybackItem? = null
     private var currentSettings: PlayerSettingsState = PlayerSettingsState()
+    private var currentEnginePref: PlaybackEnginePreference = PlaybackEnginePreference.AUTO
     private var currentDecoderPref: DecoderPreference = DecoderPreference.AUTOMATIC
+    private var desiredPlayWhenReady: Boolean = true
+    private var isMutedState: Boolean = false
+
     private var renderWatchdogJob: Job? = null
+    private var bufferingWatchdogJob: Job? = null
     private var positionTickerJob: Job? = null
     private var firstFrameSeenForCurrentEngine = false
+    private var hasRememberedEngineForSession = false
+
     private var exoLastError: String? = null
     private var vlcLastError: String? = null
+    private var attemptedEngines = mutableSetOf<PlaybackEngineType>()
 
     private var desiredAudioTrack: TrackMatchSpec? = null
     private var desiredSubtitleTrack: SubtitleCarryOver = SubtitleCarryOver.None
@@ -100,19 +121,29 @@ class UnifiedVideoController(
     @Volatile
     private var isReleased = false
 
-    fun prepare(item: UniversalPlaybackItem, settings: PlayerSettingsState) {
+    fun prepare(
+        item: UniversalPlaybackItem,
+        settings: PlayerSettingsState,
+        rememberedEngineForFile: PlaybackEngineType? = null,
+    ) {
         isReleased = false
         currentItem = item
         currentSettings = settings
+        currentEnginePref = settings.enginePreference
         currentDecoderPref = settings.decoderPreference
+        desiredPlayWhenReady = true
+        isMutedState = false
         exoLastError = null
         vlcLastError = null
+        attemptedEngines.clear()
         desiredAudioTrack = null
         desiredSubtitleTrack = SubtitleCarryOver.None
         appliedAudioCarryOverForSession = true
         appliedSubtitleCarryOverForSession = true
         firstFrameSeenForCurrentEngine = false
+        hasRememberedEngineForSession = false
         renderWatchdogJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         positionTickerJob?.cancel()
         seekWarningJob?.cancel()
         lastPersistedBySeek = false
@@ -134,7 +165,9 @@ class UnifiedVideoController(
         }
 
         _uiState.value = UnifiedPlayerUiState(
+            selectedEnginePreference = settings.enginePreference,
             isPreparing = true,
+            isSeeking = initialPos > 0L,
             currentPositionMs = initialPos,
             durationMs = item.durationMs,
             normalSpeed = settings.defaultPlaybackSpeed,
@@ -145,21 +178,32 @@ class UnifiedVideoController(
 
         scope.launch {
             val inspection = withContext(Dispatchers.IO) {
-                MediaCapabilityInspector.inspect(appContext, item.uri)
+                MediaCapabilityInspector.inspect(appContext, item.uri, item.knownMimeType)
             }
             if (isReleased || currentItem?.playbackId != item.playbackId) return@launch
 
+            val extSubNames = item.externalSubtitles.map { it.label }
             val initialEngine = CodecFallbackPolicy.chooseInitialEngine(
                 enginePreference = settings.enginePreference,
                 decoderPreference = settings.decoderPreference,
                 inspection = inspection,
+                rememberedEngineForFile = rememberedEngineForFile,
+                externalSubtitleNames = extSubNames,
             )
 
-            val fallbackMsg = if (settings.enginePreference == PlaybackEnginePreference.AUTO &&
-                initialEngine == PlaybackEngineType.LIBVLC &&
-                inspection.fallbackAdvisoryReason != null
-            ) {
-                "Auto selected LibVLC: ${inspection.fallbackAdvisoryReason}"
+            val autoReason = if (settings.enginePreference == PlaybackEnginePreference.AUTO) {
+                CodecFallbackPolicy.autoSelectionReason(
+                    decoderPreference = settings.decoderPreference,
+                    inspection = inspection,
+                    rememberedEngineForFile = rememberedEngineForFile,
+                    externalSubtitleNames = extSubNames,
+                )
+            } else {
+                null
+            }
+
+            val fallbackMsg = if (autoReason != null && initialEngine == PlaybackEngineType.LIBVLC) {
+                "Auto selected LibVLC: $autoReason"
             } else {
                 null
             }
@@ -176,9 +220,8 @@ class UnifiedVideoController(
                 engine = initialEngine,
                 decoderPref = settings.decoderPreference,
                 positionMs = initialPos,
-                hasAttemptedFallback = initialEngine == PlaybackEngineType.LIBVLC &&
-                    settings.enginePreference == PlaybackEnginePreference.AUTO &&
-                    inspection.fallbackAdvisoryReason != null,
+                playWhenReady = desiredPlayWhenReady,
+                hasAttemptedFallback = false,
             )
         }
     }
@@ -187,19 +230,27 @@ class UnifiedVideoController(
         engine: PlaybackEngineType,
         decoderPref: DecoderPreference,
         positionMs: Long,
+        playWhenReady: Boolean,
         hasAttemptedFallback: Boolean,
     ) {
         if (isReleased) return
         val item = currentItem ?: return
         firstFrameSeenForCurrentEngine = false
+        hasRememberedEngineForSession = false
         renderWatchdogJob?.cancel()
+        bufferingWatchdogJob?.cancel()
+        // Always release previous engine before starting the next to avoid double audio or surface races.
         exoAdapter.release()
         vlcAdapter.release()
 
+        attemptedEngines.add(engine)
         appliedAudioCarryOverForSession = desiredAudioTrack == null
         appliedSubtitleCarryOverForSession = desiredSubtitleTrack == SubtitleCarryOver.None
+        desiredPlayWhenReady = playWhenReady
 
-        audioFocusHelper.requestFocus()
+        if (playWhenReady) {
+            audioFocusHelper.requestFocus()
+        }
 
         val capabilities = when (engine) {
             PlaybackEngineType.MEDIA3_EXOPLAYER -> EngineCapabilities(
@@ -228,7 +279,6 @@ class UnifiedVideoController(
         }
 
         val activeSpeed = _uiState.value.normalSpeed.coerceIn(0.25f, 2.0f)
-
         val effectivePos = (seekState.pendingTargetMs ?: positionMs).coerceAtLeast(0L)
         seekState = if (effectivePos > 0L) {
             SeekCoordinatorState(
@@ -240,14 +290,20 @@ class UnifiedVideoController(
             SeekCoordinatorState(explicitSeekToStart = seekState.explicitSeekToStart)
         }
 
+        val effectiveItem = item.copy(externalSubtitles = _uiState.value.externalSubtitles)
+        val mimeHint = _uiState.value.inspection?.detectedMimeType?.takeIf { it.isNotBlank() }
+
         _uiState.update {
             it.copy(
                 activeEngine = engine,
+                selectedEnginePreference = currentEnginePref,
                 decoderModeLabel = decoderLabel,
                 capabilities = capabilities,
                 isPreparing = true,
                 isBuffering = false,
+                isSeeking = effectivePos > 0L,
                 isPlaying = false,
+                isMuted = isMutedState,
                 isLongPressBoostActive = false,
                 activeSpeed = activeSpeed,
                 currentPositionMs = effectivePos,
@@ -257,24 +313,45 @@ class UnifiedVideoController(
                 fatalErrorTitle = null,
                 fatalErrorDetail = null,
                 hasAttemptedAutoFallback = hasAttemptedFallback,
+                attemptedEngines = attemptedEngines.toSet(),
                 audioDelayMs = if (engine == PlaybackEngineType.LIBVLC) it.audioDelayMs else 0L,
                 subtitleDelayMs = if (engine == PlaybackEngineType.LIBVLC) it.subtitleDelayMs else 0L,
             )
         }
 
-        val effectiveItem = item.copy(externalSubtitles = _uiState.value.externalSubtitles)
-
         when (engine) {
             PlaybackEngineType.MEDIA3_EXOPLAYER -> {
                 exoAdapter.setScaleMode(_uiState.value.scaleMode)
                 exoAdapter.setSafeBoost(_uiState.value.audioBoostPercent)
-                exoAdapter.prepare(effectiveItem, decoderPref, effectivePos, activeSpeed, currentSettings)
-                startExoVideoRenderWatchdog()
+                exoAdapter.prepare(
+                    item = effectiveItem,
+                    decoderPreference = decoderPref,
+                    startPositionMs = effectivePos,
+                    initialSpeed = activeSpeed,
+                    settings = currentSettings,
+                    playWhenReady = playWhenReady,
+                    muted = isMutedState,
+                    mimeTypeHint = mimeHint,
+                )
+                startFirstFrameWatchdog(
+                    engine = engine,
+                    timeoutMs = EXO_FIRST_FRAME_TIMEOUT_MS,
+                    prepareTimeoutMs = LOCAL_PREPARE_TIMEOUT_MS,
+                    isNetworkStream = item.uri.scheme?.startsWith("http", true) == true,
+                )
             }
 
             PlaybackEngineType.LIBVLC -> {
                 vlcAdapter.setScaleMode(_uiState.value.scaleMode)
-                vlcAdapter.prepare(effectiveItem, decoderPref, effectivePos, activeSpeed, currentSettings)
+                vlcAdapter.prepare(
+                    item = effectiveItem,
+                    decoderPreference = decoderPref,
+                    startPositionMs = effectivePos,
+                    initialSpeed = activeSpeed,
+                    settings = currentSettings,
+                    playWhenReady = playWhenReady,
+                    muted = isMutedState,
+                )
                 vlcAdapter.setSafeBoost(_uiState.value.audioBoostPercent)
                 if (_uiState.value.audioDelayMs != 0L) {
                     vlcAdapter.setAudioDelayMs(_uiState.value.audioDelayMs)
@@ -282,50 +359,79 @@ class UnifiedVideoController(
                 if (_uiState.value.subtitleDelayMs != 0L) {
                     vlcAdapter.setSubtitleDelayMs(_uiState.value.subtitleDelayMs)
                 }
-                startLibVlcPrepareWatchdog(isNetworkStream = item.uri.scheme?.startsWith("http", true) == true)
+                startFirstFrameWatchdog(
+                    engine = engine,
+                    timeoutMs = VLC_FIRST_FRAME_TIMEOUT_MS,
+                    prepareTimeoutMs = if (item.uri.scheme?.startsWith("http", true) == true) {
+                        NETWORK_PREPARE_TIMEOUT_MS
+                    } else {
+                        LOCAL_PREPARE_TIMEOUT_MS
+                    },
+                    isNetworkStream = item.uri.scheme?.startsWith("http", true) == true,
+                )
             }
         }
 
         startPositionTicker()
     }
 
-    private fun startExoVideoRenderWatchdog() {
+    private fun startFirstFrameWatchdog(
+        engine: PlaybackEngineType,
+        timeoutMs: Long,
+        prepareTimeoutMs: Long,
+        isNetworkStream: Boolean,
+    ) {
         renderWatchdogJob?.cancel()
         renderWatchdogJob = scope.launch {
-            delay(3500L)
-            val state = _uiState.value
-            val hasVideo = (state.inspection?.videoTracks?.isNotEmpty() == true) ||
-                state.videoWidth > 0 ||
-                exoAdapter.hasVideoTrack()
-            if (!isReleased &&
-                state.activeEngine == PlaybackEngineType.MEDIA3_EXOPLAYER &&
-                hasVideo &&
-                !firstFrameSeenForCurrentEngine &&
-                state.isPlaying &&
-                state.fatalErrorTitle == null
-            ) {
-                onEngineError(
-                    errorCode = androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
-                    message = "ExoPlayer rendered audio without video frames (hardware surface/decoder limitation).",
-                )
+            val startedAt = System.currentTimeMillis()
+            while (isActive && !isReleased) {
+                delay(500L)
+                val state = _uiState.value
+                if (state.activeEngine != engine || state.fatalErrorTitle != null || firstFrameSeenForCurrentEngine) {
+                    break
+                }
+                val elapsed = System.currentTimeMillis() - startedAt
+                if (state.isPreparing && !state.isPlaying && elapsed >= prepareTimeoutMs) {
+                    onEngineError(
+                        errorCode = -4,
+                        message = "${engine.displayName} timed out preparing media.",
+                        reason = FallbackReason.NO_FIRST_FRAME_TIMEOUT,
+                    )
+                    break
+                }
+                val hasVideo = (state.inspection?.videoTracks?.isNotEmpty() == true) ||
+                    state.videoWidth > 0 ||
+                    (if (engine == PlaybackEngineType.MEDIA3_EXOPLAYER) exoAdapter.hasVideoTrack() else vlcAdapter.hasVideoTrack())
+                if (!isNetworkStream && !state.isPreparing && hasVideo && state.isPlaying && elapsed >= timeoutMs) {
+                    onEngineError(
+                        errorCode = androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        message = "${engine.displayName} played audio without rendering video frames.",
+                        reason = FallbackReason.AUDIO_ONLY_WITH_VIDEO,
+                    )
+                    break
+                }
             }
         }
     }
 
-    private fun startLibVlcPrepareWatchdog(isNetworkStream: Boolean) {
-        renderWatchdogJob?.cancel()
-        renderWatchdogJob = scope.launch {
-            delay(if (isNetworkStream) 20_000L else 12_000L)
+    private fun startBufferingWatchdog() {
+        bufferingWatchdogJob?.cancel()
+        val item = currentItem ?: return
+        if (item.uri.scheme?.startsWith("http", true) == true) return
+        val engineAtStart = _uiState.value.activeEngine
+        bufferingWatchdogJob = scope.launch {
+            delay(LOCAL_FATAL_BUFFERING_MS)
             val state = _uiState.value
             if (!isReleased &&
-                state.activeEngine == PlaybackEngineType.LIBVLC &&
-                state.isPreparing &&
-                !state.isPlaying &&
+                state.activeEngine == engineAtStart &&
+                state.isBuffering &&
+                !state.isPreparing &&
                 state.fatalErrorTitle == null
             ) {
                 onEngineError(
-                    errorCode = -4,
-                    message = "LibVLC timed out preparing the media stream.",
+                    errorCode = -6,
+                    message = "${engineAtStart.displayName} stalled buffering local media.",
+                    reason = FallbackReason.FATAL_BUFFERING,
                 )
             }
         }
@@ -357,9 +463,10 @@ class UnifiedVideoController(
                 } else {
                     resolution.effectivePositionMs
                 }
+                val nextSeeking = seekState.isSettling
 
-                if (nextPos != state.currentPositionMs || dur != state.durationMs) {
-                    _uiState.update { it.copy(currentPositionMs = nextPos, durationMs = dur) }
+                if (nextPos != state.currentPositionMs || dur != state.durationMs || nextSeeking != state.isSeeking) {
+                    _uiState.update { it.copy(currentPositionMs = nextPos, durationMs = dur, isSeeking = nextSeeking) }
                 }
 
                 if (state.isPlaying && !state.isPreparing && ticks > 0 && ticks % 10 == 0) {
@@ -399,11 +506,18 @@ class UnifiedVideoController(
 
     fun updateSettings(settings: PlayerSettingsState) {
         currentSettings = settings
+        currentEnginePref = settings.enginePreference
+        _uiState.update { it.copy(selectedEnginePreference = settings.enginePreference) }
         exoAdapter.updateSubtitleStyle(settings)
+    }
+
+    fun setSubtitleControlsInsetActive(active: Boolean) {
+        exoAdapter.setSubtitleControlsInsetActive(active)
     }
 
     fun play() {
         if (isReleased) return
+        desiredPlayWhenReady = true
         audioFocusHelper.requestFocus()
         when (_uiState.value.activeEngine) {
             PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.play()
@@ -413,6 +527,7 @@ class UnifiedVideoController(
 
     fun pause() {
         if (isReleased) return
+        desiredPlayWhenReady = false
         endTemporarySpeed()
         when (_uiState.value.activeEngine) {
             PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.pause()
@@ -423,6 +538,13 @@ class UnifiedVideoController(
 
     fun togglePlayPause() {
         if (_uiState.value.isPlaying) pause() else play()
+    }
+
+    fun setMuted(muted: Boolean) {
+        isMutedState = muted
+        _uiState.update { it.copy(isMuted = muted) }
+        exoAdapter.setMuted(muted)
+        vlcAdapter.setMuted(muted)
     }
 
     fun seekTo(positionMs: Long, fromUserSeekCommit: Boolean = true) {
@@ -439,7 +561,7 @@ class UnifiedVideoController(
             PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.seekTo(clamped)
             PlaybackEngineType.LIBVLC -> vlcAdapter.seekTo(clamped)
         }
-        _uiState.update { it.copy(currentPositionMs = clamped, durationMs = dur) }
+        _uiState.update { it.copy(currentPositionMs = clamped, durationMs = dur, isSeeking = true) }
         if (fromUserSeekCommit) {
             persistExplicitSeekPosition(
                 targetMs = clamped,
@@ -586,19 +708,63 @@ class UnifiedVideoController(
 
     fun getCurrentVolumeRatio(): Float = audioFocusHelper.getCurrentVolumeRatio()
 
-    fun setVolumeRatio(ratio: Float): Float = audioFocusHelper.setVolumeRatio(ratio)
+    fun setVolumeRatio(ratio: Float): Float {
+        if (ratio > 0f && isMutedState) {
+            setMuted(false)
+        }
+        return audioFocusHelper.setVolumeRatio(ratio)
+    }
+
+    /**
+     * Switches the global player engine preference (Auto / Media3 / LibVLC) inside the player,
+     * preserving exact playback position, play/pause state, speed, mute, aspect ratio, and tracks.
+     */
+    fun switchEnginePreference(pref: PlaybackEnginePreference) {
+        if (isReleased) return
+        currentEnginePref = pref
+        onPersistEnginePreference?.invoke(pref)
+        endTemporarySpeed()
+        captureCurrentTrackPreferences()
+        val snapshot = EngineSwitchPolicy.capture(_uiState.value, seekState, desiredPlayWhenReady)
+        val inspection = _uiState.value.inspection
+        val targetEngine = CodecFallbackPolicy.chooseInitialEngine(
+            enginePreference = pref,
+            decoderPreference = currentDecoderPref,
+            inspection = inspection,
+            externalSubtitleNames = _uiState.value.externalSubtitles.map { it.label },
+        )
+        attemptedEngines.clear()
+        _uiState.update {
+            it.copy(
+                selectedEnginePreference = pref,
+                fallbackBannerMessage = if (pref == PlaybackEnginePreference.AUTO) {
+                    "Engine: Auto (${targetEngine.displayName})"
+                } else {
+                    "Engine: ${targetEngine.displayName}"
+                },
+            )
+        }
+        startEngine(
+            engine = targetEngine,
+            decoderPref = currentDecoderPref,
+            positionMs = snapshot.positionMs,
+            playWhenReady = snapshot.playWhenReady,
+            hasAttemptedFallback = false,
+        )
+    }
 
     fun switchEngineManual(engine: PlaybackEngineType, decoderPref: DecoderPreference = currentDecoderPref) {
         if (isReleased) return
         endTemporarySpeed()
         captureCurrentTrackPreferences()
+        val snapshot = EngineSwitchPolicy.capture(_uiState.value, seekState, desiredPlayWhenReady)
         currentDecoderPref = decoderPref
-        val resumePos = seekState.pendingTargetMs ?: _uiState.value.currentPositionMs
         _uiState.update { it.copy(fallbackBannerMessage = "Switched to ${engine.displayName} (${decoderPref.label})") }
         startEngine(
             engine = engine,
             decoderPref = decoderPref,
-            positionMs = resumePos,
+            positionMs = snapshot.positionMs,
+            playWhenReady = snapshot.playWhenReady,
             hasAttemptedFallback = true,
         )
     }
@@ -607,14 +773,15 @@ class UnifiedVideoController(
         if (isReleased) return
         endTemporarySpeed()
         captureCurrentTrackPreferences()
+        val snapshot = EngineSwitchPolicy.capture(_uiState.value, seekState, desiredPlayWhenReady)
         currentDecoderPref = decoderPref
         val engine = _uiState.value.activeEngine
-        val resumePos = seekState.pendingTargetMs ?: _uiState.value.currentPositionMs
         _uiState.update { it.copy(fallbackBannerMessage = "Decoder switched to ${decoderPref.label}") }
         startEngine(
             engine = engine,
             decoderPref = decoderPref,
-            positionMs = resumePos,
+            positionMs = snapshot.positionMs,
+            playWhenReady = snapshot.playWhenReady,
             hasAttemptedFallback = _uiState.value.hasAttemptedAutoFallback,
         )
     }
@@ -635,6 +802,8 @@ class UnifiedVideoController(
                 desiredSubtitleTrack = SubtitleCarryOver.Track(
                     TrackMatchSpec(t.label, t.language, t.isExternal, selectedIdx)
                 )
+            } else if (state.subtitleTracks.isNotEmpty()) {
+                desiredSubtitleTrack = SubtitleCarryOver.Disabled
             }
         }
     }
@@ -704,6 +873,7 @@ class UnifiedVideoController(
         persistProgressNow(allowNaturalCompletion = !lastPersistedBySeek)
         isReleased = true
         renderWatchdogJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         positionTickerJob?.cancel()
         seekWarningJob?.cancel()
         audioFocusHelper.abandonFocus()
@@ -718,6 +888,11 @@ class UnifiedVideoController(
 
     override fun onBuffering(buffering: Boolean) = runOnMain {
         _uiState.update { it.copy(isBuffering = buffering) }
+        if (buffering) {
+            startBufferingWatchdog()
+        } else {
+            bufferingWatchdogJob?.cancel()
+        }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) = runOnMain {
@@ -746,6 +921,7 @@ class UnifiedVideoController(
             it.copy(
                 currentPositionMs = nextPos,
                 durationMs = nextDur,
+                isSeeking = seekState.isSettling,
             )
         }
     }
@@ -753,7 +929,7 @@ class UnifiedVideoController(
     override fun onSeekUnavailable(message: String) = runOnMain {
         seekState = SeekCoordinatorState()
         seekWarningJob?.cancel()
-        _uiState.update { it.copy(seekWarningMessage = message) }
+        _uiState.update { it.copy(seekWarningMessage = message, isSeeking = false) }
         seekWarningJob = scope.launch {
             delay(4_000L)
             _uiState.update { it.copy(seekWarningMessage = null) }
@@ -818,8 +994,21 @@ class UnifiedVideoController(
 
     override fun onFirstFrameRendered() = runOnMain {
         firstFrameSeenForCurrentEngine = true
-        if (_uiState.value.activeEngine == PlaybackEngineType.MEDIA3_EXOPLAYER) {
-            renderWatchdogJob?.cancel()
+        renderWatchdogJob?.cancel()
+        bufferingWatchdogJob?.cancel()
+        if (!hasRememberedEngineForSession) {
+            hasRememberedEngineForSession = true
+            val item = currentItem
+            if (item != null) {
+                val fileKey = PlaybackProgressPolicy.buildItemProgressKey(
+                    mediaType = item.mediaType,
+                    playbackId = item.playbackId,
+                    seriesId = item.seriesId,
+                    seasonNumber = item.seasonNumber,
+                    episodeNumber = item.episodeNumber,
+                )
+                onRememberSuccessfulEngine?.invoke(fileKey, _uiState.value.activeEngine)
+            }
         }
     }
 
@@ -828,12 +1017,17 @@ class UnifiedVideoController(
         isCompletedState = true
         seekState = SeekCoordinatorState()
         persistProgressNow(completedEvent = true)
-        _uiState.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
+        _uiState.update { it.copy(isPlaying = false, currentPositionMs = 0L, isSeeking = false) }
     }
 
-    override fun onEngineError(errorCode: Int, message: String) = runOnMain {
+    override fun onEngineError(
+        errorCode: Int,
+        message: String,
+        reason: FallbackReason,
+    ) = runOnMain {
         endTemporarySpeed()
         renderWatchdogJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         val state = _uiState.value
         if (state.activeEngine == PlaybackEngineType.MEDIA3_EXOPLAYER) {
             exoLastError = message
@@ -841,45 +1035,45 @@ class UnifiedVideoController(
             vlcLastError = message
         }
 
-        val shouldFallback = CodecFallbackPolicy.shouldFallbackToLibVlc(
-            enginePreference = currentSettings.enginePreference,
+        val fallbackEngine = CodecFallbackPolicy.resolveFallbackEngine(
+            enginePreference = currentEnginePref,
             currentEngine = state.activeEngine,
-            hasAttemptedAutoFallback = state.hasAttemptedAutoFallback,
+            attemptedEngines = attemptedEngines,
+            reason = reason,
             errorCode = errorCode,
             errorMessage = message,
         )
 
-        if (shouldFallback) {
+        if (fallbackEngine != null) {
             captureCurrentTrackPreferences()
-            val resumeAt = seekState.pendingTargetMs ?: state.currentPositionMs
+            val snapshot = EngineSwitchPolicy.capture(state, seekState, desiredPlayWhenReady)
+            val reasonLabel = reason.userSummary.takeIf { it.isNotBlank() } ?: message
             _uiState.update {
                 it.copy(
-                    fallbackBannerMessage = "Media3 decoder unavailable ($message) — switched seamlessly to LibVLC",
+                    fallbackBannerMessage = "${state.activeEngine.displayName} could not play ($reasonLabel) — switched to ${fallbackEngine.displayName}",
                 )
             }
             startEngine(
-                engine = PlaybackEngineType.LIBVLC,
+                engine = fallbackEngine,
                 decoderPref = currentDecoderPref,
-                positionMs = resumeAt,
+                positionMs = snapshot.positionMs,
+                playWhenReady = snapshot.playWhenReady,
                 hasAttemptedFallback = true,
             )
         } else {
-            val insp = state.inspection
-            val detail = buildString {
-                if (insp != null && insp.capabilitySummary.isNotBlank()) {
-                    append("Detected Format: ${insp.capabilitySummary}\n\n")
-                }
-                exoLastError?.let { append("Media3 ExoPlayer: $it\n") }
-                vlcLastError?.let { append("LibVLC Engine: $it\n") }
-                append("\nYou can try Software decoding mode or verify the file outside Cinetra.")
-            }
+            val detail = CodecFallbackPolicy.buildBothEnginesFailedDetail(
+                inspection = state.inspection,
+                media3Error = exoLastError,
+                libVlcError = vlcLastError,
+            )
             _uiState.update {
                 it.copy(
                     isPreparing = false,
                     isBuffering = false,
+                    isSeeking = false,
                     isPlaying = false,
-                    fatalErrorTitle = "Playback Engine Cannot Decode Format",
-                    fatalErrorDetail = detail.trim(),
+                    fatalErrorTitle = "Cannot Play Video Format",
+                    fatalErrorDetail = detail,
                 )
             }
         }

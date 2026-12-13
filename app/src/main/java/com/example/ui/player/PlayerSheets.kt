@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,23 +30,24 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,18 +56,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
-import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.ui.StatusPill
 import com.example.player.DecoderPreference
-import com.example.player.PlaybackEngineType
+import com.example.player.PlaybackEnginePreference
 import com.example.player.PlayerSettingsState
 import com.example.player.UnifiedPlayerUiState
 import com.example.player.UnifiedTrackInfo
 import com.example.player.VideoScaleMode
+
+private val CinemaSheetContainer = Color(0xF50B0B10)
+private val CinemaSheetBorder = Color(0x28FFFFFF)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -82,9 +89,11 @@ fun SubtitleManagementDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
         contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetMaxWidth = 560.dp,
     ) {
         Column(
             modifier = Modifier
@@ -97,55 +106,63 @@ fun SubtitleManagementDialog(
         ) {
             SheetHeaderRow(
                 icon = Icons.Default.Subtitles,
-                title = "Subtitles & Appearance",
-                badge = "${uiState.subtitleTracks.size} tracks",
+                title = "Subtitles",
+                badge = "${uiState.subtitleTracks.size} track${if (uiState.subtitleTracks.size == 1) "" else "s"}",
             )
 
             SheetGlassSection {
-                Text("Available Tracks", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Available Tracks",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
 
                 val anySubSelected = uiState.subtitleTracks.any { it.isSelected }
-                TrackChoiceRow(
-                    title = "Off",
-                    subtitle = "Hide captions",
-                    selected = !anySubSelected,
-                    onClick = {
-                        onSelectSubtitle(null)
-                        onDismiss()
-                    },
-                )
-
-                if (uiState.subtitleTracks.isEmpty()) {
-                    Text(
-                        text = "No embedded subtitles found. Import an .SRT, .ASS, .SSA, or .VTT file below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(vertical = 6.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TrackChoiceRow(
+                        title = "Off",
+                        subtitle = "Hide captions",
+                        selected = !anySubSelected,
+                        onClick = {
+                            onSelectSubtitle(null)
+                            onDismiss()
+                        },
                     )
-                } else {
-                    uiState.subtitleTracks.forEach { track ->
-                        val subMeta = listOfNotNull(
-                            if (track.isExternal) "External" else "Embedded",
-                            track.language,
-                        ).joinToString(" • ")
-                        TrackChoiceRow(
-                            title = track.label,
-                            subtitle = subMeta,
-                            selected = track.isSelected,
-                            onClick = {
-                                onSelectSubtitle(track)
-                                onDismiss()
-                            },
+
+                    if (uiState.subtitleTracks.isEmpty()) {
+                        Text(
+                            text = "No embedded subtitles found. Import an .SRT, .ASS, .SSA, .VTT, .SUB, or .SUP file below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                         )
+                    } else {
+                        uiState.subtitleTracks.forEach { track ->
+                            val subMeta = listOfNotNull(
+                                if (track.isExternal) "External" else "Embedded",
+                                track.language?.uppercase(),
+                                track.codec?.takeIf { it.isNotBlank() },
+                            ).joinToString(" • ")
+                            TrackChoiceRow(
+                                title = track.label,
+                                subtitle = subMeta,
+                                selected = track.isSelected,
+                                onClick = {
+                                    onSelectSubtitle(track)
+                                    onDismiss()
+                                },
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 GlassButton(
                     onClick = onImportSubtitleClick,
                     accentGlow = false,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
@@ -153,7 +170,7 @@ fun SubtitleManagementDialog(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = palette.accentBright)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Subtitle (.SRT / .ASS / .VTT)", color = palette.textPrimary)
+                    Text("Import Subtitle (.SRT / .ASS / .VTT / .SUB)", color = palette.textPrimary)
                 }
             }
 
@@ -162,6 +179,7 @@ fun SubtitleManagementDialog(
                     "Text Size • ${settings.subtitleSizeSp.toInt()}sp",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Slider(
                     value = settings.subtitleSizeSp,
@@ -174,20 +192,25 @@ fun SubtitleManagementDialog(
                     ),
                 )
 
-                Text("Color", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Caption Color",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PlayerSettingsState.SUBTITLE_COLORS.forEach { (name, argb) ->
                         val selected = settings.subtitleColorArgb == argb
                         val swatchColor = Color(argb.toInt())
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(swatchColor)
                                 .border(
                                     width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) palette.accentBright else palette.glassBorder,
+                                    color = if (selected) palette.accentBright else CinemaSheetBorder,
                                     shape = CircleShape,
                                 )
                                 .clickable {
@@ -209,14 +232,15 @@ fun SubtitleManagementDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    "Bottom Offset • ${(settings.subtitleBottomFraction * 100).toInt()}%",
+                    "Bottom Clearance • ${(settings.subtitleBottomFraction * 100).toInt()}%",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Slider(
                     value = settings.subtitleBottomFraction,
                     onValueChange = { onUpdateSubtitleStyle(settings.subtitleSizeSp, settings.subtitleColorArgb, it) },
-                    valueRange = 0.02f..0.28f,
+                    valueRange = 0.04f..0.28f,
                     colors = SliderDefaults.colors(
                         thumbColor = palette.accentBright,
                         activeTrackColor = palette.accent,
@@ -226,8 +250,13 @@ fun SubtitleManagementDialog(
             }
 
             SheetGlassSection {
-                Text("Subtitle Sync Delay", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Subtitle Sync Delay",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 if (uiState.capabilities.supportsSubtitleDelay) {
                     DelayStepControl(
                         delayMs = uiState.subtitleDelayMs,
@@ -239,32 +268,21 @@ fun SubtitleManagementDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     GlassButton(
                         onClick = onSwitchToLibVlc,
                         accentGlow = false,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text("Switch to LibVLC at Current Timestamp", color = palette.accentBright)
                     }
                 }
             }
 
-            GlassButton(
-                onClick = onDismiss,
-                accentGlow = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(
-                    "Done",
-                    color = if (palette.isDark) Color.White else palette.onAccent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            SheetDoneButton(onDismiss = onDismiss)
         }
     }
 }
@@ -284,9 +302,11 @@ fun AudioManagementDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
         contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetMaxWidth = 560.dp,
     ) {
         Column(
             modifier = Modifier
@@ -299,26 +319,42 @@ fun AudioManagementDialog(
         ) {
             SheetHeaderRow(
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
-                title = "Audio & Volume Boost",
-                badge = "${uiState.audioTracks.size.coerceAtLeast(1)} track(s)",
+                title = "Audio & Boost",
+                badge = "${uiState.audioTracks.size.coerceAtLeast(1)} track${if (uiState.audioTracks.size <= 1) "" else "s"}",
             )
 
             SheetGlassSection {
-                Text("Audio Track Selection", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Audio Tracks",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 if (uiState.audioTracks.isEmpty()) {
-                    Text("Default audio track", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    TrackChoiceRow(
+                        title = "Default audio track",
+                        subtitle = uiState.inspection?.audioTracks?.firstOrNull()?.mimeType.orEmpty(),
+                        selected = true,
+                        onClick = onDismiss,
+                    )
                 } else {
-                    uiState.audioTracks.forEach { track ->
-                        TrackChoiceRow(
-                            title = track.label,
-                            subtitle = track.codec.orEmpty(),
-                            selected = track.isSelected,
-                            onClick = {
-                                onSelectAudioTrack(track)
-                                onDismiss()
-                            },
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        uiState.audioTracks.forEach { track ->
+                            val details = listOfNotNull(
+                                track.language?.uppercase(),
+                                track.codec?.takeIf { it.isNotBlank() },
+                            ).joinToString(" • ")
+                            TrackChoiceRow(
+                                title = track.label,
+                                subtitle = details,
+                                selected = track.isSelected,
+                                onClick = {
+                                    onSelectAudioTrack(track)
+                                    onDismiss()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -328,6 +364,7 @@ fun AudioManagementDialog(
                     text = "Safe Loudness Boost (+${uiState.audioBoostPercent}%)",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = "Hardware-safe gain cap (+8 dB / 150%) prevents clipping.",
@@ -347,8 +384,13 @@ fun AudioManagementDialog(
             }
 
             SheetGlassSection {
-                Text("Audio Lip-Sync Delay", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Audio Lip-Sync Delay",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 if (uiState.capabilities.supportsAudioDelay) {
                     DelayStepControl(
                         delayMs = uiState.audioDelayMs,
@@ -360,32 +402,198 @@ fun AudioManagementDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     GlassButton(
                         onClick = onSwitchToLibVlc,
                         accentGlow = false,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text("Switch to LibVLC at Current Timestamp", color = palette.accentBright)
                     }
                 }
             }
 
-            GlassButton(
-                onClick = onDismiss,
-                accentGlow = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-            ) {
+            SheetDoneButton(onDismiss = onDismiss)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SpeedSelectionDialog(
+    currentSpeed: Float,
+    longPressSpeed: Float,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectLongPressSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetMaxWidth = 520.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SheetHeaderRow(
+                icon = Icons.Default.Speed,
+                title = "Playback Speed",
+                badge = "${formatSpeedBadge(currentSpeed)}x",
+            )
+
+            SheetGlassSection {
                 Text(
-                    "Done",
-                    color = if (palette.isDark) Color.White else palette.onAccent,
+                    "Normal Speed",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
                     fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                val coreSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    coreSpeeds.forEach { speed ->
+                        CinemaSelectablePill(
+                            label = "${formatSpeedBadge(speed)}x",
+                            selected = currentSpeed == speed,
+                            onClick = { onSelectSpeed(speed) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0.25f, 1.75f).forEach { extraSpeed ->
+                        CinemaSelectablePill(
+                            label = "${formatSpeedBadge(extraSpeed)}x",
+                            selected = currentSpeed == extraSpeed,
+                            onClick = { onSelectSpeed(extraSpeed) },
+                        )
+                    }
+                }
             }
+
+            SheetGlassSection {
+                Text(
+                    "Long-Press Hold Boost (${formatSpeedBadge(longPressSpeed)}x)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerSettingsState.ALLOWED_LONG_PRESS_SPEEDS.forEach { lpSpeed ->
+                        CinemaSelectablePill(
+                            label = "${formatSpeedBadge(lpSpeed)}x",
+                            selected = longPressSpeed == lpSpeed,
+                            onClick = { onSelectLongPressSpeed(lpSpeed) },
+                        )
+                    }
+                }
+            }
+
+            SheetDoneButton(onDismiss = onDismiss)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun EngineSelectionDialog(
+    uiState: UnifiedPlayerUiState,
+    onSelectEnginePreference: (PlaybackEnginePreference) -> Unit,
+    onSelectDecoder: (DecoderPreference) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetMaxWidth = 560.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SheetHeaderRow(
+                icon = Icons.Default.Tune,
+                title = "Playback Engine",
+                badge = uiState.activeEngine.displayName,
+            )
+
+            SheetGlassSection {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlaybackEnginePreference.entries.forEach { pref ->
+                        val selected = uiState.selectedEnginePreference == pref
+                        TrackChoiceRow(
+                            title = pref.label,
+                            subtitle = pref.subtitle,
+                            selected = selected,
+                            onClick = { onSelectEnginePreference(pref) },
+                            modifier = Modifier.testTag("player_engine_chip_${pref.name.lowercase()}"),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    "Active now: ${uiState.activeEngine.displayName} • ${uiState.decoderModeLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.emerald,
+                )
+            }
+
+            SheetGlassSection {
+                Text(
+                    "Decoder Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DecoderPreference.entries.forEach { dec ->
+                        CinemaSelectablePill(
+                            label = dec.label.removeSuffix(" decoding"),
+                            selected = uiState.decoderModeLabel.contains(dec.label.substringBefore(" "), ignoreCase = true),
+                            onClick = { onSelectDecoder(dec) },
+                        )
+                    }
+                }
+            }
+
+            SheetDoneButton(onDismiss = onDismiss)
         }
     }
 }
@@ -401,12 +609,15 @@ private fun DelayStepControl(
             text = "Current offset: ${if (delayMs >= 0) "+" else ""}$delayMs ms",
             color = palette.textPrimary,
             fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
                 onClick = { onAdjust(delayMs - 250L) },
                 accentGlow = false,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text("-250ms", color = palette.textPrimary)
@@ -414,7 +625,9 @@ private fun DelayStepControl(
             GlassButton(
                 onClick = { onAdjust(0L) },
                 accentGlow = false,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text("Reset", color = palette.accentBright)
@@ -422,7 +635,9 @@ private fun DelayStepControl(
             GlassButton(
                 onClick = { onAdjust(delayMs + 250L) },
                 accentGlow = false,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text("+250ms", color = palette.textPrimary)
@@ -437,7 +652,7 @@ fun PlayerQuickSettingsDialog(
     uiState: UnifiedPlayerUiState,
     settings: PlayerSettingsState,
     sleepRemainingMinutes: Int?,
-    onSelectEngine: (PlaybackEngineType) -> Unit,
+    onSelectEnginePreference: (PlaybackEnginePreference) -> Unit,
     onSelectDecoder: (DecoderPreference) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectLongPressSpeed: (Float) -> Unit,
@@ -447,6 +662,7 @@ fun PlayerQuickSettingsDialog(
     onSelectScaleMode: ((VideoScaleMode) -> Unit)? = null,
     onOpenSubtitles: (() -> Unit)? = null,
     onOpenAudio: (() -> Unit)? = null,
+    onEnterPip: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val palette = CinetraTheme.palette
@@ -454,9 +670,11 @@ fun PlayerQuickSettingsDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
         contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetMaxWidth = 560.dp,
     ) {
         Column(
             modifier = Modifier
@@ -480,22 +698,22 @@ fun PlayerQuickSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(
                             Brush.verticalGradient(
                                 if (palette.isDark) {
-                                    listOf(palette.accent.copy(alpha = 0.14f), Color(0x4D140A10))
+                                    listOf(palette.accent.copy(alpha = 0.16f), Color(0x55120A0E))
                                 } else {
                                     listOf(palette.accent.copy(alpha = 0.08f), Color.White.copy(alpha = 0.85f))
                                 }
                             )
                         )
-                        .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
+                        .border(1.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                        .padding(14.dp),
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("Detected Media Stream", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Stream & Format Details", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
                         Text(
                             text = insp.capabilitySummary.ifBlank { insp.containerLabel },
                             style = MaterialTheme.typography.bodySmall,
@@ -512,31 +730,61 @@ fun PlayerQuickSettingsDialog(
 
             // Engine & Decoder Section
             SheetGlassSection {
-                Text("Playback Engine", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaybackEngineType.entries.forEach { engine ->
-                        val selected = uiState.activeEngine == engine
-                        GlassChip(
-                            selected = selected,
-                            onClick = { onSelectEngine(engine) },
-                            label = engine.displayName,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Playback Engine",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Active: ${uiState.activeEngine.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.emerald,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlaybackEnginePreference.entries.forEach { pref ->
+                        CinemaSelectablePill(
+                            label = pref.label,
+                            selected = uiState.selectedEnginePreference == pref,
+                            onClick = { onSelectEnginePreference(pref) },
+                            modifier = Modifier.testTag("player_engine_chip_${pref.name.lowercase()}"),
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Decoder Mode", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
                 Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = uiState.selectedEnginePreference.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "Decoder Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     DecoderPreference.entries.forEach { dec ->
-                        GlassChip(
+                        CinemaSelectablePill(
+                            label = dec.label.removeSuffix(" decoding"),
                             selected = uiState.decoderModeLabel.contains(dec.label.substringBefore(" "), ignoreCase = true),
                             onClick = { onSelectDecoder(dec) },
-                            label = dec.label.removeSuffix(" decoding"),
                         )
                     }
                 }
@@ -546,64 +794,79 @@ fun PlayerQuickSettingsDialog(
             SheetGlassSection {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.Speed, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
-                    Text("Playback Speed (${uiState.normalSpeed}x)", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
+                    Text(
+                        "Playback Speed (${formatSpeedBadge(uiState.normalSpeed)}x)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PlayerSettingsState.ALLOWED_SPEEDS.forEach { speed ->
-                        GlassChip(
+                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                        CinemaSelectablePill(
+                            label = "${formatSpeedBadge(speed)}x",
                             selected = uiState.normalSpeed == speed,
                             onClick = { onSelectSpeed(speed) },
-                            label = "${speed}x",
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Long-Press Hold Speed (${settings.longPressSpeed}x)", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "Long-Press Hold Boost (${formatSpeedBadge(settings.longPressSpeed)}x)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.accentBright,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PlayerSettingsState.ALLOWED_LONG_PRESS_SPEEDS.forEach { lpSpeed ->
-                        GlassChip(
+                        CinemaSelectablePill(
+                            label = "${formatSpeedBadge(lpSpeed)}x",
                             selected = settings.longPressSpeed == lpSpeed,
                             onClick = { onSelectLongPressSpeed(lpSpeed) },
-                            label = "${lpSpeed}x",
                         )
                     }
                 }
             }
 
-            // Aspect Ratio & Screen Orientation + Quick Links
-            if (onSelectScaleMode != null || onToggleOrientation != null || onOpenSubtitles != null || onOpenAudio != null) {
+            // Aspect Ratio, Screen Orientation, PiP & Track Shortcuts
+            if (onSelectScaleMode != null || onToggleOrientation != null || onOpenSubtitles != null || onOpenAudio != null || onEnterPip != null) {
                 SheetGlassSection {
                     if (onSelectScaleMode != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Default.AspectRatio, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
-                            Text("Aspect Ratio (${uiState.scaleMode.label})", style = MaterialTheme.typography.titleSmall, color = palette.accentBright)
+                            Text(
+                                "Aspect Ratio (${uiState.scaleMode.label})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.accentBright,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             VideoScaleMode.entries.forEach { mode ->
-                                GlassChip(
+                                CinemaSelectablePill(
+                                    label = mode.label,
                                     selected = uiState.scaleMode == mode,
                                     onClick = { onSelectScaleMode(mode) },
-                                    label = mode.label,
                                 )
                             }
                         }
                     }
 
                     if (onToggleOrientation != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -613,30 +876,56 @@ fun PlayerQuickSettingsDialog(
                                 Icon(Icons.Default.ScreenRotation, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                                 Text("Screen Orientation", color = palette.textPrimary)
                             }
-                            TextButton(onClick = onToggleOrientation) {
+                            TextButton(
+                                onClick = onToggleOrientation,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
                                 Text(if (isLandscape) "Landscape" else "Portrait / Auto", color = palette.accentBright)
                             }
                         }
                     }
 
+                    if (onEnterPip != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.PictureInPictureAlt, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
+                                Text("Picture in Picture", color = palette.textPrimary)
+                            }
+                            TextButton(
+                                onClick = onEnterPip,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text("Open PiP", color = palette.accentBright)
+                            }
+                        }
+                    }
+
                     if (onOpenSubtitles != null && onOpenAudio != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassButton(
                                 onClick = onOpenSubtitles,
                                 accentGlow = false,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("Subtitle Options", color = palette.textPrimary)
+                                Text("Subtitles", color = palette.textPrimary)
                             }
                             GlassButton(
                                 onClick = onOpenAudio,
                                 accentGlow = false,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Text("Audio Options", color = palette.textPrimary)
+                                Text("Audio", color = palette.textPrimary)
                             }
                         }
                     }
@@ -651,38 +940,45 @@ fun PlayerQuickSettingsDialog(
                         text = if (sleepRemainingMinutes != null) "Sleep Timer (${sleepRemainingMinutes}m left)" else "Sleep Timer",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.accentBright,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf<Int?>(null, 15, 30, 45, 60).forEach { mins ->
-                        GlassChip(
+                        CinemaSelectablePill(
+                            label = mins?.let { "${it}m" } ?: "Off",
                             selected = sleepRemainingMinutes == mins,
                             onClick = { onSelectSleepMinutes(mins) },
-                            label = mins?.let { "${it}m" } ?: "Off",
                         )
                     }
                 }
             }
 
-            GlassButton(
-                onClick = onDismiss,
-                accentGlow = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(
-                    "Done",
-                    color = if (palette.isDark) Color.White else palette.onAccent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            SheetDoneButton(onDismiss = onDismiss)
         }
+    }
+}
+
+@Composable
+private fun SheetDoneButton(onDismiss: () -> Unit) {
+    val palette = CinetraTheme.palette
+    GlassButton(
+        onClick = onDismiss,
+        accentGlow = true,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
+    ) {
+        Text(
+            "Done",
+            color = if (palette.isDark) Color.White else palette.onAccent,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -701,14 +997,15 @@ private fun SheetHeaderRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(palette.accent.copy(alpha = 0.16f)),
+                    .background(palette.accent.copy(alpha = 0.20f))
+                    .border(1.dp, palette.accentBright.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(20.dp))
             }
-            Text(title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary, fontWeight = FontWeight.Bold)
         }
         StatusPill(label = badge, color = palette.accentBright)
     }
@@ -720,27 +1017,74 @@ private fun SheetGlassSection(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.verticalGradient(
                     colors = if (palette.isDark) {
                         listOf(
                             Color.White.copy(alpha = 0.08f),
                             Color.White.copy(alpha = 0.03f),
-                            Color(0x38180A12),
+                            Color(0x40160A0E),
                         )
                     } else {
                         listOf(
-                            Color.White.copy(alpha = 0.90f),
-                            Color.White.copy(alpha = 0.78f),
+                            Color.White.copy(alpha = 0.92f),
+                            Color.White.copy(alpha = 0.80f),
                         )
                     }
                 )
             )
-            .border(1.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, if (palette.isDark) CinemaSheetBorder else palette.glassBorder, RoundedCornerShape(18.dp))
             .padding(14.dp),
     ) {
         content()
+    }
+}
+
+@Composable
+private fun CinemaSelectablePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = CinetraTheme.palette
+    val bg by animateColorAsState(
+        targetValue = if (selected) palette.accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f),
+        animationSpec = tween(150),
+        label = "pill_bg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) palette.accentBright else Color.White.copy(alpha = 0.16f),
+        animationSpec = tween(150),
+        label = "pill_border",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = palette.accentBright,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            color = if (selected) Color.White else palette.textSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
 
@@ -750,30 +1094,74 @@ private fun TrackChoiceRow(
     subtitle: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = CinetraTheme.palette
+    val bg by animateColorAsState(
+        targetValue = if (selected) palette.accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.04f),
+        animationSpec = tween(150),
+        label = "track_row_bg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) palette.accentBright.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.10f),
+        animationSpec = tween(150),
+        label = "track_row_border",
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            colors = RadioButtonDefaults.colors(
-                selectedColor = palette.accentBright,
-                unselectedColor = palette.textSecondary,
-            ),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Column {
-            Text(title, color = palette.textPrimary, style = MaterialTheme.typography.bodyLarge)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = if (selected) Color.White else palette.textPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = palette.textSecondary, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = subtitle,
+                    color = palette.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (selected) palette.accent else Color.Transparent)
+                .border(1.5.dp, if (selected) palette.accentBright else Color.White.copy(alpha = 0.30f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Selected",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }
+}
+
+internal fun formatSpeedBadge(speed: Float): String = when {
+    speed == 1.0f -> "1"
+    speed == 2.0f -> "2"
+    speed == 3.0f -> "3"
+    else -> speed.toString().trimEnd('0').trimEnd('.')
 }

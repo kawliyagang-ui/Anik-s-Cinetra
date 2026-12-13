@@ -96,4 +96,55 @@ class DownloadPipelineTest {
         assertEquals("CinetraAgent/1.0", queued.userAgent)
         assertEquals(1_700_000_000_000L, queued.queuedAtMs)
     }
+
+    @Test
+    fun `resolveExtension and resolveMimeType honor magic bytes for misnamed and extensionless downloads`() {
+        val mkvHead = byteArrayOf(
+            0x1A.toByte(), 0x45, 0xDF.toByte(), 0xA3.toByte(),
+            0x42, 0x82.toByte(), 0x00, 0x00,
+            'm'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte(), 'r'.code.toByte(),
+            'o'.code.toByte(), 's'.code.toByte(), 'k'.code.toByte(), 'a'.code.toByte(),
+        )
+        // Server claimed .mp4 / video/mp4, actual payload is Matroska
+        assertEquals(
+            "mkv",
+            DownloadValidator.resolveExtension("video/mp4", "attachment; filename=\"video.mp4\"", "https://cdn.example.com/video.mp4", mkvHead),
+        )
+        assertEquals(
+            "video/x-matroska",
+            DownloadValidator.resolveMimeType("video/mp4", "attachment; filename=\"video.mp4\"", "https://cdn.example.com/video.mp4", mkvHead),
+        )
+
+        // Extensionless octet-stream carrying AVI bytes
+        val aviHead = "RIFF\u0000\u0000\u0000\u0000AVI ".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(
+            "avi",
+            DownloadValidator.resolveExtension("application/octet-stream", null, "https://cdn.example.com/stream", aviHead),
+        )
+        assertEquals(
+            "video/x-msvideo",
+            DownloadValidator.resolveMimeType("application/octet-stream", null, "https://cdn.example.com/stream", aviHead),
+        )
+        assertTrue(DownloadValidator.isPlayableVideoSignature(aviHead))
+    }
+
+    @Test
+    fun `download validator recognizes full universal container extension list`() {
+        val expected = listOf(
+            "mp4", "m4v", "mov", "mkv", "webm", "avi",
+            "ts", "m2ts", "mts", "flv", "f4v", "wmv", "asf",
+            "3gp", "3gpp", "mpeg", "mpg", "mpe", "ogv", "ogg",
+            "rm", "rmvb", "vob", "mxf", "dv",
+        )
+        for (ext in expected) {
+            assertTrue(
+                "Expected $ext to be supported",
+                DownloadValidator.isSupportedDirectMediaType(null, null, "https://cdn.example.com/file.$ext"),
+            )
+            assertEquals(
+                ext,
+                DownloadValidator.resolveExtension("application/octet-stream", null, "https://cdn.example.com/file.$ext"),
+            )
+        }
+    }
 }

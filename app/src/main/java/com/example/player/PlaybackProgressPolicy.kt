@@ -337,3 +337,59 @@ object PlaybackProgressPolicy {
         }
     }
 }
+
+/**
+ * Snapshot of playback state preserved across automatic fallback and manual engine switching.
+ */
+data class EngineSwitchSnapshot(
+    val positionMs: Long,
+    val playWhenReady: Boolean,
+    val speed: Float,
+    val isMuted: Boolean,
+    val scaleMode: VideoScaleMode,
+    val audioBoostPercent: Int,
+    val audioDelayMs: Long,
+    val subtitleDelayMs: Long,
+    val audioTrackLabel: String? = null,
+    val audioTrackLanguage: String? = null,
+    val subtitleDisabled: Boolean = false,
+    val subtitleTrackLabel: String? = null,
+    val subtitleTrackLanguage: String? = null,
+    val subtitleTrackIsExternal: Boolean = false,
+)
+
+object EngineSwitchPolicy {
+    fun capture(
+        uiState: UnifiedPlayerUiState,
+        seekState: SeekCoordinatorState,
+        playWhenReady: Boolean,
+    ): EngineSwitchSnapshot {
+        val pos = (seekState.pendingTargetMs ?: uiState.currentPositionMs).coerceAtLeast(0L)
+        val clampedPos = PlaybackProgressPolicy.clampSeekTarget(pos, uiState.durationMs)
+        val selectedAudio = uiState.audioTracks.firstOrNull { it.isSelected }
+        val selectedSub = uiState.subtitleTracks.firstOrNull { it.isSelected }
+        val subExplicitlyOff = uiState.subtitleTracks.isNotEmpty() && selectedSub == null
+        return EngineSwitchSnapshot(
+            positionMs = clampedPos,
+            playWhenReady = playWhenReady,
+            speed = uiState.normalSpeed.coerceIn(0.25f, 2.0f),
+            isMuted = uiState.isMuted,
+            scaleMode = uiState.scaleMode,
+            audioBoostPercent = uiState.audioBoostPercent.coerceIn(0, 50),
+            audioDelayMs = uiState.audioDelayMs,
+            subtitleDelayMs = uiState.subtitleDelayMs,
+            audioTrackLabel = selectedAudio?.label,
+            audioTrackLanguage = selectedAudio?.language,
+            subtitleDisabled = subExplicitlyOff,
+            subtitleTrackLabel = selectedSub?.label,
+            subtitleTrackLanguage = selectedSub?.language,
+            subtitleTrackIsExternal = selectedSub?.isExternal == true,
+        )
+    }
+
+    fun positionWithinTolerance(
+        expectedMs: Long,
+        actualMs: Long,
+        toleranceMs: Long = 2_000L,
+    ): Boolean = abs(expectedMs - actualMs) <= toleranceMs
+}

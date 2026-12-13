@@ -442,6 +442,10 @@ class MainViewModel(
     val playerSettings: StateFlow<PlayerSettingsState> = playerSettingsStore.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PlayerSettingsState())
 
+    val fileEngineMemory: StateFlow<Map<String, com.example.player.PlaybackEngineType>> =
+        playerSettingsStore.fileEngineMemory
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private val initialThemeSnapshot: AppThemeState = themePreferencesStore.readInitialSync()
     val themeState: StateFlow<AppThemeState> = themePreferencesStore.themeState
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialThemeSnapshot)
@@ -1653,6 +1657,7 @@ class MainViewModel(
                 seriesTitle = freshEp.seriesTitle,
                 seasonNumber = freshEp.seasonNumber,
                 episodeNumber = freshEp.episodeNumber,
+                knownMimeType = freshEp.mimeType.takeIf { it.isNotBlank() },
             )
         }
 
@@ -1675,6 +1680,7 @@ class MainViewModel(
             seriesTitle = freshEntity.seriesTitle,
             seasonNumber = freshEntity.seasonNumber,
             episodeNumber = freshEntity.episodeNumber,
+            knownMimeType = freshEntity.mimeType.takeIf { it.isNotBlank() },
             playlist = mappedPlaylist,
             externalSubtitles = autoSubs,
         )
@@ -1703,6 +1709,7 @@ class MainViewModel(
                 isLocalOffline = true,
                 mediaType = "local",
                 contentId = freshItem.uriString,
+                knownMimeType = freshItem.mimeType.takeIf { it.isNotBlank() },
             )
         }
         return UniversalPlaybackItem(
@@ -1715,6 +1722,7 @@ class MainViewModel(
             isLocalOffline = true,
             mediaType = "local",
             contentId = freshVideo.uriString,
+            knownMimeType = freshVideo.mimeType.takeIf { it.isNotBlank() },
             playlist = mappedPlaylist,
             externalSubtitles = autoSubs,
         )
@@ -1764,6 +1772,21 @@ class MainViewModel(
 
     fun updatePlayerEngine(pref: PlaybackEnginePreference) {
         viewModelScope.launch { playerSettingsStore.updateEngine(pref) }
+    }
+
+    fun rememberSuccessfulEngine(fileKey: String, engine: com.example.player.PlaybackEngineType) {
+        viewModelScope.launch { playerSettingsStore.rememberSuccessfulEngine(fileKey, engine) }
+    }
+
+    fun lookupRememberedEngine(item: UniversalPlaybackItem): com.example.player.PlaybackEngineType? {
+        val key = com.example.player.PlaybackProgressPolicy.buildItemProgressKey(
+            mediaType = item.mediaType,
+            playbackId = item.playbackId,
+            seriesId = item.seriesId,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber,
+        )
+        return fileEngineMemory.value[key]
     }
 
     fun updatePlayerDecoder(pref: DecoderPreference) {

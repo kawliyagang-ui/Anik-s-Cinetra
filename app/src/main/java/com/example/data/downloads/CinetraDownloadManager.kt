@@ -469,8 +469,8 @@ class CinetraDownloadManager(
                     return ProbeOutcome.Error("Unsupported file type (${contentType ?: "unknown"}). Expected a video stream.")
                 }
 
-                val ext = DownloadValidator.resolveExtension(contentType, disposition, finalUrl)
-                val mime = contentType?.substringBefore(';')?.trim()?.ifBlank { "video/$ext" } ?: "video/$ext"
+                val ext = DownloadValidator.resolveExtension(contentType, disposition, finalUrl, headBytes)
+                val mime = DownloadValidator.resolveMimeType(contentType, disposition, finalUrl, headBytes)
                 val supportsRange = acceptRanges?.contains("bytes", ignoreCase = true) == true || contentLength > 0L
 
                 ProbeOutcome.DirectMedia(
@@ -655,6 +655,21 @@ class CinetraDownloadManager(
                                     partFile.delete()
                                     throw IllegalStateException("Provider returned an HTML webpage instead of a playable video file.")
                                 }
+                                if (currentEntity.mimeType.isBlank() ||
+                                    currentEntity.mimeType.equals("application/octet-stream", ignoreCase = true) ||
+                                    currentEntity.mimeType.equals("binary/octet-stream", ignoreCase = true)
+                                ) {
+                                    val sniffedMime = DownloadValidator.resolveMimeType(
+                                        contentType = responseContentType,
+                                        contentDisposition = null,
+                                        url = currentEntity.sourceUrl,
+                                        headBytes = head,
+                                    )
+                                    if (sniffedMime.isNotBlank() && sniffedMime != currentEntity.mimeType) {
+                                        currentEntity = currentEntity.copy(mimeType = sniffedMime)
+                                        repository.upsert(currentEntity)
+                                    }
+                                }
                             }
                             raf.write(buffer, 0, read)
                             totalWritten += read
@@ -815,7 +830,7 @@ class CinetraDownloadManager(
             throw IllegalStateException("Transfer incomplete (${file.length()} / $expectedTotalBytes bytes). Tap Retry to resume.")
         }
 
-        val head = ByteArray(512)
+        val head = ByteArray(1024)
         val readCount = FileInputStream(file).use { it.read(head).coerceAtLeast(0) }
         val slice = head.copyOf(readCount)
         if (DownloadValidator.isHtmlOrTextPayload(null, slice)) {
@@ -823,13 +838,13 @@ class CinetraDownloadManager(
             throw IllegalStateException("Downloaded file contains HTML/text rather than video data.")
         }
 
+        val hasValidSignature = DownloadValidator.isPlayableVideoSignature(slice)
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val isPlayable = hasVideo.equals("yes", ignoreCase = true) ||
-                (durationMs > 0L && DownloadValidator.isPlayableVideoSignature(slice))
+            val isPlayable = hasVideo.equals("yes", ignoreCase = true) || hasValidSignature
             if (!isPlayable) {
                 file.delete()
                 throw IllegalStateException("Verification failed: downloaded file is not a playable video stream.")
@@ -838,7 +853,7 @@ class CinetraDownloadManager(
         } catch (e: IllegalStateException) {
             throw e
         } catch (e: Exception) {
-            if (!DownloadValidator.isPlayableVideoSignature(slice)) {
+            if (!hasValidSignature) {
                 file.delete()
                 throw IllegalStateException("Verification failed: ${e.localizedMessage ?: "unreadable media file"}")
             }

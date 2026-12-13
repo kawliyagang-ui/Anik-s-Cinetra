@@ -32,6 +32,21 @@ class PlayerSettingsStore(private val context: Context) {
         val PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
         val AUDIO_BOOST_PERCENT = intPreferencesKey("audio_boost_percent")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
+        val FILE_ENGINE_MEMORY = stringPreferencesKey("file_engine_memory_json")
+    }
+
+    val fileEngineMemory: Flow<Map<String, PlaybackEngineType>> =
+        context.cinetraPlayerSettingsDataStore.data.map { prefs ->
+            FileEngineMemoryPolicy.decode(prefs[Keys.FILE_ENGINE_MEMORY])
+        }
+
+    suspend fun rememberSuccessfulEngine(fileKey: String, engine: PlaybackEngineType) {
+        if (fileKey.isBlank()) return
+        context.cinetraPlayerSettingsDataStore.edit { prefs ->
+            val current = FileEngineMemoryPolicy.decode(prefs[Keys.FILE_ENGINE_MEMORY])
+            val updated = FileEngineMemoryPolicy.record(current, fileKey, engine)
+            prefs[Keys.FILE_ENGINE_MEMORY] = FileEngineMemoryPolicy.encode(updated)
+        }
     }
 
     val settings: Flow<PlayerSettingsState> = context.cinetraPlayerSettingsDataStore.data.map { prefs ->
@@ -109,5 +124,119 @@ class PlayerSettingsStore(private val context: Context) {
 
     suspend fun updateSafeAudioBoost(percent: Int) {
         context.cinetraPlayerSettingsDataStore.edit { it[Keys.AUDIO_BOOST_PERCENT] = percent.coerceIn(0, 50) }
+    }
+}
+
+/**
+ * Pure, testable bounded LRU-style memory map of per-file successful engines for Auto mode.
+ */
+object FileEngineMemoryPolicy {
+    const val MAX_ENTRIES = 200
+
+    fun record(
+        current: Map<String, PlaybackEngineType>,
+        fileKey: String,
+        engine: PlaybackEngineType,
+        maxEntries: Int = MAX_ENTRIES,
+    ): Map<String, PlaybackEngineType> {
+        if (fileKey.isBlank()) return current
+        val next = LinkedHashMap<String, PlaybackEngineType>(current.size + 1)
+        for ((k, v) in current) {
+            if (k != fileKey) next[k] = v
+        }
+        next[fileKey] = engine
+        while (next.size > maxEntries.coerceAtLeast(1)) {
+            val eldest = next.keys.firstOrNull() ?: break
+            next.remove(eldest)
+        }
+        return next
+    }
+
+    fun lookup(
+        current: Map<String, PlaybackEngineType>,
+        fileKey: String,
+    ): PlaybackEngineType? = if (fileKey.isBlank()) null else current[fileKey]
+
+    fun encode(map: Map<String, PlaybackEngineType>): String {
+        if (map.isEmpty()) return "{}"
+        val sb = StringBuilder("{")
+        var first = true
+        for ((k, v) in map) {
+            if (!first) sb.append(',')
+            first = false
+            sb.append('"').append(escapeJson(k)).append("\":\"").append(v.name).append('"')
+        }
+        sb.append('}')
+        return sb.toString()
+    }
+
+    fun decode(json: String?): Map<String, PlaybackEngineType> {
+        if (json.isNullOrBlank()) return emptyMap()
+        val trimmed = json.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return emptyMap()
+        val body = trimmed.substring(1, trimmed.length - 1).trim()
+        if (body.isEmpty()) return emptyMap()
+        return try {
+            val out = LinkedHashMap<String, PlaybackEngineType>()
+            var idx = 0
+            while (idx < body.length) {
+                while (idx < body.length && (body[idx].isWhitespace() || body[idx] == ',')) idx++
+                if (idx >= body.length) break
+                val (key, afterKey) = parseJsonString(body, idx) ?: return emptyMap()
+                idx = afterKey
+                while (idx < body.length && body[idx].isWhitespace()) idx++
+                if (idx >= body.length || body[idx] != ':') return emptyMap()
+                idx++
+                while (idx < body.length && body[idx].isWhitespace()) idx++
+                val (rawVal, afterVal) = parseJsonString(body, idx) ?: return emptyMap()
+                idx = afterVal
+                val engine = runCatching { PlaybackEngineType.valueOf(rawVal) }.getOrNull()
+                if (engine != null) out[key] = engine
+            }
+            out
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun escapeJson(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun parseJsonString(src: String, start: Int): Pair<String, Int>? {
+        if (start >= src.length || src[start] != '"') return null
+        val sb = StringBuilder()
+        var i = start + 1
+        while (i < src.length) {
+            val ch = src[i]
+            when (ch) {
+                '\\' -> {
+                    if (i + 1 >= src.length) return null
+                    when (val esc = src[i + 1]) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        else -> sb.append(esc)
+                    }
+                    i += 2
+                }
+                '"' -> return sb.toString() to (i + 1)
+                else -> {
+                    sb.append(ch)
+                    i++
+                }
+            }
+        }
+        return null
     }
 }

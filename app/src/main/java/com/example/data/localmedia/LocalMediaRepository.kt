@@ -15,6 +15,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.example.player.ExoPlayerEngineAdapter
 import com.example.player.ExternalSubtitleSpec
 import com.example.player.MediaCapabilityInspector
+import com.example.player.MediaFormatCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -28,8 +29,8 @@ class LocalMediaRepository(
     val allLocalVideos: Flow<List<LocalVideoEntity>> = dao.observeAllLocalVideos()
     val safFolders: Flow<List<LocalSafFolderEntity>> = dao.observeSafFolders()
 
-    private val videoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "ts", "m4v", "3gp", "flv", "mpg", "mpeg")
-    private val subtitleExtensions = setOf("srt", "ass", "ssa", "vtt")
+    private val videoExtensions = MediaFormatCatalog.VIDEO_EXTENSIONS
+    private val subtitleExtensions = MediaFormatCatalog.SUBTITLE_EXTENSIONS
 
     suspend fun refreshAccessibleLibrary(): Int = withContext(Dispatchers.IO) {
         val existingByUri = dao.getAllLocalVideosOnce().associateBy { it.uriString }
@@ -226,7 +227,16 @@ class LocalMediaRepository(
                 val name = child.name.orEmpty()
                 val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
                 val mime = child.type.orEmpty().lowercase(Locale.US)
-                if (mime.startsWith("video/") || ext in videoExtensions) {
+                val knownVideoByMeta = mime.startsWith("video/") || ext in videoExtensions
+                val isUnknownOrBinary = mime.isBlank() ||
+                    mime == "application/octet-stream" ||
+                    mime == "binary/octet-stream"
+                val sniffedVideo = if (!knownVideoByMeta && isUnknownOrBinary && ext !in subtitleExtensions) {
+                    sniffSafVideoSignature(child.uri)
+                } else {
+                    false
+                }
+                if (knownVideoByMeta || sniffedVideo) {
                     val entity = inspectSafFile(
                         uri = child.uri,
                         folderName = folderLabel,
@@ -234,13 +244,21 @@ class LocalMediaRepository(
                         existing = existingByUri[child.uri.toString()],
                         knownName = name,
                         knownSize = child.length(),
-                        knownMime = mime.ifBlank { "video/*" },
+                        knownMime = mime.takeIf { it.isNotBlank() && it != "application/octet-stream" && it != "binary/octet-stream" },
                     )
                     if (entity != null) out += entity
                 }
             }
         }
     }
+
+    private fun sniffSafVideoSignature(uri: Uri): Boolean = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val buf = ByteArray(1024)
+            val read = stream.read(buf).coerceAtLeast(0)
+            if (read <= 0) false else MediaFormatCatalog.isPlayableVideoSignature(buf.copyOf(read))
+        } ?: false
+    }.getOrDefault(false)
 
     private fun inspectSafFile(
         uri: Uri,
@@ -273,12 +291,15 @@ class LocalMediaRepository(
             }
         }
 
-        val mime = knownMime?.ifBlank { null }
+        val resolvedKnownMime = knownMime?.ifBlank { null }
             ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
-            ?: "video/mp4"
 
-        val inspected = MediaCapabilityInspector.inspect(context, uri)
+        val inspected = MediaCapabilityInspector.inspect(context, uri, resolvedKnownMime)
+        val mime = inspected.detectedMimeType.takeIf { it.isNotBlank() }
+            ?: resolvedKnownMime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: MediaFormatCatalog.mimeTypeForExtension(displayName?.substringAfterLast('.', "").orEmpty())
         val finalTitle = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "Local Video"
+        val finalDurationMs = inspected.durationMs.takeIf { it > 0L } ?: existing?.durationMs ?: 0L
 
         return LocalVideoEntity(
             uriString = uriStr,
@@ -288,9 +309,9 @@ class LocalMediaRepository(
             folderTreeUri = treeUriString ?: existing?.folderTreeUri,
             mimeType = mime,
             codecSummary = inspected.capabilitySummary,
-            width = inspected.width,
-            height = inspected.height,
-            durationMs = inspected.durationMs,
+            width = inspected.width.takeIf { it > 0 } ?: existing?.width ?: 0,
+            height = inspected.height.takeIf { it > 0 } ?: existing?.height ?: 0,
+            durationMs = finalDurationMs,
             sizeBytes = size.coerceAtLeast(0L),
             lastPositionMs = existing?.lastPositionMs ?: 0L,
             isFavorite = existing?.isFavorite ?: false,

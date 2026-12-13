@@ -13,12 +13,15 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * LibVLC Secondary / Universal Playback Engine Adapter.
- * Supports hardware & FFmpeg software decoding, HEVC/Main10/MKV/AVI/TS/AV1 containers,
- * AC3/E-AC3/DTS/FLAC/Opus audio, external SRT/ASS/SSA/VTT subtitles, audio/SPU sync delays,
- * playback speed (0.25x..3.0x), and safe gain boost.
+ * Supports hardware & FFmpeg software decoding, MKV/AVI/WMV/ASF/FLV/TS/M2TS/RM/RMVB/VOB/MXF/OGV/DV,
+ * HEVC/Main10/AV1/VP9/MPEG-1/2/4/DivX/Xvid/VC-1/Theora/RealVideo/MJPEG/H.263,
+ * AC3/E-AC3/DTS/TrueHD/FLAC/Opus/Vorbis/ALAC/PCM/WMA/AMR audio,
+ * embedded & external SRT/ASS/SSA/VTT/SUB/SUP subtitles, audio/SPU sync delays,
+ * playback speed (0.25x..3.0x), mute, and safe gain boost.
  */
 class LibVlcEngineAdapter(
     context: Context,
@@ -26,9 +29,10 @@ class LibVlcEngineAdapter(
 ) {
     private companion object {
         const val TAG = "CinetraLibVLC"
-        const val SEEK_SETTLE_GRACE_MS = 2_500L
+        const val SEEK_SETTLE_GRACE_MS = 2_800L
         const val SEEK_RETRY_INTERVAL_MS = 700L
         const val MAX_SEEK_RETRIES = 4
+        const val SPARSE_SEEK_SETTLE_TOLERANCE_MS = 4_500L
     }
 
     private val appContext: Context = context.applicationContext
@@ -49,6 +53,7 @@ class LibVlcEngineAdapter(
     private var seekRetryCount: Int = 0
     private var notifiedSeekUnavailableForAttempt: Boolean = false
     private var playWhenReady: Boolean = true
+    private var pausedAfterInitialSeek: Boolean = false
     private var hasStartedPlayback: Boolean = false
     private var hasEnded: Boolean = false
     private var pendingPlayOnSurfaceAttach: Boolean = false
@@ -57,6 +62,7 @@ class LibVlcEngineAdapter(
     private var currentScaleMode: VideoScaleMode = VideoScaleMode.FIT
     private var currentBoostPercent: Int = 0
     private var isDucked: Boolean = false
+    private var isMuted: Boolean = false
     private var lastAudioDelayUs: Long = 0L
     private var lastSpuDelayUs: Long = 0L
     private var lastKnownDurationMs: Long = 0L
@@ -72,6 +78,8 @@ class LibVlcEngineAdapter(
         startPositionMs: Long,
         initialSpeed: Float,
         settings: PlayerSettingsState,
+        playWhenReady: Boolean = true,
+        muted: Boolean = false,
     ) {
         releaseInternal(clearLayout = false)
         val token = ++sessionToken
@@ -79,11 +87,13 @@ class LibVlcEngineAdapter(
         sink.onPreparing(true)
         pendingSeekMs = startPositionMs.coerceAtLeast(0L)
         hasPendingSeek = pendingSeekMs > 0L
-        lastSeekRequestedAtMs = 0L
+        lastSeekRequestedAtMs = if (hasPendingSeek) System.currentTimeMillis() else 0L
         lastSeekAttemptAtMs = 0L
         seekRetryCount = 0
         notifiedSeekUnavailableForAttempt = false
-        playWhenReady = true
+        this.playWhenReady = playWhenReady
+        this.isMuted = muted
+        pausedAfterInitialSeek = false
         hasStartedPlayback = false
         hasEnded = false
         pendingPlayOnSurfaceAttach = false
@@ -101,8 +111,11 @@ class LibVlcEngineAdapter(
 
         val options = arrayListOf(
             "--audio-time-stretch",
-            "--file-caching=500",
+            "--file-caching=600",
             "--network-caching=2000",
+            "--drop-late-frames",
+            "--skip-frames",
+            "--avcodec-threads=0",
             "--sub-margin=$marginPx",
             "--freetype-fontsize=$fontSizePx",
             "--freetype-color=$colorRgbInt",
@@ -113,7 +126,11 @@ class LibVlcEngineAdapter(
         } catch (t: Throwable) {
             Log.e(TAG, "LibVLC init failed", t)
             sink.onPreparing(false)
-            sink.onEngineError(-1, "Failed to initialize LibVLC native engine: ${t.localizedMessage ?: "unknown"}")
+            sink.onEngineError(
+                -1,
+                "Failed to initialize LibVLC native engine: ${t.localizedMessage ?: "unknown"}",
+                FallbackReason.DECODER_INIT_ERROR,
+            )
             return
         }
         libVlc = vlc
@@ -124,7 +141,11 @@ class LibVlcEngineAdapter(
         val media = createMediaForUri(vlc, item.uri) ?: run {
             releaseInternal(clearLayout = false)
             sink.onPreparing(false)
-            sink.onEngineError(-2, "LibVLC could not open URI: ${item.uri}")
+            sink.onEngineError(
+                -2,
+                "LibVLC could not open URI: ${item.uri}",
+                FallbackReason.UNSUPPORTED_FORMAT,
+            )
             return
         }
 
@@ -161,17 +182,14 @@ class LibVlcEngineAdapter(
                     hasEnded = false
                     sink.onPreparing(false)
                     sink.onBuffering(false)
-                    if (!playWhenReady) {
-                        runCatching { if (player.isPlaying) player.pause() }
-                        sink.onIsPlayingChanged(false)
-                        return@setEventListener
-                    }
-                    sink.onIsPlayingChanged(true)
                     val len = runCatching { player.length }.getOrDefault(0L)
                     if (len > 0L) lastKnownDurationMs = len
-                    if (hasPendingSeek && pendingSeekMs >= 0L) {
+
+                    // Apply pending seek BEFORE pausing if user switched engines while paused
+                    if (hasPendingSeek && pendingSeekMs > 0L) {
                         attemptApplyPendingSeek(player, usePositionFallback = false)
                     }
+
                     runCatching {
                         player.rate = currentSpeed
                         applyEffectiveVolume(player)
@@ -179,12 +197,20 @@ class LibVlcEngineAdapter(
                         if (lastSpuDelayUs != 0L) player.spuDelay = lastSpuDelayUs
                     }
                     publishTracks(player)
+
+                    if (!this.playWhenReady) {
+                        pausedAfterInitialSeek = true
+                        runCatching { if (player.isPlaying) player.pause() }
+                        sink.onIsPlayingChanged(false)
+                    } else {
+                        sink.onIsPlayingChanged(true)
+                    }
                 }
 
                 MediaPlayer.Event.SeekableChanged -> {
                     val seekable = runCatching { player.isSeekable }.getOrDefault(false)
                     sink.onSeekabilityChanged(seekable)
-                    if (seekable && hasPendingSeek) {
+                    if (seekable && hasPendingSeek && hasStartedPlayback) {
                         attemptApplyPendingSeek(player, usePositionFallback = false)
                     }
                 }
@@ -200,7 +226,12 @@ class LibVlcEngineAdapter(
                     lastKnownDurationMs = dur
                     val now = System.currentTimeMillis()
                     if (hasPendingSeek) {
-                        val arrived = kotlin.math.abs(rawTime - pendingSeekMs) <= PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
+                        val effectiveTol = if (seekRetryCount >= 2) {
+                            SPARSE_SEEK_SETTLE_TOLERANCE_MS
+                        } else {
+                            PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
+                        }
+                        val arrived = abs(rawTime - pendingSeekMs) <= effectiveTol
                         if (arrived) {
                             hasPendingSeek = false
                             seekRetryCount = 0
@@ -210,14 +241,14 @@ class LibVlcEngineAdapter(
                             val seekable = runCatching { player.isSeekable }.getOrDefault(false)
                             if (seekable && (now - lastSeekAttemptAtMs) >= SEEK_RETRY_INTERVAL_MS && seekRetryCount < MAX_SEEK_RETRIES) {
                                 attemptApplyPendingSeek(player, usePositionFallback = seekRetryCount >= 1)
-                            } else if (!seekable && hasStartedPlayback && (now - lastSeekRequestedAtMs) > 1_500L && !notifiedSeekUnavailableForAttempt && pendingSeekMs > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                            } else if (!seekable && hasStartedPlayback && (now - lastSeekRequestedAtMs) > 1_800L && !notifiedSeekUnavailableForAttempt && pendingSeekMs > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
                                 notifiedSeekUnavailableForAttempt = true
                                 sink.onSeekabilityChanged(false)
                                 sink.onSeekUnavailable("This video file cannot be seeked in LibVLC.")
                                 hasPendingSeek = false
                                 lastKnownPositionMs = rawTime
                                 sink.onPositionUpdated(rawTime, dur)
-                            } else if ((now - lastSeekRequestedAtMs) >= PlaybackProgressPolicy.SEEK_SETTLE_TIMEOUT_MS + 1_000L && seekRetryCount >= MAX_SEEK_RETRIES) {
+                            } else if ((now - lastSeekRequestedAtMs) >= PlaybackProgressPolicy.SEEK_SETTLE_TIMEOUT_MS + 1_200L && seekRetryCount >= MAX_SEEK_RETRIES) {
                                 hasPendingSeek = false
                                 if (rawTime > 1_000L || pendingSeekMs <= PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
                                     lastKnownPositionMs = rawTime
@@ -227,7 +258,7 @@ class LibVlcEngineAdapter(
                         }
                     } else {
                         val settlingSeek = (now - lastSeekRequestedAtMs) < SEEK_SETTLE_GRACE_MS &&
-                            kotlin.math.abs(rawTime - pendingSeekMs) > PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
+                            abs(rawTime - pendingSeekMs) > PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
                         if (!settlingSeek) {
                             lastKnownPositionMs = rawTime
                             sink.onPositionUpdated(rawTime, dur)
@@ -281,6 +312,7 @@ class LibVlcEngineAdapter(
                     sink.onEngineError(
                         -3,
                         "LibVLC could not decode ${item.title} (${decoderPreference.label}).",
+                        FallbackReason.DECODER_INIT_ERROR,
                     )
                 }
             }
@@ -291,11 +323,13 @@ class LibVlcEngineAdapter(
 
         // Never start playback before VLCVideoLayout is attached to a window;
         // otherwise LibVLC opens without a surface (black screen with audio).
+        // When playWhenReady=false, we still need a brief start+seek+pause so the frame renders cleanly.
+        val shouldPrimeStart = playWhenReady || hasPendingSeek
         val layout = attachedLayout
         if (layout != null && layout.isAttachedToWindow) {
-            attachViewsAndStartIfReady(player, layout, startPlayback = playWhenReady)
+            attachViewsAndStartIfReady(player, layout, startPlayback = shouldPrimeStart)
         } else {
-            pendingPlayOnSurfaceAttach = playWhenReady
+            pendingPlayOnSurfaceAttach = shouldPrimeStart
         }
     }
 
@@ -443,14 +477,18 @@ class LibVlcEngineAdapter(
             player.attachViews(layout, null, true, true)
             viewsAttachedToPlayer = true
             applyScaleToPlayer(player, currentScaleMode)
-            if (startPlayback && playWhenReady) {
+            if (startPlayback && (playWhenReady || (hasPendingSeek && !pausedAfterInitialSeek))) {
                 pendingPlayOnSurfaceAttach = false
                 player.play()
             }
         }.onFailure { t ->
             Log.e(TAG, "Failed attaching VLCVideoLayout", t)
             sink.onPreparing(false)
-            sink.onEngineError(-5, "LibVLC surface attach failed: ${t.localizedMessage ?: "unknown"}")
+            sink.onEngineError(
+                -5,
+                "LibVLC surface attach failed: ${t.localizedMessage ?: "unknown"}",
+                FallbackReason.ENGINE_ERROR,
+            )
         }
     }
 
@@ -472,6 +510,8 @@ class LibVlcEngineAdapter(
             VideoScaleMode.STRETCH -> MediaPlayer.ScaleType.SURFACE_FILL
         }
     }
+
+    fun hasVideoTrack(): Boolean = runCatching { mediaPlayer?.videoTracksCount ?: 0 }.getOrDefault(0) > 0
 
     fun play() {
         playWhenReady = true
@@ -548,8 +588,6 @@ class LibVlcEngineAdapter(
         if (seekable) {
             attemptApplyPendingSeek(player, usePositionFallback = false)
         } else {
-            // Keep pending seek in case SeekableChanged arrives shortly after Playing;
-            // TimeChanged will notify honestly if it remains non-seekable.
             Log.d(TAG, "LibVLC not yet seekable for target=$target ms; holding as pending seek")
         }
     }
@@ -568,7 +606,7 @@ class LibVlcEngineAdapter(
         val now = System.currentTimeMillis()
         if ((now - lastSeekRequestedAtMs) < SEEK_SETTLE_GRACE_MS) {
             val live = runCatching { mediaPlayer?.time }.getOrNull()?.takeIf { it >= 0L }
-            if (live != null && kotlin.math.abs(live - pendingSeekMs) <= PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS) {
+            if (live != null && abs(live - pendingSeekMs) <= PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS) {
                 lastKnownPositionMs = live
             }
             return lastKnownPositionMs.coerceAtLeast(0L)
@@ -626,6 +664,11 @@ class LibVlcEngineAdapter(
         mediaPlayer?.let(::applyEffectiveVolume)
     }
 
+    fun setMuted(muted: Boolean) {
+        isMuted = muted
+        mediaPlayer?.let(::applyEffectiveVolume)
+    }
+
     fun setSafeBoost(percent: Int) {
         currentBoostPercent = percent.coerceIn(0, 50)
         mediaPlayer?.let(::applyEffectiveVolume)
@@ -633,8 +676,32 @@ class LibVlcEngineAdapter(
 
     private fun applyEffectiveVolume(player: MediaPlayer) {
         // LibVLC volume supports >100 cleanly up to 150% max safe software gain
-        val vol = if (isDucked) 25 else (100 + currentBoostPercent).coerceIn(0, 150)
+        val vol = when {
+            isMuted -> 0
+            isDucked -> 25
+            else -> (100 + currentBoostPercent).coerceIn(0, 150)
+        }
         runCatching { player.volume = vol }
+    }
+
+    private fun extractLanguageHint(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        val bracketMatch = Regex("""\[([A-Za-z]{2,3})]""").find(name)
+        if (bracketMatch != null) return bracketMatch.groupValues[1].uppercase(Locale.US)
+        val parenMatch = Regex("""\(([A-Za-z]{2,3})\)""").find(name)
+        if (parenMatch != null) return parenMatch.groupValues[1].uppercase(Locale.US)
+        val lower = name.lowercase(Locale.US)
+        return when {
+            "english" in lower -> "ENG"
+            "hindi" in lower -> "HIN"
+            "japanese" in lower -> "JPN"
+            "spanish" in lower -> "SPA"
+            "french" in lower -> "FRA"
+            "german" in lower -> "DEU"
+            "korean" in lower -> "KOR"
+            "bengali" in lower -> "BEN"
+            else -> null
+        }
     }
 
     private fun publishTracks(player: MediaPlayer) {
@@ -649,6 +716,7 @@ class LibVlcEngineAdapter(
                     id = "vlc_a_${desc.id}",
                     index = desc.id,
                     label = desc.name ?: "Audio Track ${desc.id}",
+                    language = extractLanguageHint(desc.name),
                     isSelected = desc.id == currentAudioId,
                 )
             }
@@ -660,6 +728,7 @@ class LibVlcEngineAdapter(
                     id = "vlc_s_${desc.id}",
                     index = desc.id,
                     label = desc.name ?: "Subtitle ${desc.id}",
+                    language = extractLanguageHint(desc.name),
                     isSelected = desc.id == currentSpuId,
                 )
             }

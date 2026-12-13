@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cinetra.shared.theme.CinetraTheme
+import com.example.player.PlaybackProgressPolicy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -114,9 +115,10 @@ fun PlayerGesturesOverlay(
 
     var hudText by remember { mutableStateOf<String?>(null) }
     var hudSecondaryText by remember { mutableStateOf<String?>(null) }
+    var hudMetaText by remember { mutableStateOf<String?>(null) }
     var hudIconKind by remember { mutableStateOf<ActiveGestureKind>(ActiveGestureKind.NONE) }
     var hudFraction by remember { mutableFloatStateOf(-1f) }
-    var doubleTapBurst by remember { mutableStateOf<Pair<Boolean, Long>?>(null) } // isForward, timestamp
+    var doubleTapBurst by remember { mutableStateOf<Triple<Boolean, Long, Long>?>(null) } // isForward, totalDeltaMs, timestamp
 
     var brightnessTracker by remember { mutableFloatStateOf(initialBrightness.coerceIn(0.05f, 1f)) }
 
@@ -126,12 +128,13 @@ fun PlayerGesturesOverlay(
             delay(1100L)
             hudText = null
             hudSecondaryText = null
+            hudMetaText = null
             hudFraction = -1f
         }
     }
     LaunchedEffect(doubleTapBurst) {
         if (doubleTapBurst != null) {
-            delay(750L)
+            delay(850L)
             doubleTapBurst = null
         }
     }
@@ -182,28 +185,33 @@ fun PlayerGesturesOverlay(
 
                     var multiTouchAborted = false
                     var movedBeyondSlop = false
+                    var gestureCancelled = false
 
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val activePointers = event.changes.count { it.pressed }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val activePointers = event.changes.count { it.pressed }
 
-                        if (activePointers > 1) {
-                            // Multiple touches: abort long-press & prevent accidental speed toggles
-                            multiTouchAborted = true
-                            lpJob?.cancel()
-                            if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
-                                onLongPressEndState()
-                                gestureKind = ActiveGestureKind.NONE
+                            if (activePointers > 1) {
+                                // Multiple touches: abort long-press & prevent accidental speed toggles
+                                multiTouchAborted = true
+                                lpJob?.cancel()
+                                if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                                    onLongPressEndState()
+                                    gestureKind = ActiveGestureKind.NONE
+                                }
                             }
-                        }
 
-                        val primary = event.changes.firstOrNull { it.id == firstDown.id } ?: event.changes.firstOrNull()
-                        if (primary != null) {
+                            val primary = event.changes.firstOrNull { it.id == firstDown.id }
+                            if (primary == null) {
+                                // Pointer vanished without clean UP -> treat as cancelled
+                                gestureCancelled = true
+                                break
+                            }
                             lastEventUptime = primary.uptimeMillis
-                        }
-                        if (primary == null || !primary.pressed) {
-                            break
-                        }
+                            if (!primary.pressed) {
+                                break
+                            }
 
                         // Yield cleanly if a child control (timeline slider / button) consumed this touch
                         if (primary.isConsumed || scrubbingState) {
@@ -257,6 +265,11 @@ fun PlayerGesturesOverlay(
                                 hudIconKind = ActiveGestureKind.HORIZONTAL_SEEK
                                 hudText = formatDurationMs(targetSeekMs)
                                 hudSecondaryText = "$sign${abs(deltaMs) / 1000L}s"
+                                hudMetaText = if (durState > 0L) {
+                                    PlaybackProgressPolicy.formatScrubPreview(targetSeekMs, durState)
+                                } else {
+                                    null
+                                }
                                 hudFraction = if (durState > 0L) targetSeekMs.toFloat() / durState.toFloat() else -1f
                             }
 
@@ -268,6 +281,7 @@ fun PlayerGesturesOverlay(
                                 hudIconKind = ActiveGestureKind.BRIGHTNESS
                                 hudText = "${(brightnessTracker * 100).toInt()}%"
                                 hudSecondaryText = "Brightness"
+                                hudMetaText = null
                                 hudFraction = brightnessTracker
                             }
 
@@ -279,6 +293,7 @@ fun PlayerGesturesOverlay(
                                 hudIconKind = ActiveGestureKind.VOLUME
                                 hudText = "${(actual * 100).toInt()}%"
                                 hudSecondaryText = "Volume"
+                                hudMetaText = null
                                 hudFraction = actual
                             }
 
@@ -288,6 +303,14 @@ fun PlayerGesturesOverlay(
 
                             ActiveGestureKind.NONE -> Unit
                         }
+                        }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        gestureCancelled = true
+                        lpJob?.cancel()
+                        if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                            onLongPressEndState()
+                        }
+                        throw ce
                     }
 
                     // Pointer UP / CANCEL: ALWAYS terminate temporary 2x cleanly
@@ -297,12 +320,12 @@ fun PlayerGesturesOverlay(
                     } else if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
                         onLongPressEndState()
                         onAnyInteractionState()
-                    } else if (gestureKind == ActiveGestureKind.HORIZONTAL_SEEK && !multiTouchAborted) {
+                    } else if (gestureKind == ActiveGestureKind.HORIZONTAL_SEEK && !multiTouchAborted && !gestureCancelled) {
                         onSwipeSeekCommitState(targetSeekMs)
                         onAnyInteractionState()
                     } else if (gestureKind == ActiveGestureKind.BRIGHTNESS || gestureKind == ActiveGestureKind.VOLUME) {
                         onAnyInteractionState()
-                    } else if (!modalState && !movedBeyondSlop && !multiTouchAborted && gestureKind == ActiveGestureKind.NONE) {
+                    } else if (!modalState && !movedBeyondSlop && !multiTouchAborted && !gestureCancelled && gestureKind == ActiveGestureKind.NONE) {
                         val upTime = lastEventUptime
                         val tapElapsed = upTime - downTime
                         if (tapElapsed < 320L) {
@@ -317,7 +340,13 @@ fun PlayerGesturesOverlay(
                                     val delta = if (tapRight) 10_000L else -10_000L
                                     onDoubleTapSeekState(delta)
                                     onAnyInteractionState()
-                                    doubleTapBurst = tapRight to upTime
+                                    val prev = doubleTapBurst
+                                    val totalDelta = if (prev != null && prev.first == tapRight && (upTime - prev.third) < 900L) {
+                                        prev.second + delta
+                                    } else {
+                                        delta
+                                    }
+                                    doubleTapBurst = Triple(tapRight, totalDelta, upTime)
                                 } else {
                                     lastTapMs = upTime
                                     lastTapWasRight = tapRight
@@ -390,7 +419,7 @@ fun PlayerGesturesOverlay(
                     )
                 }
                 Text(
-                    text = "${lpSpeedState}x SPEED",
+                    text = "${formatSpeedBadge(lpSpeedState)}x SPEED",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
@@ -409,7 +438,7 @@ fun PlayerGesturesOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .width(196.dp)
+                    .width(if (hudMetaText != null) 256.dp else 196.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xD90E0E12))
                     .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
@@ -444,6 +473,14 @@ fun PlayerGesturesOverlay(
                         fontWeight = FontWeight.Bold,
                     )
                 }
+                hudMetaText?.let { meta ->
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = hudAccent,
+                        maxLines = 1,
+                    )
+                }
                 if (hudFraction in 0f..1f) {
                     Box(
                         modifier = Modifier
@@ -468,36 +505,53 @@ fun PlayerGesturesOverlay(
             }
         }
 
-        // Sleek Double-Tap +/- 10s Feedback Pill
+        // Stylish Double-Tap Side Seek Indicator with accumulated seconds skipped
         AnimatedVisibility(
             visible = doubleTapBurst != null,
-            enter = fadeIn(tween(100)) + scaleIn(initialScale = 0.85f, animationSpec = tween(120)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.86f, animationSpec = tween(140)),
+            exit = fadeOut(tween(190)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
             modifier = Modifier
                 .align(if (doubleTapBurst?.first == true) Alignment.CenterEnd else Alignment.CenterStart)
-                .padding(horizontal = 36.dp),
+                .padding(horizontal = 32.dp),
         ) {
             val isForward = doubleTapBurst?.first == true
+            val totalSeconds = abs(doubleTapBurst?.second ?: 10_000L) / 1000L
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xCC0E0E12))
-                    .border(1.dp, hudAccent.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.28f),
+                                Color(0xD60C0C11),
+                            )
+                        )
+                    )
+                    .border(1.dp, hudAccent.copy(alpha = 0.55f), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 22.dp, vertical = 14.dp)
+                    .testTag(if (isForward) "double_tap_forward_hud" else "double_tap_rewind_hud"),
             ) {
-                Icon(
-                    imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
-                    contentDescription = null,
-                    tint = hudAccent,
-                    modifier = Modifier.size(26.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
+                        contentDescription = if (isForward) "Skipped forward $totalSeconds seconds" else "Skipped back $totalSeconds seconds",
+                        tint = hudAccent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Text(
-                    text = if (isForward) "+10 sec" else "-10 sec",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = if (isForward) "+${totalSeconds}s" else "−${totalSeconds}s",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                     color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }
