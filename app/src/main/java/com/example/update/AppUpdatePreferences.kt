@@ -56,11 +56,28 @@ object AppUpdatePolicy {
     }
 }
 
+data class CachedReleaseMetadata(
+    val versionName: String,
+    val tagName: String,
+    val apkDownloadUrl: String,
+    val releaseNotes: String,
+    val apkSize: Long,
+    val source: String,
+    val cachedAtMs: Long,
+)
+
 object AppUpdatePreferences {
     private const val PREFS_NAME = "cinetra_app_updates"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_DISMISSED_VERSION = "dismissed_version"
     private const val KEY_DISMISSED_DATE = "dismissed_date"
+    private const val KEY_CACHED_VERSION = "cached_latest_version"
+    private const val KEY_CACHED_TAG = "cached_latest_tag"
+    private const val KEY_CACHED_APK_URL = "cached_latest_apk_url"
+    private const val KEY_CACHED_NOTES = "cached_latest_notes"
+    private const val KEY_CACHED_APK_SIZE = "cached_latest_apk_size"
+    private const val KEY_CACHED_SOURCE = "cached_latest_source"
+    private const val KEY_CACHED_AT_MS = "cached_latest_at_ms"
 
     private fun prefs(context: Context): SharedPreferences {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -72,6 +89,43 @@ object AppUpdatePreferences {
 
     fun setLastCheckTime(context: Context, timeMs: Long) {
         prefs(context).edit().putLong(KEY_LAST_CHECK_MS, timeMs).apply()
+    }
+
+    fun saveLastKnownRelease(
+        context: Context,
+        release: GithubReleaseInfo,
+        checkedAtMs: Long = System.currentTimeMillis(),
+    ) {
+        if (!GithubUpdater.isValidVersion(release.versionName)) return
+        if (!GithubUpdater.isSafeMainApkUrl(release.apkDownloadUrl)) return
+        prefs(context).edit()
+            .putLong(KEY_LAST_CHECK_MS, checkedAtMs)
+            .putString(KEY_CACHED_VERSION, GithubUpdater.normalizeVersion(release.versionName))
+            .putString(KEY_CACHED_TAG, release.tagName)
+            .putString(KEY_CACHED_APK_URL, release.apkDownloadUrl)
+            .putString(KEY_CACHED_NOTES, release.releaseNotes)
+            .putLong(KEY_CACHED_APK_SIZE, release.apkSize.coerceAtLeast(0L))
+            .putString(KEY_CACHED_SOURCE, release.source.name)
+            .putLong(KEY_CACHED_AT_MS, checkedAtMs)
+            .apply()
+    }
+
+    fun getLastKnownRelease(context: Context): CachedReleaseMetadata? {
+        val sp = prefs(context)
+        val version = sp.getString(KEY_CACHED_VERSION, "").orEmpty()
+        val url = sp.getString(KEY_CACHED_APK_URL, "").orEmpty()
+        if (!GithubUpdater.isValidVersion(version) || !GithubUpdater.isSafeMainApkUrl(url)) {
+            return null
+        }
+        return CachedReleaseMetadata(
+            versionName = version,
+            tagName = sp.getString(KEY_CACHED_TAG, "v$version").orEmpty(),
+            apkDownloadUrl = url,
+            releaseNotes = sp.getString(KEY_CACHED_NOTES, "").orEmpty(),
+            apkSize = sp.getLong(KEY_CACHED_APK_SIZE, 0L),
+            source = sp.getString(KEY_CACHED_SOURCE, "").orEmpty(),
+            cachedAtMs = sp.getLong(KEY_CACHED_AT_MS, 0L),
+        )
     }
 
     fun isThrottled(

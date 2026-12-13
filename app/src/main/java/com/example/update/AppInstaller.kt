@@ -65,6 +65,15 @@ object AppInstaller {
         }
     }
 
+    fun openReleasesPage(context: Context, url: String = GithubUpdater.RELEASES_PAGE_URL) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         downloadUrl: String,
@@ -82,12 +91,16 @@ object AppInstaller {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
+                setRequestProperty(
+                    GithubUpdater.HEADER_USER_AGENT,
+                    GithubUpdater.buildUserAgent(com.example.BuildConfig.VERSION_NAME),
+                )
                 connect()
             }
 
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Server returned HTTP $responseCode"))
+                return@withContext Result.failure(IllegalStateException("Download server returned HTTP $responseCode"))
             }
 
             val contentLength = connection.contentLengthLong.let { if (it > 0L) it else expectedSize }

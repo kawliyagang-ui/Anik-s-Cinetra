@@ -18,8 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
@@ -27,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -182,21 +186,36 @@ fun AppUpdateDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            LinearProgressIndicator(
-                                progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
-                                color = palette.accent,
-                                trackColor = palette.trackBackground,
-                            )
+                            if (downloadState.totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = palette.accent,
+                                    trackColor = palette.trackBackground,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = palette.accent,
+                                    trackColor = palette.trackBackground,
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Downloading ${downloadState.progressPercent}%",
+                                    text = if (downloadState.totalBytes > 0L) {
+                                        "Downloading ${downloadState.progressPercent}%"
+                                    } else {
+                                        "Downloading..."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.textPrimary,
                                     fontWeight = FontWeight.Medium,
@@ -322,6 +341,128 @@ fun AppUpdateDialog(
                             Text("Later", color = palette.textSecondary)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppUpdateCheckErrorDialog(
+    message: String,
+    onRetry: () -> Unit,
+    onOpenDownloadPage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (palette.isDark) {
+                            listOf(Color(0xF51D1018), Color(0xF80F090E))
+                        } else {
+                            listOf(Color.White.copy(alpha = 0.97f), Color.White.copy(alpha = 0.92f))
+                        }
+                    )
+                )
+                .border(1.dp, palette.glassBorderAccent, RoundedCornerShape(24.dp))
+                .padding(22.dp)
+                .testTag("app_update_error_dialog"),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(palette.roseError.copy(alpha = 0.14f))
+                        .border(1.5.dp, palette.roseError.copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = "Update check unavailable",
+                        tint = palette.roseError,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+
+                Text(
+                    text = "Update Check Unavailable",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.Center,
+                )
+
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("app_update_error_message"),
+                )
+
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_update_check_retry_button"),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Retry", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onOpenDownloadPage,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("app_update_open_download_page_button"),
+                ) {
+                    Icon(
+                        Icons.Default.OpenInBrowser,
+                        contentDescription = null,
+                        tint = palette.accentBright,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "Open Download Page",
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accentBright,
+                    )
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("app_update_error_close_button"),
+                ) {
+                    Text("Close", color = palette.textSecondary)
                 }
             }
         }

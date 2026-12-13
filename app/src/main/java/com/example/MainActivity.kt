@@ -111,11 +111,13 @@ import com.example.notifications.ReleaseNotificationHelper
 import com.example.player.PlayerSettingsStore
 import com.example.player.UniversalPlaybackItem
 import com.example.update.AppInstaller
+import com.example.update.AppUpdateCheckErrorDialog
 import com.example.update.AppUpdateDialog
 import com.example.update.AppUpdatePolicy
 import com.example.update.AppUpdatePreferences
 import com.example.update.GithubReleaseInfo
 import com.example.update.GithubUpdater
+import com.example.update.UpdateCheckException
 import com.example.update.UpdateDownloadState
 import kotlinx.coroutines.Job
 import com.example.ui.player.CinetraUniversalPlayerScreen
@@ -416,6 +418,7 @@ private fun CinetraMainShell(
     }
 
     var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var updateCheckErrorMessage by remember { mutableStateOf<String?>(null) }
     var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
     var isCheckingForUpdates by remember { mutableStateOf(false) }
     var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
@@ -442,10 +445,17 @@ private fun CinetraMainShell(
             if (shouldRun) {
                 scope.launch {
                     isCheckingForUpdates = true
+                    if (manual) {
+                        updateCheckErrorMessage = null
+                    }
                     try {
-                        val result = GithubUpdater.fetchLatestRelease()
+                        val result = GithubUpdater.fetchLatestRelease(appVersion = BuildConfig.VERSION_NAME)
                         result.onSuccess { release ->
-                            AppUpdatePreferences.setLastCheckTime(context, System.currentTimeMillis())
+                            AppUpdatePreferences.saveLastKnownRelease(
+                                context = context,
+                                release = release,
+                                checkedAtMs = System.currentTimeMillis(),
+                            )
                             val today = java.time.LocalDate.now().toString()
                             val shouldOffer = AppUpdatePolicy.shouldOfferUpdate(
                                 remoteVersion = release.versionName,
@@ -454,23 +464,20 @@ private fun CinetraMainShell(
                                 dismissedDate = AppUpdatePreferences.getDismissedDate(context),
                                 todayDate = today,
                                 manualCheck = manual,
+                                installedVersionCode = BuildConfig.VERSION_CODE,
                             )
                             if (shouldOffer) {
+                                updateCheckErrorMessage = null
                                 updateDownloadState = UpdateDownloadState.Idle
                                 needsInstallPermission = !AppInstaller.canInstallPackages(context)
                                 availableUpdate = release
                             } else if (manual) {
-                                if (GithubUpdater.isNewerVersion(release.versionName, BuildConfig.VERSION_NAME)) {
-                                    updateDownloadState = UpdateDownloadState.Idle
-                                    needsInstallPermission = !AppInstaller.canInstallPackages(context)
-                                    availableUpdate = release
-                                } else {
-                                    viewModel.showMessage("You're up to date (v${BuildConfig.VERSION_NAME})")
-                                }
+                                viewModel.showMessage("You're up to date (v${BuildConfig.VERSION_NAME})")
                             }
                         }.onFailure { err ->
                             if (manual) {
-                                viewModel.showMessage("Update check failed: ${err.message ?: "Network error"}")
+                                updateCheckErrorMessage = (err as? UpdateCheckException)?.userMessage
+                                    ?: "Unable to check for updates right now. Please try again or open the download page directly."
                             }
                         }
                     } finally {
@@ -1174,6 +1181,22 @@ private fun CinetraMainShell(
                 updateDownloadState = UpdateDownloadState.Idle
                 availableUpdate = null
             },
+        )
+    }
+
+    val checkErrMsg = updateCheckErrorMessage
+    if (checkErrMsg != null && !showFirstLaunchDialog && pendingUpdate == null) {
+        AppUpdateCheckErrorDialog(
+            message = checkErrMsg,
+            onRetry = {
+                updateCheckErrorMessage = null
+                checkForAppUpdate(true)
+            },
+            onOpenDownloadPage = {
+                updateCheckErrorMessage = null
+                AppInstaller.openReleasesPage(context)
+            },
+            onDismiss = { updateCheckErrorMessage = null },
         )
     }
 }
