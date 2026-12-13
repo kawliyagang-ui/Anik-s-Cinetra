@@ -1,4 +1,4 @@
-name: Publish Cinetra v1.6.3 release
+name: Publish Cinetra v1.6.4 release
 
 on:
   workflow_dispatch:
@@ -29,19 +29,17 @@ jobs:
           ./gradlew :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk cinetra-main-debug.apk
           ls -lh cinetra-main-debug.apk
-      - name: Publish release v1.6.3
+      - name: Publish release v1.6.4
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6.3
-          name: Cinetra v1.6.3
+          tag_name: v1.6.4
+          name: Cinetra v1.6.4
           body: |
-            Cinetra v1.6.3 is now available.
+            Cinetra v1.6.4 is now available.
 
             What's new in this update:
-            - Universal-format downloaded/local player: play MP4, MKV, WebM, AVI, TS, WMV, FLV, RM, VOB and more, with Media3 + LibVLC auto fallback.
-            - Reliable seek, skip and resume in the downloaded/local player.
-            - Modern, stylish player interface.
-            - Manual Auto / Media3 / LibVLC engine switch.
+            - Fixed the in-app update check failing with HTTP 403 and no popup, with GitHub API fallback to the releases/latest redirect and atom feed.
+            - Universal-format player and modern UI from v1.6.3 included.
 
             Download cinetra-main-debug.apk below to install the update.
           files: |
