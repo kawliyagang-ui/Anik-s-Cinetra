@@ -46,9 +46,11 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +101,8 @@ fun SettingsScreen(
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenTerms: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    isCheckingForUpdates: Boolean = false,
 ) {
     val context = LocalContext.current
     val palette = CinetraTheme.palette
@@ -720,10 +724,10 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // New Release Alerts Toggle (TMDB latest_releases FCM topic)
+                    // New Release Alerts Toggle (periodic on-device check + FCM push topic when available)
                     SettingsInlineToggle(
                         label = "New Release Alerts",
-                        description = "Automatic push alerts when new latest releases arrive",
+                        description = "Checks Latest Releases every ~6 hours in the background & supports push alerts",
                         checked = notificationPrefs.notifyNewReleaseAlerts,
                         onCheckedChange = { viewModel.updateNewReleaseAlerts(it) },
                         testTag = "toggle_new_release_alerts",
@@ -1010,6 +1014,70 @@ fun SettingsScreen(
                             onClick = onOpenSecurity,
                             testTag = "settings_security_btn",
                         )
+                    }
+                }
+
+                // Check for Updates Row
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = "Check for updates",
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "App Updates",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = if (isCheckingForUpdates) "Checking GitHub Releases..." else "Current: $versionString",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        val ctaColor = if (palette.isDark) Color.White else palette.onAccent
+                        GlassButton(
+                            onClick = { if (!isCheckingForUpdates) onCheckForUpdates() },
+                            accentGlow = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_check_updates_btn"),
+                        ) {
+                            if (isCheckingForUpdates) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = ctaColor,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Checking", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                            } else {
+                                Text("Check", fontWeight = FontWeight.SemiBold, color = ctaColor)
+                            }
+                        }
                     }
                 }
 

@@ -68,9 +68,8 @@ object GithubUpdater {
             if (cleanVersion.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Invalid release tag name: '$rawTag'"))
             }
-            val apkAsset = dto.assets.find { it.name.orEmpty().equals("cinetra-main-debug.apk", ignoreCase = true) }
-                ?: dto.assets.find { it.name.orEmpty().endsWith(".apk", ignoreCase = true) }
-                ?: return@withContext Result.failure(IllegalStateException("No debug APK asset found in release ${dto.tagName}"))
+            val apkAsset = selectMainApkAsset(dto.assets)
+                ?: return@withContext Result.failure(IllegalStateException("No main APK asset found in release ${dto.tagName}"))
 
             val downloadUrl = apkAsset.browserDownloadUrl.orEmpty()
             if (downloadUrl.isBlank()) {
@@ -91,6 +90,25 @@ object GithubUpdater {
         }
     }
 
+    /**
+     * Selects the public main app APK asset from a GitHub release.
+     * Prefers `cinetra-main-debug.apk` (case-insensitive) and strictly excludes
+     * any APK whose filename contains "admin".
+     */
+    fun selectMainApkAsset(assets: List<GithubAssetDto>): GithubAssetDto? {
+        val exactMain = assets.find {
+            val name = it.name.orEmpty()
+            name.equals("cinetra-main-debug.apk", ignoreCase = true) &&
+                !name.contains("admin", ignoreCase = true)
+        }
+        if (exactMain != null) return exactMain
+        return assets.find {
+            val name = it.name.orEmpty()
+            name.endsWith(".apk", ignoreCase = true) &&
+                !name.contains("admin", ignoreCase = true)
+        }
+    }
+
     fun normalizeVersion(raw: String): String {
         var v = raw.trim()
         if (v.startsWith("v", ignoreCase = true)) {
@@ -100,7 +118,7 @@ object GithubUpdater {
     }
 
     /**
-     * Compares two version strings (e.g. "1.6" vs "1.7", "1.6.0" vs "1.6.1").
+     * Compares two version strings (e.g. "1.6" vs "1.7", "1.6.1" vs "1.6.2").
      * Returns positive if remote > installed, zero if equal, negative if remote < installed.
      */
     fun compareVersions(remote: String, installed: String): Int {
@@ -124,5 +142,17 @@ object GithubUpdater {
 
     fun isNewerVersion(remote: String, installed: String): Boolean {
         return compareVersions(remote, installed) > 0
+    }
+
+    fun isNewerUpdate(
+        remoteVersion: String,
+        installedVersion: String,
+        remoteVersionCode: Int? = null,
+        installedVersionCode: Int? = null,
+    ): Boolean {
+        if (remoteVersionCode != null && installedVersionCode != null && remoteVersionCode != installedVersionCode) {
+            return remoteVersionCode > installedVersionCode
+        }
+        return isNewerVersion(remoteVersion, installedVersion)
     }
 }

@@ -114,11 +114,33 @@ class LocalMediaRepository(
         dao.setFavorite(uriString, !currentlyFavorite)
     }
 
-    suspend fun updatePlaybackProgress(uriString: String, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
+    suspend fun getByUri(uriString: String): LocalVideoEntity? = withContext(Dispatchers.IO) {
+        dao.getByUri(uriString)
+    }
+
+    suspend fun updatePlaybackProgress(
+        uriString: String,
+        positionMs: Long,
+        durationMs: Long,
+        explicitSeekToStart: Boolean = false,
+        completed: Boolean = false,
+        allowNaturalCompletion: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        val existing = dao.getByUri(uriString)
+        val decision = com.example.player.PlaybackProgressPolicy.resolvePersistDecision(
+            existingSavedPositionMs = existing?.lastPositionMs ?: 0L,
+            existingDurationMs = existing?.durationMs ?: 0L,
+            newPositionMs = positionMs,
+            newDurationMs = durationMs,
+            explicitSeekToStart = explicitSeekToStart,
+            completedEvent = completed,
+            allowNaturalCompletion = allowNaturalCompletion,
+        )
+        if (!decision.shouldWrite) return@withContext
         dao.updatePlaybackProgress(
             uriString = uriString,
-            positionMs = positionMs.coerceAtLeast(0L),
-            durationMs = durationMs.coerceAtLeast(0L),
+            positionMs = decision.positionToSaveMs,
+            durationMs = decision.durationToSaveMs,
             playedAtMs = System.currentTimeMillis(),
         )
     }

@@ -126,6 +126,7 @@ import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.example.player.DecoderPreference
 import com.example.player.PlaybackEngineType
+import com.example.player.PlaybackProgressPolicy
 import com.example.player.PlayerSettingsState
 import com.example.player.ScreenOrientationPref
 import com.example.player.UnifiedVideoController
@@ -150,7 +151,13 @@ fun CinetraUniversalPlayerScreen(
     item: UniversalPlaybackItem,
     settings: PlayerSettingsState,
     isInPipMode: Boolean = false,
-    onSaveProgress: (item: UniversalPlaybackItem, positionMs: Long, durationMs: Long) -> Unit,
+    onSaveProgress: (
+        item: UniversalPlaybackItem,
+        positionMs: Long,
+        durationMs: Long,
+        explicitSeekToStart: Boolean,
+        completed: Boolean,
+    ) -> Unit,
     onSelectNextItem: (UniversalPlaybackItem) -> Unit,
     onUpdateLongPressSpeed: (Float) -> Unit,
     onUpdateSubtitleStyle: (sizeSp: Float, colorArgb: Long, bottomFraction: Float) -> Unit,
@@ -281,6 +288,7 @@ fun CinetraUniversalPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 controller.endTemporarySpeed()
+                controller.persistProgressNow()
                 if (!isInPipMode) {
                     controller.pause()
                 }
@@ -426,6 +434,7 @@ fun CinetraUniversalPlayerScreen(
             PlayerGesturesOverlay(
                 isLocked = isLocked,
                 modalOpen = activeDialog != ActivePlayerDialog.NONE || uiState.fatalErrorTitle != null,
+                isTimelineScrubbing = isScrubbing,
                 longPressSpeed = settings.longPressSpeed,
                 isLongPressActive = uiState.isLongPressBoostActive,
                 currentPositionMs = uiState.currentPositionMs,
@@ -522,6 +531,47 @@ fun CinetraUniversalPlayerScreen(
                 )
                 TextButton(onClick = controller::dismissBanner) {
                     Text("OK", color = hudAccent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Honest Non-Seekable File Warning Banner
+        val seekWarnMsg = uiState.seekWarningMessage
+        AnimatedVisibility(
+            visible = !isInPipMode && seekWarnMsg != null && uiState.fatalErrorTitle == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = if (bannerMsg != null) 128.dp else 74.dp, start = 16.dp, end = 16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xD90E0E12))
+                    .border(1.dp, palette.amber.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Seeking unavailable",
+                    tint = palette.amber,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = seekWarnMsg.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFF5F5F7),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                TextButton(onClick = controller::dismissSeekWarning) {
+                    Text("OK", color = palette.amber, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -920,15 +970,18 @@ fun CinetraUniversalPlayerScreen(
                             exit = fadeOut(tween(120)),
                         ) {
                             Text(
-                                text = formatDurationMs(scrubPositionMs),
+                                text = PlaybackProgressPolicy.formatScrubPreview(scrubPositionMs, uiState.durationMs),
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = hudAccent,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(Color(0xD90E0E12))
                                     .border(1.dp, hudAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    .testTag("player_scrub_preview_pill"),
                             )
                         }
 
@@ -985,11 +1038,14 @@ fun CinetraUniversalPlayerScreen(
                             isScrubbing = true
                             scrubPositionMs = pos
                         },
-                        onScrubCommit = { target ->
-                            controller.seekTo(target)
+                        onScrubCancel = {
                             isScrubbing = false
                             hudInteractionNonce++
-                            controller.persistProgressNow()
+                        },
+                        onScrubCommit = { target ->
+                            isScrubbing = false
+                            hudInteractionNonce++
+                            controller.seekTo(target, fromUserSeekCommit = true)
                         },
                     )
 
@@ -1260,6 +1316,7 @@ private fun CinetraCinemaTimeline(
     durationMs: Long,
     onScrubStart: (Long) -> Unit,
     onScrubUpdate: (Long) -> Unit,
+    onScrubCancel: () -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
     val palette = CinetraTheme.palette
@@ -1271,7 +1328,7 @@ private fun CinetraCinemaTimeline(
         label = "timeline_track_height",
     )
     val thumbSize by animateDpAsState(
-        targetValue = if (isScrubbing) 16.dp else 12.dp,
+        targetValue = if (isScrubbing) 18.dp else 13.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "timeline_thumb_size",
     )
@@ -1279,38 +1336,56 @@ private fun CinetraCinemaTimeline(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(48.dp)
+            .testTag("player_timeline")
             .pointerInput(Unit) {
-                val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (safeDur <= 0L) return@awaitEachGesture
+                    down.consume()
+                    val currentDur = safeDur
+                    if (currentDur <= 0L) return@awaitEachGesture
                     val widthPx = size.width.toFloat().coerceAtLeast(1f)
                     val startX = down.position.x
-                    var isDragging = false
 
                     fun positionToMs(xPx: Float): Long {
                         val frac = (xPx / widthPx).coerceIn(0f, 1f)
-                        return (frac * safeDur).toLong()
+                        return PlaybackProgressPolicy.clampSeekTarget((frac * currentDur).toLong(), currentDur)
                     }
 
                     onScrubStart(positionToMs(startX))
                     var lastX = startX
+                    var cancelled = false
 
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val pointer = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (pointer == null || !pointer.pressed) {
-                            break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val pointer = event.changes.firstOrNull { it.id == down.id }
+                            if (pointer == null) {
+                                // Gesture interrupted/cancelled without clean pointer UP
+                                cancelled = true
+                                break
+                            }
+                            if (!pointer.pressed) {
+                                // Normal release
+                                lastX = pointer.position.x
+                                pointer.consume()
+                                break
+                            }
+                            lastX = pointer.position.x
+                            pointer.consume()
+                            onScrubUpdate(positionToMs(lastX))
                         }
-                        if (!isDragging && abs(pointer.position.x - startX) > touchSlop) {
-                            isDragging = true
-                        }
-                        lastX = pointer.position.x
-                        pointer.consume()
-                        onScrubUpdate(positionToMs(lastX))
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        cancelled = true
+                        onScrubCancel()
+                        throw kotlinx.coroutines.CancellationException()
                     }
-                    onScrubCommit(positionToMs(lastX))
+
+                    if (cancelled) {
+                        onScrubCancel()
+                    } else {
+                        onScrubCommit(positionToMs(lastX))
+                    }
                 }
             },
         contentAlignment = Alignment.CenterStart,

@@ -66,8 +66,21 @@ class HomeFreshnessLogicTest {
         assertEquals(run1, run2)
         assertEquals(items.toSet(), run1.toSet())
         assertEquals(items.size, run1.size)
+        assertFalse(run1.isEmpty())
         assertNotEquals(run1, nextDay)
         assertNotEquals(run1, differentSalt)
+    }
+
+    @Test
+    fun `daily rotation shuffle never returns empty list for non-empty input`() {
+        val singleItem = listOf("Movie A")
+        val shuffledSingle = DailyRotation.shuffleForDate(singleItem)
+        assertEquals(singleItem, shuffledSingle)
+
+        val multiItems = listOf("Movie A", "Movie B", "Movie C")
+        val shuffledMulti = DailyRotation.shuffleForDate(multiItems)
+        assertFalse(shuffledMulti.isEmpty())
+        assertEquals(multiItems.toSet(), shuffledMulti.toSet())
     }
 
     @Test

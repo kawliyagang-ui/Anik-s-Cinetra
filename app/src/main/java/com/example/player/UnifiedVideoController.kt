@@ -30,7 +30,13 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class UnifiedVideoController(
     context: Context,
     private val scope: CoroutineScope,
-    private val onPersistPosition: (item: UniversalPlaybackItem, positionMs: Long, durationMs: Long) -> Unit,
+    private val onPersistPosition: (
+        item: UniversalPlaybackItem,
+        positionMs: Long,
+        durationMs: Long,
+        explicitSeekToStart: Boolean,
+        completed: Boolean,
+    ) -> Unit,
 ) : EngineEventSink {
 
     private data class TrackMatchSpec(
@@ -86,6 +92,11 @@ class UnifiedVideoController(
     private var appliedAudioCarryOverForSession = false
     private var appliedSubtitleCarryOverForSession = false
 
+    private var seekState: SeekCoordinatorState = SeekCoordinatorState()
+    private var seekWarningJob: Job? = null
+    private var lastPersistedBySeek = false
+    private var isCompletedState = false
+
     @Volatile
     private var isReleased = false
 
@@ -103,14 +114,23 @@ class UnifiedVideoController(
         firstFrameSeenForCurrentEngine = false
         renderWatchdogJob?.cancel()
         positionTickerJob?.cancel()
+        seekWarningJob?.cancel()
+        lastPersistedBySeek = false
+        isCompletedState = false
 
-        val initialPos = if (settings.resumePlayback &&
-            item.initialPositionMs > 1_000L &&
-            (item.durationMs <= 0L || item.initialPositionMs < item.durationMs - 4_000L)
-        ) {
-            item.initialPositionMs
+        val initialPos = PlaybackProgressPolicy.resolveResumePosition(
+            savedPositionMs = item.initialPositionMs,
+            durationMs = item.durationMs,
+            resumeEnabled = settings.resumePlayback,
+        )
+        seekState = if (initialPos > 0L) {
+            SeekCoordinatorState(
+                pendingTargetMs = initialPos,
+                requestedAtMs = System.currentTimeMillis(),
+                explicitSeekToStart = false,
+            )
         } else {
-            0L
+            SeekCoordinatorState()
         }
 
         _uiState.value = UnifiedPlayerUiState(
@@ -209,6 +229,17 @@ class UnifiedVideoController(
 
         val activeSpeed = _uiState.value.normalSpeed.coerceIn(0.25f, 2.0f)
 
+        val effectivePos = (seekState.pendingTargetMs ?: positionMs).coerceAtLeast(0L)
+        seekState = if (effectivePos > 0L) {
+            SeekCoordinatorState(
+                pendingTargetMs = effectivePos,
+                requestedAtMs = System.currentTimeMillis(),
+                explicitSeekToStart = seekState.explicitSeekToStart,
+            )
+        } else {
+            SeekCoordinatorState(explicitSeekToStart = seekState.explicitSeekToStart)
+        }
+
         _uiState.update {
             it.copy(
                 activeEngine = engine,
@@ -219,9 +250,10 @@ class UnifiedVideoController(
                 isPlaying = false,
                 isLongPressBoostActive = false,
                 activeSpeed = activeSpeed,
-                currentPositionMs = positionMs.coerceAtLeast(0L),
+                currentPositionMs = effectivePos,
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
+                seekWarningMessage = null,
                 fatalErrorTitle = null,
                 fatalErrorDetail = null,
                 hasAttemptedAutoFallback = hasAttemptedFallback,
@@ -236,13 +268,13 @@ class UnifiedVideoController(
             PlaybackEngineType.MEDIA3_EXOPLAYER -> {
                 exoAdapter.setScaleMode(_uiState.value.scaleMode)
                 exoAdapter.setSafeBoost(_uiState.value.audioBoostPercent)
-                exoAdapter.prepare(effectiveItem, decoderPref, positionMs, activeSpeed, currentSettings)
+                exoAdapter.prepare(effectiveItem, decoderPref, effectivePos, activeSpeed, currentSettings)
                 startExoVideoRenderWatchdog()
             }
 
             PlaybackEngineType.LIBVLC -> {
                 vlcAdapter.setScaleMode(_uiState.value.scaleMode)
-                vlcAdapter.prepare(effectiveItem, decoderPref, positionMs, activeSpeed, currentSettings)
+                vlcAdapter.prepare(effectiveItem, decoderPref, effectivePos, activeSpeed, currentSettings)
                 vlcAdapter.setSafeBoost(_uiState.value.audioBoostPercent)
                 if (_uiState.value.audioDelayMs != 0L) {
                     vlcAdapter.setAudioDelayMs(_uiState.value.audioDelayMs)
@@ -305,27 +337,48 @@ class UnifiedVideoController(
             var ticks = 0
             while (isActive && !isReleased) {
                 val state = _uiState.value
-                val pos = when (state.activeEngine) {
-                    PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.currentPositionMs()
-                    PlaybackEngineType.LIBVLC -> vlcAdapter.currentPositionMs()
+                val rawPos = liveEnginePositionMs(state.activeEngine)
+                val dur = liveEngineDurationMs(state.activeEngine).takeIf { it > 0L } ?: state.durationMs
+                val now = System.currentTimeMillis()
+                val resolution = PlaybackProgressPolicy.resolvePositionUpdate(
+                    reportedPositionMs = rawPos,
+                    isPreparing = state.isPreparing,
+                    seekState = seekState,
+                    nowMs = now,
+                )
+                seekState = resolution.nextSeekState
+                if (resolution.acceptedEnginePosition && resolution.effectivePositionMs > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                    lastPersistedBySeek = false
+                    isCompletedState = false
                 }
-                val dur = when (state.activeEngine) {
-                    PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.durationMs()
-                    PlaybackEngineType.LIBVLC -> vlcAdapter.durationMs()
-                }.takeIf { it > 0L } ?: state.durationMs
 
-                if (!state.isPreparing && (pos > 0L || dur > 0L)) {
-                    _uiState.update { it.copy(currentPositionMs = pos, durationMs = dur) }
-                } else if (dur > 0L && state.durationMs <= 0L) {
-                    _uiState.update { it.copy(durationMs = dur) }
+                val nextPos = if (state.isPreparing) {
+                    state.currentPositionMs
+                } else {
+                    resolution.effectivePositionMs
                 }
-                if (state.isPlaying && ticks % 10 == 0) {
-                    persistProgressNow()
+
+                if (nextPos != state.currentPositionMs || dur != state.durationMs) {
+                    _uiState.update { it.copy(currentPositionMs = nextPos, durationMs = dur) }
+                }
+
+                if (state.isPlaying && !state.isPreparing && ticks > 0 && ticks % 10 == 0) {
+                    persistProgressNow(allowNaturalCompletion = !lastPersistedBySeek)
                 }
                 ticks++
                 delay(200L)
             }
         }
+    }
+
+    private fun liveEnginePositionMs(engine: PlaybackEngineType): Long = when (engine) {
+        PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.currentPositionMs()
+        PlaybackEngineType.LIBVLC -> vlcAdapter.currentPositionMs()
+    }
+
+    private fun liveEngineDurationMs(engine: PlaybackEngineType): Long = when (engine) {
+        PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.durationMs()
+        PlaybackEngineType.LIBVLC -> vlcAdapter.durationMs()
     }
 
     fun attachExoPlayerView(view: PlayerView) {
@@ -372,19 +425,33 @@ class UnifiedVideoController(
         if (_uiState.value.isPlaying) pause() else play()
     }
 
-    fun seekTo(positionMs: Long) {
+    fun seekTo(positionMs: Long, fromUserSeekCommit: Boolean = true) {
         if (isReleased) return
-        val dur = _uiState.value.durationMs
-        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
-        when (_uiState.value.activeEngine) {
+        val state = _uiState.value
+        val dur = liveEngineDurationMs(state.activeEngine).takeIf { it > 0L } ?: state.durationMs
+        val clamped = PlaybackProgressPolicy.clampSeekTarget(positionMs, dur)
+        val now = System.currentTimeMillis()
+        seekState = PlaybackProgressPolicy.startSeek(clamped, dur, now)
+        isCompletedState = false
+        lastPersistedBySeek = fromUserSeekCommit
+
+        when (state.activeEngine) {
             PlaybackEngineType.MEDIA3_EXOPLAYER -> exoAdapter.seekTo(clamped)
             PlaybackEngineType.LIBVLC -> vlcAdapter.seekTo(clamped)
         }
-        _uiState.update { it.copy(currentPositionMs = clamped) }
+        _uiState.update { it.copy(currentPositionMs = clamped, durationMs = dur) }
+        if (fromUserSeekCommit) {
+            persistExplicitSeekPosition(
+                targetMs = clamped,
+                durationMs = dur,
+                explicitSeekToStart = clamped <= PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS,
+            )
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo(_uiState.value.currentPositionMs + deltaMs)
+        val anchor = seekState.pendingTargetMs ?: _uiState.value.currentPositionMs
+        seekTo(anchor + deltaMs, fromUserSeekCommit = true)
     }
 
     fun setNormalSpeed(speed: Float) {
@@ -526,7 +593,7 @@ class UnifiedVideoController(
         endTemporarySpeed()
         captureCurrentTrackPreferences()
         currentDecoderPref = decoderPref
-        val resumePos = _uiState.value.currentPositionMs
+        val resumePos = seekState.pendingTargetMs ?: _uiState.value.currentPositionMs
         _uiState.update { it.copy(fallbackBannerMessage = "Switched to ${engine.displayName} (${decoderPref.label})") }
         startEngine(
             engine = engine,
@@ -542,7 +609,7 @@ class UnifiedVideoController(
         captureCurrentTrackPreferences()
         currentDecoderPref = decoderPref
         val engine = _uiState.value.activeEngine
-        val resumePos = _uiState.value.currentPositionMs
+        val resumePos = seekState.pendingTargetMs ?: _uiState.value.currentPositionMs
         _uiState.update { it.copy(fallbackBannerMessage = "Decoder switched to ${decoderPref.label}") }
         startEngine(
             engine = engine,
@@ -576,22 +643,69 @@ class UnifiedVideoController(
         _uiState.update { it.copy(fallbackBannerMessage = null) }
     }
 
-    fun persistProgressNow() {
+    fun dismissSeekWarning() {
+        seekWarningJob?.cancel()
+        _uiState.update { it.copy(seekWarningMessage = null) }
+    }
+
+    private fun persistExplicitSeekPosition(
+        targetMs: Long,
+        durationMs: Long,
+        explicitSeekToStart: Boolean,
+    ) {
         val item = currentItem ?: return
-        val pos = _uiState.value.currentPositionMs
-        val dur = _uiState.value.durationMs
-        if (pos > 0L || dur > 0L) {
-            onPersistPosition(item, pos, dur)
+        if (targetMs > 0L || durationMs > 0L || explicitSeekToStart) {
+            onPersistPosition(item, targetMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L), explicitSeekToStart, false)
+        }
+    }
+
+    fun persistProgressNow(
+        completedEvent: Boolean = false,
+        allowNaturalCompletion: Boolean = true,
+    ) {
+        val item = currentItem ?: return
+        val state = _uiState.value
+        val dur = liveEngineDurationMs(state.activeEngine).takeIf { it > 0L } ?: state.durationMs
+        if (completedEvent || isCompletedState) {
+            onPersistPosition(item, 0L, dur, false, true)
+            return
+        }
+        val rawPos = liveEnginePositionMs(state.activeEngine)
+        val resolution = PlaybackProgressPolicy.resolvePositionUpdate(
+            reportedPositionMs = rawPos,
+            isPreparing = state.isPreparing,
+            seekState = seekState,
+            nowMs = System.currentTimeMillis(),
+        )
+        val posToPersist = when {
+            seekState.pendingTargetMs != null -> seekState.pendingTargetMs!!
+            state.isPreparing -> state.currentPositionMs
+            else -> resolution.effectivePositionMs
+        }
+        val explicitStart = seekState.explicitSeekToStart && posToPersist <= PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS
+        val naturalComplete = allowNaturalCompletion &&
+            !lastPersistedBySeek &&
+            !state.isPreparing &&
+            !seekState.isSettling &&
+            dur > 0L &&
+            PlaybackProgressPolicy.isCompleted(posToPersist, dur)
+
+        if (naturalComplete) {
+            isCompletedState = true
+            onPersistPosition(item, 0L, dur, false, true)
+        } else if (posToPersist > 0L || dur > 0L || explicitStart) {
+            onPersistPosition(item, posToPersist.coerceAtLeast(0L), dur.coerceAtLeast(0L), explicitStart, false)
         }
     }
 
     fun release() {
         if (isReleased) return
-        isReleased = true
         endTemporarySpeed()
-        persistProgressNow()
+        persistProgressNow(allowNaturalCompletion = !lastPersistedBySeek)
+        isReleased = true
         renderWatchdogJob?.cancel()
         positionTickerJob?.cancel()
+        seekWarningJob?.cancel()
         audioFocusHelper.abandonFocus()
         exoAdapter.release()
         vlcAdapter.release()
@@ -608,18 +722,41 @@ class UnifiedVideoController(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) = runOnMain {
         _uiState.update { it.copy(isPlaying = isPlaying) }
-        if (!isPlaying) {
+        if (!isPlaying && !_uiState.value.isPreparing) {
             endTemporarySpeed()
-            persistProgressNow()
+            persistProgressNow(allowNaturalCompletion = !lastPersistedBySeek)
         }
     }
 
     override fun onPositionUpdated(positionMs: Long, durationMs: Long) = runOnMain {
+        val state = _uiState.value
+        val nextDur = if (durationMs > 0L) durationMs else state.durationMs
+        val resolution = PlaybackProgressPolicy.resolvePositionUpdate(
+            reportedPositionMs = positionMs,
+            isPreparing = state.isPreparing,
+            seekState = seekState,
+            nowMs = System.currentTimeMillis(),
+        )
+        seekState = resolution.nextSeekState
+        if (resolution.acceptedEnginePosition && resolution.effectivePositionMs > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+            lastPersistedBySeek = false
+        }
+        val nextPos = if (state.isPreparing) state.currentPositionMs else resolution.effectivePositionMs
         _uiState.update {
             it.copy(
-                currentPositionMs = positionMs,
-                durationMs = if (durationMs > 0L) durationMs else it.durationMs,
+                currentPositionMs = nextPos,
+                durationMs = nextDur,
             )
+        }
+    }
+
+    override fun onSeekUnavailable(message: String) = runOnMain {
+        seekState = SeekCoordinatorState()
+        seekWarningJob?.cancel()
+        _uiState.update { it.copy(seekWarningMessage = message) }
+        seekWarningJob = scope.launch {
+            delay(4_000L)
+            _uiState.update { it.copy(seekWarningMessage = null) }
         }
     }
 
@@ -688,8 +825,10 @@ class UnifiedVideoController(
 
     override fun onCompleted() = runOnMain {
         endTemporarySpeed()
-        persistProgressNow()
-        _uiState.update { it.copy(isPlaying = false) }
+        isCompletedState = true
+        seekState = SeekCoordinatorState()
+        persistProgressNow(completedEvent = true)
+        _uiState.update { it.copy(isPlaying = false, currentPositionMs = 0L) }
     }
 
     override fun onEngineError(errorCode: Int, message: String) = runOnMain {
@@ -712,7 +851,7 @@ class UnifiedVideoController(
 
         if (shouldFallback) {
             captureCurrentTrackPreferences()
-            val resumeAt = state.currentPositionMs
+            val resumeAt = seekState.pendingTargetMs ?: state.currentPositionMs
             _uiState.update {
                 it.copy(
                     fallbackBannerMessage = "Media3 decoder unavailable ($message) — switched seamlessly to LibVLC",

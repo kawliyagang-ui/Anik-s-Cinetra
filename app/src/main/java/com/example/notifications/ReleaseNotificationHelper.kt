@@ -176,12 +176,48 @@ object ReleaseNotificationHelper {
         }
     }
 
-    private fun hasNotificationPermission(context: Context): Boolean {
+    internal fun hasNotificationPermission(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun showSummaryNotification(
+        context: Context,
+        extraCount: Int,
+        sampleTitle: String? = null,
+    ) {
+        if (extraCount <= 0 || !hasNotificationPermission(context)) return
+        ensureChannel(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val body = LatestReleasesCheckerLogic.formatSummaryNotificationBody(extraCount, sampleTitle)
+        val contentIntent = createDeepLinkPendingIntent(
+            context = context,
+            tmdbId = null,
+            mediaType = null,
+            itemTitle = null,
+            posterUrl = null,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+            .setColor(ContextCompat.getColor(context, R.color.cinetra_crimson))
+            .setContentTitle("🎬 More New Releases on Cinetra")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(contentIntent)
+            .build()
+
+        try {
+            manager.notify(NOTIF_ID_BASE + 59_999, notification)
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Unable to post summary release notification", se)
+        }
     }
 
     private fun createDeepLinkPendingIntent(

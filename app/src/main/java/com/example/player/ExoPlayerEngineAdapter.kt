@@ -19,11 +19,13 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import java.util.Locale
+import kotlin.math.abs
 
 interface EngineEventSink {
     fun onPreparing(preparing: Boolean)
@@ -35,6 +37,8 @@ interface EngineEventSink {
     fun onFirstFrameRendered()
     fun onCompleted()
     fun onEngineError(errorCode: Int, message: String)
+    fun onSeekabilityChanged(seekable: Boolean) {}
+    fun onSeekUnavailable(message: String) {}
 }
 
 @OptIn(UnstableApi::class)
@@ -50,6 +54,8 @@ class ExoPlayerEngineAdapter(
     private var latestSubtitleStyle: PlayerSettingsState = PlayerSettingsState()
     private var isDucked = false
     private var currentBaseGainPercent = 0
+    private var pendingSeekMs: Long? = null
+    private var hasNotifiedSeekUnavailable = false
 
     fun prepare(
         item: UniversalPlaybackItem,
@@ -60,6 +66,9 @@ class ExoPlayerEngineAdapter(
     ) {
         release()
         latestSubtitleStyle = settings
+        val clampedStart = startPositionMs.coerceAtLeast(0L)
+        pendingSeekMs = if (clampedStart > 0L) clampedStart else null
+        hasNotifiedSeekUnavailable = false
         sink.onPreparing(true)
 
         val renderersFactory = DefaultRenderersFactory(context).apply {
@@ -87,6 +96,7 @@ class ExoPlayerEngineAdapter(
         val player = ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(audioAttributes, false) // Managed centrally by AudioFocusHelper
             .build()
+        player.setSeekParameters(SeekParameters.EXACT)
 
         val subtitleConfigs = item.externalSubtitles.mapIndexed { idx, sub ->
             MediaItem.SubtitleConfiguration.Builder(sub.uri)
@@ -107,12 +117,31 @@ class ExoPlayerEngineAdapter(
                 sink.onBuffering(playbackState == Player.STATE_BUFFERING)
                 if (playbackState == Player.STATE_READY) {
                     sink.onPreparing(false)
-                    sink.onIsPlayingChanged(player.isPlaying)
-                    val dur = player.duration
-                    if (dur > 0L) {
+                    val dur = player.duration.takeIf { it > 0L } ?: 0L
+                    sink.onSeekabilityChanged(player.isCurrentMediaItemSeekable)
+                    val target = pendingSeekMs
+                    if (target != null) {
+                        val clamped = PlaybackProgressPolicy.clampSeekTarget(target, dur)
+                        val cur = player.currentPosition.coerceAtLeast(0L)
+                        pendingSeekMs = null
+                        if (player.isCurrentMediaItemSeekable && abs(cur - clamped) > PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS) {
+                            player.seekTo(clamped)
+                            sink.onPositionUpdated(clamped, dur)
+                        } else if (!player.isCurrentMediaItemSeekable && clamped > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                            if (!hasNotifiedSeekUnavailable) {
+                                hasNotifiedSeekUnavailable = true
+                                sink.onSeekUnavailable("This video file cannot be seeked.")
+                            }
+                            sink.onPositionUpdated(cur, dur)
+                        } else {
+                            sink.onPositionUpdated(cur, dur)
+                        }
+                    } else if (dur > 0L) {
                         sink.onPositionUpdated(player.currentPosition.coerceAtLeast(0L), dur)
                     }
+                    sink.onIsPlayingChanged(player.isPlaying)
                 } else if (playbackState == Player.STATE_ENDED) {
+                    pendingSeekMs = null
                     sink.onBuffering(false)
                     sink.onIsPlayingChanged(false)
                     sink.onCompleted()
@@ -162,10 +191,11 @@ class ExoPlayerEngineAdapter(
                 .build()
         }
 
-        player.setMediaItem(mediaItem)
         player.playbackParameters = PlaybackParameters(initialSpeed.coerceIn(0.25f, 3.0f))
-        if (startPositionMs > 1_000L) {
-            player.seekTo(startPositionMs)
+        if (clampedStart > 0L) {
+            player.setMediaItem(mediaItem, clampedStart)
+        } else {
+            player.setMediaItem(mediaItem)
         }
         player.playWhenReady = true
         player.prepare()
@@ -239,15 +269,45 @@ class ExoPlayerEngineAdapter(
     }
 
     fun seekTo(positionMs: Long) {
-        exoPlayer?.seekTo(positionMs.coerceAtLeast(0L))
+        val player = exoPlayer
+        val dur = player?.duration?.takeIf { it > 0L } ?: 0L
+        val clamped = PlaybackProgressPolicy.clampSeekTarget(positionMs, dur)
+        if (player == null) {
+            pendingSeekMs = clamped
+            return
+        }
+        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_BUFFERING && dur <= 0L) {
+            pendingSeekMs = clamped
+            runCatching { player.seekTo(clamped) }
+            return
+        }
+        if (!player.isCurrentMediaItemSeekable) {
+            if (!hasNotifiedSeekUnavailable && clamped > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                hasNotifiedSeekUnavailable = true
+                sink.onSeekUnavailable("This video file cannot be seeked.")
+            }
+            return
+        }
+        pendingSeekMs = null
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(clamped)
     }
+
+    fun isSeekable(): Boolean = exoPlayer?.isCurrentMediaItemSeekable ?: true
 
     fun setSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3.0f)
         exoPlayer?.playbackParameters = PlaybackParameters(clamped)
     }
 
-    fun currentPositionMs(): Long = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    fun currentPositionMs(): Long {
+        val pending = pendingSeekMs
+        val player = exoPlayer ?: return pending ?: 0L
+        if (pending != null && player.playbackState != Player.STATE_READY) {
+            return pending
+        }
+        return player.currentPosition.coerceAtLeast(0L)
+    }
 
     fun durationMs(): Long = exoPlayer?.duration?.takeIf { it > 0L } ?: 0L
 
@@ -378,6 +438,8 @@ class ExoPlayerEngineAdapter(
     }
 
     fun release() {
+        pendingSeekMs = null
+        hasNotifiedSeekUnavailable = false
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         currentPlayerView?.player = null

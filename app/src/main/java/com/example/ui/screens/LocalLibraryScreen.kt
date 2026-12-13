@@ -75,6 +75,7 @@ import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.StatusPill
 import com.example.data.localmedia.LocalVideoEntity
 import com.example.data.localmedia.LocalVideoThumbnailLoader
+import com.example.player.PlaybackProgressPolicy
 import com.example.ui.player.formatDurationMs
 import com.example.viewmodel.MainViewModel
 
@@ -136,8 +137,9 @@ fun LocalLibraryScreen(
         val tabFiltered = when (activeTab) {
             LocalFilterTab.ALL -> videos
             LocalFilterTab.FOLDERS -> if (selectedFolderFilter == null) videos else videos.filter { it.folderName == selectedFolderFilter }
-            LocalFilterTab.CONTINUE -> videos.filter { it.lastPositionMs > 2_000L && (it.durationMs <= 0L || it.lastPositionMs < it.durationMs - 5_000L) }
-                .sortedByDescending { it.lastPlayedAtMs ?: 0L }
+            LocalFilterTab.CONTINUE -> videos.filter {
+                PlaybackProgressPolicy.computeDisplayProgress(it.lastPositionMs, it.durationMs).hasMeaningfulProgress
+            }.sortedByDescending { it.lastPlayedAtMs ?: 0L }
             LocalFilterTab.FAVORITES -> videos.filter { it.isFavorite }
             LocalFilterTab.RECENT -> videos.filter { (it.lastPlayedAtMs ?: 0L) > 0L }.sortedByDescending { it.lastPlayedAtMs ?: 0L }
         }
@@ -431,10 +433,27 @@ private fun LocalVideoRowCard(
                     }
                 }
 
-                if (video.resumeFraction > 0.01f) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                val progressInfo = remember(video.lastPositionMs, video.durationMs) {
+                    PlaybackProgressPolicy.computeDisplayProgress(video.lastPositionMs, video.durationMs)
+                }
+                val progressSummary = remember(video.lastPositionMs, video.durationMs) {
+                    PlaybackProgressPolicy.formatCardProgressSummary(video.lastPositionMs, video.durationMs)
+                }
+                if (!progressSummary.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = progressSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (progressInfo.hasMeaningfulProgress && progressInfo.progressFraction > 0f) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     LinearProgressIndicator(
-                        progress = { video.resumeFraction },
+                        progress = { progressInfo.progressFraction },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                         color = palette.accentBright,
                         trackColor = palette.trackBackground,

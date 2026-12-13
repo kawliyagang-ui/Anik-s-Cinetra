@@ -76,6 +76,7 @@ fun PlayerGesturesOverlay(
     modifier: Modifier = Modifier,
     isLocked: Boolean,
     modalOpen: Boolean,
+    isTimelineScrubbing: Boolean = false,
     longPressSpeed: Float,
     isLongPressActive: Boolean,
     currentPositionMs: Long,
@@ -97,6 +98,7 @@ fun PlayerGesturesOverlay(
 
     val lockedState by rememberUpdatedState(isLocked)
     val modalState by rememberUpdatedState(modalOpen)
+    val scrubbingState by rememberUpdatedState(isTimelineScrubbing)
     val posState by rememberUpdatedState(currentPositionMs)
     val durState by rememberUpdatedState(durationMs)
     val lpSpeedState by rememberUpdatedState(longPressSpeed)
@@ -134,9 +136,9 @@ fun PlayerGesturesOverlay(
         }
     }
 
-    // Safety guarantee: cancel long-press whenever screen locks or a menu/dialog opens
-    LaunchedEffect(isLocked, modalOpen) {
-        if (isLocked || modalOpen) {
+    // Safety guarantee: cancel long-press whenever screen locks, scrubbing starts, or a menu/dialog opens
+    LaunchedEffect(isLocked, modalOpen, isTimelineScrubbing) {
+        if (isLocked || modalOpen || isTimelineScrubbing) {
             onLongPressEndState()
         }
     }
@@ -151,7 +153,8 @@ fun PlayerGesturesOverlay(
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val firstDown = awaitFirstDown(requireUnconsumed = true)
+                    if (scrubbingState || firstDown.isConsumed) return@awaitEachGesture
                     val downTime = firstDown.uptimeMillis
                     val downX = firstDown.position.x
                     val downY = firstDown.position.y
@@ -164,11 +167,12 @@ fun PlayerGesturesOverlay(
                     var volTracker = getVolumeRatioState()
                     var lpJob: Job? = null
                     var lastEventUptime = downTime
+                    var stolenByChild = false
 
-                    if (!lockedState && !modalState) {
+                    if (!lockedState && !modalState && !scrubbingState) {
                         lpJob = scope.launch {
                             delay(340L)
-                            if (!lockedState && !modalState && gestureKind == ActiveGestureKind.NONE) {
+                            if (!lockedState && !modalState && !scrubbingState && !stolenByChild && gestureKind == ActiveGestureKind.NONE) {
                                 gestureKind = ActiveGestureKind.LONG_PRESS_SPEED
                                 singleTapJob?.cancel()
                                 onLongPressStartState()
@@ -201,7 +205,19 @@ fun PlayerGesturesOverlay(
                             break
                         }
 
-                        if (lockedState || modalState || multiTouchAborted) {
+                        // Yield cleanly if a child control (timeline slider / button) consumed this touch
+                        if (primary.isConsumed || scrubbingState) {
+                            stolenByChild = true
+                            lpJob?.cancel()
+                            singleTapJob?.cancel()
+                            if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                                onLongPressEndState()
+                            }
+                            gestureKind = ActiveGestureKind.NONE
+                            continue
+                        }
+
+                        if (lockedState || modalState || multiTouchAborted || stolenByChild) {
                             continue
                         }
 
@@ -276,7 +292,9 @@ fun PlayerGesturesOverlay(
 
                     // Pointer UP / CANCEL: ALWAYS terminate temporary 2x cleanly
                     lpJob?.cancel()
-                    if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
+                    if (stolenByChild) {
+                        // Child control (e.g. timeline slider) owned this gesture; never override its seek/tap
+                    } else if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
                         onLongPressEndState()
                         onAnyInteractionState()
                     } else if (gestureKind == ActiveGestureKind.HORIZONTAL_SEEK && !multiTouchAborted) {

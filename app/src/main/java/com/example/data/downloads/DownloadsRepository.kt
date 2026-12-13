@@ -45,24 +45,50 @@ class DownloadsRepository(private val dao: DownloadsDao) {
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
         episodeTitle: String? = null,
+        explicitSeekToStart: Boolean = false,
+        completed: Boolean = false,
+        allowNaturalCompletion: Boolean = true,
     ) {
+        val existing = dao.getDownloadById(downloadId)
+        val decision = com.example.player.PlaybackProgressPolicy.resolvePersistDecision(
+            existingSavedPositionMs = existing?.lastPositionMs ?: 0L,
+            existingDurationMs = existing?.durationMs ?: 0L,
+            newPositionMs = positionMs,
+            newDurationMs = durationMs,
+            explicitSeekToStart = explicitSeekToStart,
+            completedEvent = completed,
+            allowNaturalCompletion = allowNaturalCompletion,
+        )
+        if (!decision.shouldWrite) return
+
         val now = System.currentTimeMillis()
         dao.updatePlaybackPosition(
             id = downloadId,
-            positionMs = positionMs.coerceAtLeast(0L),
-            durationMs = durationMs.coerceAtLeast(0L),
+            positionMs = decision.positionToSaveMs,
+            durationMs = decision.durationToSaveMs,
             watchedAtMs = now,
         )
-        if (!seriesId.isNullOrBlank() && !episodeId.isNullOrBlank() && seasonNumber != null && episodeNumber != null) {
+        val effectiveSeriesId = seriesId?.takeIf { it.isNotBlank() } ?: existing?.seriesId
+        val effectiveEpisodeId = episodeId?.takeIf { it.isNotBlank() } ?: existing?.contentId
+        val effectiveSeason = seasonNumber ?: existing?.seasonNumber
+        val effectiveEpisodeNum = episodeNumber ?: existing?.episodeNumber
+        val effectiveSeriesTitle = seriesTitle?.takeIf { it.isNotBlank() } ?: existing?.seriesTitle
+        val effectiveEpisodeTitle = episodeTitle?.takeIf { it.isNotBlank() } ?: existing?.title
+
+        if (!effectiveSeriesId.isNullOrBlank() &&
+            !effectiveEpisodeId.isNullOrBlank() &&
+            effectiveSeason != null &&
+            effectiveEpisodeNum != null
+        ) {
             dao.upsertSeriesHistory(
                 SeriesWatchHistoryEntity(
-                    seriesId = seriesId,
-                    seriesTitle = seriesTitle.orEmpty(),
-                    lastEpisodeId = episodeId,
-                    lastSeasonNumber = seasonNumber,
-                    lastEpisodeNumber = episodeNumber,
-                    lastEpisodeTitle = episodeTitle.orEmpty(),
-                    lastPositionMs = positionMs.coerceAtLeast(0L),
+                    seriesId = effectiveSeriesId,
+                    seriesTitle = effectiveSeriesTitle.orEmpty(),
+                    lastEpisodeId = effectiveEpisodeId,
+                    lastSeasonNumber = effectiveSeason,
+                    lastEpisodeNumber = effectiveEpisodeNum,
+                    lastEpisodeTitle = effectiveEpisodeTitle.orEmpty(),
+                    lastPositionMs = decision.positionToSaveMs,
                     updatedAtMs = now,
                 )
             )

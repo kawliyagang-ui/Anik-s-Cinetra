@@ -45,6 +45,18 @@ class CinetraMessagingService : FirebaseMessagingService() {
         val mediaType = data[NotificationDeepLinkParser.EXTRA_MEDIA_TYPE]?.trim()?.lowercase()
         val itemTitle = data["mediaTitle"] ?: data[NotificationDeepLinkParser.EXTRA_TITLE]
 
+        val dedupeKey = if (tmdbId != null && tmdbId > 0L && !mediaType.isNullOrBlank()) {
+            LatestReleasesCheckerLogic.buildDedupeKey(mediaType, tmdbId)
+        } else {
+            null
+        }
+        if (dedupeKey != null && SeenReleasesStore.contains(applicationContext, dedupeKey)) {
+            return
+        }
+        if (dedupeKey != null) {
+            SeenReleasesStore.markSeen(applicationContext, setOf(dedupeKey))
+        }
+
         ReleaseNotificationHelper.showNewReleaseNotification(
             context = applicationContext,
             title = title,

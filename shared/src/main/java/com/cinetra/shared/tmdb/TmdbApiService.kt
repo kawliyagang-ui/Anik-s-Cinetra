@@ -412,8 +412,14 @@ class TmdbRepository(private val apiKey: String) {
         )
     }
 
-    suspend fun fetchLatestMovies(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> =
-        fetchLatestMoviesPage(page = 1, today = today).map { it.items }
+    suspend fun fetchLatestMovies(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> {
+        val pageRes = fetchLatestMoviesPage(page = 1, today = today)
+        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
+        if (items.isNotEmpty()) return Result.success(items)
+        val popular = fetchPopularMovies().getOrDefault(emptyList())
+        if (popular.isNotEmpty()) return Result.success(popular)
+        return fetchTrendingMoviesDay()
+    }
 
     suspend fun fetchLatestMoviesPage(
         page: Int = 1,
@@ -438,8 +444,14 @@ class TmdbRepository(private val apiKey: String) {
         )
     }
 
-    suspend fun fetchLatestTv(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> =
-        fetchLatestTvPage(page = 1, today = today).map { it.items }
+    suspend fun fetchLatestTv(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> {
+        val pageRes = fetchLatestTvPage(page = 1, today = today)
+        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
+        if (items.isNotEmpty()) return Result.success(items)
+        val popular = fetchPopularTv().getOrDefault(emptyList())
+        if (popular.isNotEmpty()) return Result.success(popular)
+        return fetchTrendingTvDay()
+    }
 
     suspend fun fetchLatestTvPage(
         page: Int = 1,
@@ -576,8 +588,12 @@ class TmdbRepository(private val apiKey: String) {
         providerId: String,
         region: String = "US",
         today: LocalDate = LocalDate.now(),
-    ): Result<List<TmdbMediaDto>> =
-        discoverMoviesByProviderPage(providerId = providerId, page = 1, region = region, today = today).map { it.items }
+    ): Result<List<TmdbMediaDto>> {
+        val pageRes = discoverMoviesByProviderPage(providerId = providerId, page = 1, region = region, today = today)
+        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
+        if (items.isNotEmpty()) return Result.success(items)
+        return fetchPopularMovies()
+    }
 
     suspend fun discoverMoviesByProviderPage(
         providerId: String,
@@ -630,8 +646,12 @@ class TmdbRepository(private val apiKey: String) {
         providerId: String,
         region: String = "US",
         today: LocalDate = LocalDate.now(),
-    ): Result<List<TmdbMediaDto>> =
-        discoverTvByProviderPage(providerId = providerId, page = 1, region = region, today = today).map { it.items }
+    ): Result<List<TmdbMediaDto>> {
+        val pageRes = discoverTvByProviderPage(providerId = providerId, page = 1, region = region, today = today)
+        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
+        if (items.isNotEmpty()) return Result.success(items)
+        return fetchPopularTv()
+    }
 
     suspend fun discoverTvByProviderPage(
         providerId: String,
@@ -717,6 +737,7 @@ class TmdbRepository(private val apiKey: String) {
 
     private suspend fun <T> runSafe(block: suspend () -> T): Result<T> {
         if (!isConfigured()) {
+            android.util.Log.e("TmdbRepository", "TMDB_API_KEY is blank or unconfigured at runtime.")
             return Result.failure(IllegalStateException("TMDB_API_KEY not configured in AI Studio Secrets."))
         }
         return try {

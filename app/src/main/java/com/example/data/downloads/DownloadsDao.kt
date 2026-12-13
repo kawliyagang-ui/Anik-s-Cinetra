@@ -44,7 +44,7 @@ interface DownloadsDao {
     )
 
     @Query(
-        "UPDATE downloaded_media SET lastPositionMs = :positionMs, durationMs = :durationMs, lastWatchedAtMs = :watchedAtMs, updatedAtMs = :watchedAtMs WHERE id = :id"
+        "UPDATE downloaded_media SET lastPositionMs = :positionMs, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END, lastWatchedAtMs = :watchedAtMs, updatedAtMs = :watchedAtMs WHERE id = :id"
     )
     suspend fun updatePlaybackPosition(
         id: String,

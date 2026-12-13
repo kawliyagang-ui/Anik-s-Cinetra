@@ -248,6 +248,7 @@ class MainViewModel(
     private val themePreferencesStore: ThemePreferencesStore,
     private val tmdbRepository: TmdbRepository,
     private val homeCatalogCacheStore: HomeCatalogCacheStore? = null,
+    private val onNewReleaseAlertsSync: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
     private companion object {
@@ -501,6 +502,7 @@ class MainViewModel(
                 localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
             }.getOrDefault(true)
             ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
+            onNewReleaseAlertsSync(alertsEnabled)
         }
     }
 
@@ -725,11 +727,43 @@ class MainViewModel(
                 throw c
             } catch (e: Exception) {
                 Log.w(TAG, "Failed refreshing Home TMDB catalog", e)
-                _tmdbState.value = _tmdbState.value.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    error = if (!hasExistingData) (e.localizedMessage ?: "Failed to load catalog.") else null,
-                )
+                val current = _tmdbState.value
+                val hasData = current.trendingMovies.isNotEmpty() || current.latestMovies.isNotEmpty() || current.popularMovies.isNotEmpty() || current.trending.isNotEmpty()
+                if (hasData) {
+                    _tmdbState.value = current.copy(isLoading = false, isRefreshing = false, error = null)
+                } else {
+                    val diskFallback = homeCatalogCacheStore?.readIfFresh(nowMs = Long.MAX_VALUE, todayDate = todayIso)
+                    if (diskFallback != null && (diskFallback.trendingMovies.isNotEmpty() || diskFallback.latestMovies.isNotEmpty())) {
+                        _tmdbState.value = current.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            fetchedAtMs = diskFallback.fetchedAtMs,
+                            fetchedDate = diskFallback.fetchedDate,
+                            trending = diskFallback.trending,
+                            trendingMovies = diskFallback.trendingMovies,
+                            trendingTv = diskFallback.trendingTv,
+                            popularMovies = diskFallback.popularMovies,
+                            latestMovies = diskFallback.latestMovies,
+                            topRatedMovies = diskFallback.topRatedMovies,
+                            popularTv = diskFallback.popularTv,
+                            latestTv = diskFallback.latestTv,
+                            ottMoviesByPlatform = diskFallback.ottMoviesByPlatform,
+                            ottTvByPlatform = diskFallback.ottTvByPlatform,
+                            topRatedTv = diskFallback.topRatedTv,
+                            upcomingMovies = diskFallback.upcomingMovies,
+                            upcomingTv = diskFallback.upcomingTv,
+                            genres = diskFallback.genres,
+                            error = null,
+                        )
+                    } else {
+                        _tmdbState.value = current.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = if (!tmdbRepository.isConfigured()) "Configure TMDB_API_KEY in AI Studio Secrets for live TMDB feeds."
+                                    else (e.localizedMessage ?: "Failed to load catalog. Tap Retry."),
+                        )
+                    }
+                }
             } finally {
                 if (_tmdbState.value.isRefreshing || _tmdbState.value.isLoading) {
                     _tmdbState.value = _tmdbState.value.copy(isLoading = false, isRefreshing = false)
@@ -1235,6 +1269,7 @@ class MainViewModel(
         viewModelScope.launch {
             localLibrary.setNewReleaseAlertsEnabled(enabled)
             ReleaseNotificationHelper.syncTopicSubscription(enabled)
+            onNewReleaseAlertsSync(enabled)
             _actionMessage.value = if (enabled) {
                 "New release alerts enabled"
             } else {
@@ -1526,6 +1561,8 @@ class MainViewModel(
         positionMs: Long,
         durationMs: Long,
         item: DownloadedMediaEntity,
+        explicitSeekToStart: Boolean = false,
+        completed: Boolean = false,
     ) {
         viewModelScope.launch {
             downloadsRepository.savePlaybackPosition(
@@ -1538,6 +1575,9 @@ class MainViewModel(
                 seasonNumber = item.seasonNumber,
                 episodeNumber = item.episodeNumber,
                 episodeTitle = item.title,
+                explicitSeekToStart = explicitSeekToStart,
+                completed = completed,
+                allowNaturalCompletion = false,
             )
         }
     }
@@ -1546,10 +1586,19 @@ class MainViewModel(
         playbackItem: UniversalPlaybackItem,
         positionMs: Long,
         durationMs: Long,
+        explicitSeekToStart: Boolean = false,
+        completed: Boolean = false,
     ) {
         viewModelScope.launch {
             if (playbackItem.mediaType == "local") {
-                localMediaRepository.updatePlaybackProgress(playbackItem.uri.toString(), positionMs, durationMs)
+                localMediaRepository.updatePlaybackProgress(
+                    uriString = playbackItem.uri.toString(),
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    explicitSeekToStart = explicitSeekToStart,
+                    completed = completed,
+                    allowNaturalCompletion = false,
+                )
             } else {
                 downloadsRepository.savePlaybackPosition(
                     downloadId = playbackItem.playbackId,
@@ -1561,6 +1610,9 @@ class MainViewModel(
                     seasonNumber = playbackItem.seasonNumber,
                     episodeNumber = playbackItem.episodeNumber,
                     episodeTitle = playbackItem.title,
+                    explicitSeekToStart = explicitSeekToStart,
+                    completed = completed,
+                    allowNaturalCompletion = false,
                 )
             }
         }
@@ -1570,57 +1622,59 @@ class MainViewModel(
         entity: DownloadedMediaEntity,
         playlistEntities: List<DownloadedMediaEntity>,
     ): UniversalPlaybackItem {
-        val autoSubs = if (playerSettings.value.autoDetectSubtitles && entity.localFilePath.isNotBlank()) {
+        val freshEntity = downloadsRepository.getDownload(entity.id) ?: entity
+        val autoSubs = if (playerSettings.value.autoDetectSubtitles && freshEntity.localFilePath.isNotBlank()) {
             localMediaRepository.findMatchingExternalSubtitles(
-                Uri.fromFile(File(entity.localFilePath)),
-                entity.title,
+                Uri.fromFile(File(freshEntity.localFilePath)),
+                freshEntity.title,
             )
         } else {
             emptyList()
         }
 
         val mappedPlaylist = playlistEntities.map { ep ->
+            val freshEp = downloadsRepository.getDownload(ep.id) ?: ep
             UniversalPlaybackItem(
-                playbackId = ep.id,
-                uri = Uri.fromFile(File(ep.localFilePath)),
-                title = ep.seriesTitle?.takeIf { it.isNotBlank() } ?: ep.title,
-                subtitle = if (ep.mediaType == "episode" && ep.seasonNumber != null && ep.episodeNumber != null) {
-                    "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}"
+                playbackId = freshEp.id,
+                uri = Uri.fromFile(File(freshEp.localFilePath)),
+                title = freshEp.seriesTitle?.takeIf { it.isNotBlank() } ?: freshEp.title,
+                subtitle = if (freshEp.mediaType == "episode" && freshEp.seasonNumber != null && freshEp.episodeNumber != null) {
+                    "S${freshEp.seasonNumber} • E${freshEp.episodeNumber}: ${freshEp.title}"
                 } else {
                     "Downloaded Offline"
                 },
-                posterUrl = ep.posterUrl,
-                initialPositionMs = ep.lastPositionMs,
-                durationMs = ep.durationMs,
+                posterUrl = freshEp.posterUrl,
+                initialPositionMs = freshEp.lastPositionMs,
+                durationMs = freshEp.durationMs,
                 isLocalOffline = true,
-                mediaType = ep.mediaType,
-                contentId = ep.contentId,
-                seriesId = ep.seriesId,
-                seriesTitle = ep.seriesTitle,
-                seasonNumber = ep.seasonNumber,
-                episodeNumber = ep.episodeNumber,
+                mediaType = freshEp.mediaType,
+                contentId = freshEp.contentId,
+                seriesId = freshEp.seriesId,
+                seriesTitle = freshEp.seriesTitle,
+                seasonNumber = freshEp.seasonNumber,
+                episodeNumber = freshEp.episodeNumber,
             )
         }
 
         return UniversalPlaybackItem(
-            playbackId = entity.id,
-            uri = Uri.fromFile(File(entity.localFilePath)),
-            title = entity.seriesTitle?.takeIf { it.isNotBlank() } ?: entity.title,
-            subtitle = if (entity.mediaType == "episode" && entity.seasonNumber != null && entity.episodeNumber != null) {
-                "S${entity.seasonNumber} • E${entity.episodeNumber}: ${entity.title}"
+            playbackId = freshEntity.id,
+            uri = Uri.fromFile(File(freshEntity.localFilePath)),
+            title = freshEntity.seriesTitle?.takeIf { it.isNotBlank() } ?: freshEntity.title,
+            subtitle = if (freshEntity.mediaType == "episode" && freshEntity.seasonNumber != null && freshEntity.episodeNumber != null) {
+                "S${freshEntity.seasonNumber} • E${freshEntity.episodeNumber}: ${freshEntity.title}"
             } else {
                 "Downloaded Offline"
             },
-            posterUrl = entity.posterUrl,
-            initialPositionMs = entity.lastPositionMs,
-            durationMs = entity.durationMs,
+            posterUrl = freshEntity.posterUrl,
+            initialPositionMs = freshEntity.lastPositionMs,
+            durationMs = freshEntity.durationMs,
             isLocalOffline = true,
-            mediaType = entity.mediaType,
-            contentId = entity.contentId,
-            seriesId = entity.seriesId,
-            seriesTitle = entity.seriesTitle,
-            seasonNumber = entity.seasonNumber,
-            episodeNumber = entity.episodeNumber,
+            mediaType = freshEntity.mediaType,
+            contentId = freshEntity.contentId,
+            seriesId = freshEntity.seriesId,
+            seriesTitle = freshEntity.seriesTitle,
+            seasonNumber = freshEntity.seasonNumber,
+            episodeNumber = freshEntity.episodeNumber,
             playlist = mappedPlaylist,
             externalSubtitles = autoSubs,
         )
@@ -1630,35 +1684,37 @@ class MainViewModel(
         video: LocalVideoEntity,
         playlistVideos: List<LocalVideoEntity>,
     ): UniversalPlaybackItem {
-        val uri = Uri.parse(video.uriString)
+        val freshVideo = localMediaRepository.getByUri(video.uriString) ?: video
+        val uri = Uri.parse(freshVideo.uriString)
         val autoSubs = if (playerSettings.value.autoDetectSubtitles) {
-            localMediaRepository.findMatchingExternalSubtitles(uri, video.title)
+            localMediaRepository.findMatchingExternalSubtitles(uri, freshVideo.title)
         } else {
             emptyList()
         }
         val mappedPlaylist = playlistVideos.map { v ->
+            val freshItem = localMediaRepository.getByUri(v.uriString) ?: v
             UniversalPlaybackItem(
-                playbackId = v.uriString,
-                uri = Uri.parse(v.uriString),
-                title = v.title,
-                subtitle = v.folderName,
-                initialPositionMs = v.lastPositionMs,
-                durationMs = v.durationMs,
+                playbackId = freshItem.uriString,
+                uri = Uri.parse(freshItem.uriString),
+                title = freshItem.title,
+                subtitle = freshItem.folderName,
+                initialPositionMs = freshItem.lastPositionMs,
+                durationMs = freshItem.durationMs,
                 isLocalOffline = true,
                 mediaType = "local",
-                contentId = v.uriString,
+                contentId = freshItem.uriString,
             )
         }
         return UniversalPlaybackItem(
-            playbackId = video.uriString,
+            playbackId = freshVideo.uriString,
             uri = uri,
-            title = video.title,
-            subtitle = video.folderName,
-            initialPositionMs = video.lastPositionMs,
-            durationMs = video.durationMs,
+            title = freshVideo.title,
+            subtitle = freshVideo.folderName,
+            initialPositionMs = freshVideo.lastPositionMs,
+            durationMs = freshVideo.durationMs,
             isLocalOffline = true,
             mediaType = "local",
-            contentId = video.uriString,
+            contentId = freshVideo.uriString,
             playlist = mappedPlaylist,
             externalSubtitles = autoSubs,
         )

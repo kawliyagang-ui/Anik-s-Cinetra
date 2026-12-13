@@ -104,11 +104,20 @@ import com.example.data.downloads.DownloadedMediaEntity
 import com.example.data.downloads.DownloadsRepository
 import com.example.data.localmedia.LocalMediaRepository
 import com.example.data.localmedia.LocalVideoEntity
+import com.example.notifications.LatestReleasesWorkScheduler
 import com.example.notifications.NotificationDeepLinkParser
 import com.example.notifications.NotificationDeepLinkTarget
 import com.example.notifications.ReleaseNotificationHelper
 import com.example.player.PlayerSettingsStore
 import com.example.player.UniversalPlaybackItem
+import com.example.update.AppInstaller
+import com.example.update.AppUpdateDialog
+import com.example.update.AppUpdatePolicy
+import com.example.update.AppUpdatePreferences
+import com.example.update.GithubReleaseInfo
+import com.example.update.GithubUpdater
+import com.example.update.UpdateDownloadState
+import kotlinx.coroutines.Job
 import com.example.ui.player.CinetraUniversalPlayerScreen
 import com.example.ui.player.ExternalDownloadLauncher
 import com.example.ui.player.PlayerSettingsScreen
@@ -306,6 +315,9 @@ private fun CinetraMainShell(
                     themePreferencesStore = themePreferencesStore,
                     tmdbRepository = TmdbRepository(BuildConfig.TMDB_API_KEY),
                     homeCatalogCacheStore = HomeCatalogCacheStore(app.applicationContext),
+                    onNewReleaseAlertsSync = { enabled ->
+                        LatestReleasesWorkScheduler.sync(app.applicationContext, enabled)
+                    },
                 )
             }
         },
@@ -403,6 +415,72 @@ private fun CinetraMainShell(
         viewModel.setNotificationPromptShown(true)
     }
 
+    var availableUpdate by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    var isCheckingForUpdates by remember { mutableStateOf(false) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                needsInstallPermission = !AppInstaller.canInstallPackages(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val checkForAppUpdate: (Boolean) -> Unit = { manual ->
+        if (!isCheckingForUpdates) {
+            val nowMs = System.currentTimeMillis()
+            val shouldRun = manual || AppUpdatePolicy.shouldAutoCheck(
+                lastCheckMs = AppUpdatePreferences.getLastCheckTime(context),
+                nowMs = nowMs,
+            )
+            if (shouldRun) {
+                scope.launch {
+                    isCheckingForUpdates = true
+                    try {
+                        val result = GithubUpdater.fetchLatestRelease()
+                        result.onSuccess { release ->
+                            AppUpdatePreferences.setLastCheckTime(context, System.currentTimeMillis())
+                            val today = java.time.LocalDate.now().toString()
+                            val shouldOffer = AppUpdatePolicy.shouldOfferUpdate(
+                                remoteVersion = release.versionName,
+                                installedVersion = BuildConfig.VERSION_NAME,
+                                dismissedVersion = AppUpdatePreferences.getDismissedVersion(context),
+                                dismissedDate = AppUpdatePreferences.getDismissedDate(context),
+                                todayDate = today,
+                                manualCheck = manual,
+                            )
+                            if (shouldOffer) {
+                                updateDownloadState = UpdateDownloadState.Idle
+                                needsInstallPermission = !AppInstaller.canInstallPackages(context)
+                                availableUpdate = release
+                            } else if (manual) {
+                                if (GithubUpdater.isNewerVersion(release.versionName, BuildConfig.VERSION_NAME)) {
+                                    updateDownloadState = UpdateDownloadState.Idle
+                                    needsInstallPermission = !AppInstaller.canInstallPackages(context)
+                                    availableUpdate = release
+                                } else {
+                                    viewModel.showMessage("You're up to date (v${BuildConfig.VERSION_NAME})")
+                                }
+                            }
+                        }.onFailure { err ->
+                            if (manual) {
+                                viewModel.showMessage("Update check failed: ${err.message ?: "Network error"}")
+                            }
+                        }
+                    } finally {
+                        isCheckingForUpdates = false
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
@@ -415,6 +493,7 @@ private fun CinetraMainShell(
         } else if (viewModel.shouldShowNotificationPrompt()) {
             showFirstLaunchDialog = true
         }
+        checkForAppUpdate(false)
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -875,6 +954,8 @@ private fun CinetraMainShell(
                         onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                         onOpenTerms = { showTermsAndConditions = true },
                         onOpenSecurity = { showSecurityPolicy = true },
+                        onCheckForUpdates = { checkForAppUpdate(true) },
+                        isCheckingForUpdates = isCheckingForUpdates,
                     )
                 }
             }
@@ -1016,5 +1097,80 @@ private fun CinetraMainShell(
                 }
             }
         }
+    }
+
+    val pendingUpdate = availableUpdate
+    if (pendingUpdate != null && !showFirstLaunchDialog) {
+        AppUpdateDialog(
+            release = pendingUpdate,
+            installedVersion = BuildConfig.VERSION_NAME,
+            downloadState = updateDownloadState,
+            needsInstallPermission = needsInstallPermission,
+            onStartDownload = {
+                updateDownloadJob?.cancel()
+                updateDownloadState = UpdateDownloadState.Downloading(0, 0L, pendingUpdate.apkSize)
+                updateDownloadJob = scope.launch {
+                    val result = AppInstaller.downloadApk(
+                        context = context,
+                        downloadUrl = pendingUpdate.apkDownloadUrl,
+                        expectedSize = pendingUpdate.apkSize,
+                        onProgress = { pct, dlBytes, totalBytes ->
+                            updateDownloadState = UpdateDownloadState.Downloading(pct, dlBytes, totalBytes)
+                        },
+                    )
+                    result.onSuccess { file ->
+                        val canInstall = AppInstaller.canInstallPackages(context)
+                        needsInstallPermission = !canInstall
+                        updateDownloadState = UpdateDownloadState.ReadyToInstall(file)
+                        if (canInstall) {
+                            runCatching { AppInstaller.launchInstaller(context, file) }
+                                .onFailure { err ->
+                                    updateDownloadState = UpdateDownloadState.Error(
+                                        err.message ?: "Unable to launch Android installer."
+                                    )
+                                }
+                        }
+                    }.onFailure { err ->
+                        if (err is CancellationException) {
+                            updateDownloadState = UpdateDownloadState.Idle
+                        } else {
+                            updateDownloadState = UpdateDownloadState.Error(
+                                err.message ?: "Download failed. Please try again."
+                            )
+                        }
+                    }
+                }
+            },
+            onCancelDownload = {
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
+                updateDownloadState = UpdateDownloadState.Idle
+            },
+            onInstallReadyApk = {
+                val ready = updateDownloadState as? UpdateDownloadState.ReadyToInstall ?: return@AppUpdateDialog
+                val canInstall = AppInstaller.canInstallPackages(context)
+                needsInstallPermission = !canInstall
+                if (canInstall) {
+                    runCatching { AppInstaller.launchInstaller(context, ready.file) }
+                        .onFailure { err ->
+                            updateDownloadState = UpdateDownloadState.Error(
+                                err.message ?: "Unable to launch Android installer."
+                            )
+                        }
+                } else {
+                    AppInstaller.openUnknownAppSourcesSettings(context)
+                }
+            },
+            onOpenUnknownSourcesSettings = {
+                AppInstaller.openUnknownAppSourcesSettings(context)
+            },
+            onLater = {
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
+                AppUpdatePreferences.dismissVersionToday(context, pendingUpdate.versionName)
+                updateDownloadState = UpdateDownloadState.Idle
+                availableUpdate = null
+            },
+        )
     }
 }

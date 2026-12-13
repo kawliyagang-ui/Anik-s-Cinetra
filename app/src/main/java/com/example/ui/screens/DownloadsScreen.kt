@@ -63,6 +63,7 @@ import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.StatusPill
 import com.example.data.downloads.DownloadStatus
 import com.example.data.downloads.DownloadedMediaEntity
+import com.example.player.PlaybackProgressPolicy
 import com.example.ui.player.formatDurationMs
 import com.example.viewmodel.MainViewModel
 import java.io.File
@@ -172,15 +173,27 @@ fun MyDownloadsScreen(
                 }
             }
             items(completedMovies, key = { it.id }) { movie ->
+                val progressInfo = remember(movie.lastPositionMs, movie.durationMs) {
+                    PlaybackProgressPolicy.computeDisplayProgress(movie.lastPositionMs, movie.durationMs)
+                }
+                val progressSummary = remember(movie.lastPositionMs, movie.durationMs) {
+                    PlaybackProgressPolicy.formatCardProgressSummary(movie.lastPositionMs, movie.durationMs)
+                }
                 OfflineMediaCard(
                     title = movie.title,
                     subtitle = buildString {
                         append(formatBytes(movie.totalBytes))
-                        if (movie.durationMs > 0L) append(" • ${formatDurationMs(movie.durationMs)}")
-                        if (movie.lastPositionMs > 1_000L) append(" • Resume ${formatDurationMs(movie.lastPositionMs)}")
+                        if (movie.durationMs > 0L && !progressInfo.hasMeaningfulProgress) {
+                            append(" • ${formatDurationMs(movie.durationMs)}")
+                        }
+                        if (progressInfo.isCompleted) {
+                            append(" • Watched")
+                        }
                     },
+                    progressSummary = progressSummary,
                     posterUrl = movie.posterUrl,
-                    progress = if (movie.durationMs > 0L) (movie.lastPositionMs.toFloat() / movie.durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                    progress = if (progressInfo.hasMeaningfulProgress) progressInfo.progressFraction else 0f,
+                    canResume = progressInfo.hasMeaningfulProgress,
                     onPlay = { onPlayOffline(movie, listOf(movie)) },
                     onDelete = { viewModel.deleteDownload(movie.id) },
                 )
@@ -198,7 +211,8 @@ fun MyDownloadsScreen(
                 val seriesTitle = epList.firstOrNull()?.seriesTitle?.takeIf { it.isNotBlank() } ?: seriesKey
                 val history = seriesHistory.find { it.seriesId == seriesKey }
                 val resumeEpisode = history?.let { h ->
-                    epList.find { it.seasonNumber == h.lastSeasonNumber && it.episodeNumber == h.lastEpisodeNumber }
+                    epList.find { it.contentId == h.lastEpisodeId || it.id == h.lastEpisodeId }
+                        ?: epList.find { it.seasonNumber == h.lastSeasonNumber && it.episodeNumber == h.lastEpisodeNumber }
                 }
 
                 item(key = "series_$seriesKey") {
@@ -217,6 +231,11 @@ fun MyDownloadsScreen(
                                 )
                             }
                             if (resumeEpisode != null) {
+                                val epProgress = PlaybackProgressPolicy.computeDisplayProgress(
+                                    resumeEpisode.lastPositionMs,
+                                    resumeEpisode.durationMs,
+                                )
+                                val btnPrefix = if (epProgress.hasMeaningfulProgress) "Resume" else "Play"
                                 Button(
                                     onClick = { onPlayOffline(resumeEpisode, epList) },
                                     colors = ButtonDefaults.buttonColors(
@@ -227,7 +246,7 @@ fun MyDownloadsScreen(
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Resume S${resumeEpisode.seasonNumber}E${resumeEpisode.episodeNumber}")
+                                    Text("$btnPrefix S${resumeEpisode.seasonNumber}E${resumeEpisode.episodeNumber}")
                                 }
                             }
                         }
@@ -235,15 +254,27 @@ fun MyDownloadsScreen(
                 }
 
                 items(epList, key = { it.id }) { ep ->
+                    val epProgressInfo = remember(ep.lastPositionMs, ep.durationMs) {
+                        PlaybackProgressPolicy.computeDisplayProgress(ep.lastPositionMs, ep.durationMs)
+                    }
+                    val epProgressSummary = remember(ep.lastPositionMs, ep.durationMs) {
+                        PlaybackProgressPolicy.formatCardProgressSummary(ep.lastPositionMs, ep.durationMs)
+                    }
                     OfflineMediaCard(
                         title = "S${ep.seasonNumber ?: 1} • E${ep.episodeNumber ?: 1}: ${ep.title}",
                         subtitle = buildString {
                             append(formatBytes(ep.totalBytes))
-                            if (ep.durationMs > 0L) append(" • ${formatDurationMs(ep.durationMs)}")
-                            if (ep.lastPositionMs > 1_000L) append(" • Resume ${formatDurationMs(ep.lastPositionMs)}")
+                            if (ep.durationMs > 0L && !epProgressInfo.hasMeaningfulProgress) {
+                                append(" • ${formatDurationMs(ep.durationMs)}")
+                            }
+                            if (epProgressInfo.isCompleted) {
+                                append(" • Watched")
+                            }
                         },
+                        progressSummary = epProgressSummary,
                         posterUrl = ep.posterUrl,
-                        progress = if (ep.durationMs > 0L) (ep.lastPositionMs.toFloat() / ep.durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                        progress = if (epProgressInfo.hasMeaningfulProgress) epProgressInfo.progressFraction else 0f,
+                        canResume = epProgressInfo.hasMeaningfulProgress,
                         onPlay = { onPlayOffline(ep, epList) },
                         onDelete = { viewModel.deleteDownload(ep.id) },
                     )
@@ -360,8 +391,10 @@ private fun ActiveDownloadRow(
 private fun OfflineMediaCard(
     title: String,
     subtitle: String,
+    progressSummary: String?,
     posterUrl: String,
     progress: Float,
+    canResume: Boolean,
     onPlay: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -396,10 +429,21 @@ private fun OfflineMediaCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                if (progress > 0.01f) {
+                if (!progressSummary.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = progressSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (canResume && progress > 0f) {
                     Spacer(modifier = Modifier.height(6.dp))
                     LinearProgressIndicator(
-                        progress = { progress },
+                        progress = { progress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                         color = palette.accentBright,
                         trackColor = palette.trackBackground,
@@ -418,7 +462,7 @@ private fun OfflineMediaCard(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = playContentColor)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (progress > 0.02f) "Resume Offline" else "Play", fontWeight = FontWeight.Bold, color = playContentColor)
+                Text(if (canResume) "Resume" else "Play", fontWeight = FontWeight.Bold, color = playContentColor)
             }
             IconButton(
                 onClick = onDelete,

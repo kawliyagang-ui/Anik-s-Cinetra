@@ -26,7 +26,9 @@ class LibVlcEngineAdapter(
 ) {
     private companion object {
         const val TAG = "CinetraLibVLC"
-        const val SEEK_SETTLE_GRACE_MS = 650L
+        const val SEEK_SETTLE_GRACE_MS = 2_500L
+        const val SEEK_RETRY_INTERVAL_MS = 700L
+        const val MAX_SEEK_RETRIES = 4
     }
 
     private val appContext: Context = context.applicationContext
@@ -43,6 +45,9 @@ class LibVlcEngineAdapter(
     private var pendingSeekMs: Long = 0L
     private var hasPendingSeek: Boolean = false
     private var lastSeekRequestedAtMs: Long = 0L
+    private var lastSeekAttemptAtMs: Long = 0L
+    private var seekRetryCount: Int = 0
+    private var notifiedSeekUnavailableForAttempt: Boolean = false
     private var playWhenReady: Boolean = true
     private var hasStartedPlayback: Boolean = false
     private var hasEnded: Boolean = false
@@ -73,8 +78,11 @@ class LibVlcEngineAdapter(
 
         sink.onPreparing(true)
         pendingSeekMs = startPositionMs.coerceAtLeast(0L)
-        hasPendingSeek = pendingSeekMs > 1_000L
+        hasPendingSeek = pendingSeekMs > 0L
         lastSeekRequestedAtMs = 0L
+        lastSeekAttemptAtMs = 0L
+        seekRetryCount = 0
+        notifiedSeekUnavailableForAttempt = false
         playWhenReady = true
         hasStartedPlayback = false
         hasEnded = false
@@ -159,10 +167,10 @@ class LibVlcEngineAdapter(
                         return@setEventListener
                     }
                     sink.onIsPlayingChanged(true)
-                    if (hasPendingSeek && pendingSeekMs > 1_000L) {
-                        hasPendingSeek = false
-                        lastSeekRequestedAtMs = System.currentTimeMillis()
-                        runCatching { player.time = pendingSeekMs }
+                    val len = runCatching { player.length }.getOrDefault(0L)
+                    if (len > 0L) lastKnownDurationMs = len
+                    if (hasPendingSeek && pendingSeekMs >= 0L) {
+                        attemptApplyPendingSeek(player, usePositionFallback = false)
                     }
                     runCatching {
                         player.rate = currentSpeed
@@ -175,10 +183,9 @@ class LibVlcEngineAdapter(
 
                 MediaPlayer.Event.SeekableChanged -> {
                     val seekable = runCatching { player.isSeekable }.getOrDefault(false)
-                    if (seekable && hasPendingSeek && pendingSeekMs > 1_000L) {
-                        hasPendingSeek = false
-                        lastSeekRequestedAtMs = System.currentTimeMillis()
-                        runCatching { player.time = pendingSeekMs }
+                    sink.onSeekabilityChanged(seekable)
+                    if (seekable && hasPendingSeek) {
+                        attemptApplyPendingSeek(player, usePositionFallback = false)
                     }
                 }
 
@@ -192,17 +199,48 @@ class LibVlcEngineAdapter(
                     val dur = runCatching { player.length }.getOrDefault(0L).takeIf { it > 0L } ?: lastKnownDurationMs
                     lastKnownDurationMs = dur
                     val now = System.currentTimeMillis()
-                    val settlingSeek = (now - lastSeekRequestedAtMs) < SEEK_SETTLE_GRACE_MS &&
-                        kotlin.math.abs(rawTime - pendingSeekMs) > 1_500L
-                    if (!hasPendingSeek && !settlingSeek) {
-                        lastKnownPositionMs = rawTime
-                        sink.onPositionUpdated(rawTime, dur)
+                    if (hasPendingSeek) {
+                        val arrived = kotlin.math.abs(rawTime - pendingSeekMs) <= PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
+                        if (arrived) {
+                            hasPendingSeek = false
+                            seekRetryCount = 0
+                            lastKnownPositionMs = rawTime
+                            sink.onPositionUpdated(rawTime, dur)
+                        } else {
+                            val seekable = runCatching { player.isSeekable }.getOrDefault(false)
+                            if (seekable && (now - lastSeekAttemptAtMs) >= SEEK_RETRY_INTERVAL_MS && seekRetryCount < MAX_SEEK_RETRIES) {
+                                attemptApplyPendingSeek(player, usePositionFallback = seekRetryCount >= 1)
+                            } else if (!seekable && hasStartedPlayback && (now - lastSeekRequestedAtMs) > 1_500L && !notifiedSeekUnavailableForAttempt && pendingSeekMs > PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                                notifiedSeekUnavailableForAttempt = true
+                                sink.onSeekabilityChanged(false)
+                                sink.onSeekUnavailable("This video file cannot be seeked in LibVLC.")
+                                hasPendingSeek = false
+                                lastKnownPositionMs = rawTime
+                                sink.onPositionUpdated(rawTime, dur)
+                            } else if ((now - lastSeekRequestedAtMs) >= PlaybackProgressPolicy.SEEK_SETTLE_TIMEOUT_MS + 1_000L && seekRetryCount >= MAX_SEEK_RETRIES) {
+                                hasPendingSeek = false
+                                if (rawTime > 1_000L || pendingSeekMs <= PlaybackProgressPolicy.EXPLICIT_START_THRESHOLD_MS) {
+                                    lastKnownPositionMs = rawTime
+                                    sink.onPositionUpdated(rawTime, dur)
+                                }
+                            }
+                        }
+                    } else {
+                        val settlingSeek = (now - lastSeekRequestedAtMs) < SEEK_SETTLE_GRACE_MS &&
+                            kotlin.math.abs(rawTime - pendingSeekMs) > PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS
+                        if (!settlingSeek) {
+                            lastKnownPositionMs = rawTime
+                            sink.onPositionUpdated(rawTime, dur)
+                        }
                     }
                 }
 
                 MediaPlayer.Event.LengthChanged -> {
                     if (event.lengthChanged > 0L) {
                         lastKnownDurationMs = event.lengthChanged
+                        if (hasPendingSeek && hasStartedPlayback && runCatching { player.isSeekable }.getOrDefault(false)) {
+                            attemptApplyPendingSeek(player, usePositionFallback = false)
+                        }
                         sink.onPositionUpdated(currentPositionMs(), event.lengthChanged)
                     }
                 }
@@ -471,20 +509,52 @@ class LibVlcEngineAdapter(
         sink.onIsPlayingChanged(false)
     }
 
+    private fun attemptApplyPendingSeek(player: MediaPlayer, usePositionFallback: Boolean) {
+        val dur = runCatching { player.length }.getOrDefault(0L).takeIf { it > 0L } ?: lastKnownDurationMs
+        val target = PlaybackProgressPolicy.clampSeekTarget(pendingSeekMs, dur)
+        pendingSeekMs = target
+        lastKnownPositionMs = target
+        lastSeekAttemptAtMs = System.currentTimeMillis()
+        seekRetryCount++
+        runCatching {
+            val applied = if (usePositionFallback && dur > 0L) {
+                val frac = (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                player.setPosition(frac)
+                true
+            } else {
+                player.setTime(target) >= 0L
+            }
+            if (!applied && dur > 0L) {
+                val frac = (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                player.setPosition(frac)
+            }
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val dur = durationMs()
-        val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        val target = PlaybackProgressPolicy.clampSeekTarget(positionMs, dur)
         pendingSeekMs = target
         lastKnownPositionMs = target
         lastSeekRequestedAtMs = System.currentTimeMillis()
-        val player = mediaPlayer
-        if (player != null && hasStartedPlayback && runCatching { player.isSeekable }.getOrDefault(true)) {
-            hasPendingSeek = false
-            runCatching { player.time = target }
+        lastSeekAttemptAtMs = 0L
+        seekRetryCount = 0
+        notifiedSeekUnavailableForAttempt = false
+        hasPendingSeek = true
+
+        val player = mediaPlayer ?: return
+        if (!hasStartedPlayback) return
+        val seekable = runCatching { player.isSeekable }.getOrDefault(false)
+        if (seekable) {
+            attemptApplyPendingSeek(player, usePositionFallback = false)
         } else {
-            hasPendingSeek = true
+            // Keep pending seek in case SeekableChanged arrives shortly after Playing;
+            // TimeChanged will notify honestly if it remains non-seekable.
+            Log.d(TAG, "LibVLC not yet seekable for target=$target ms; holding as pending seek")
         }
     }
+
+    fun isSeekable(): Boolean = runCatching { mediaPlayer?.isSeekable == true }.getOrDefault(true)
 
     fun setSpeed(speed: Float) {
         currentSpeed = speed.coerceIn(0.25f, 3.0f)
@@ -497,6 +567,10 @@ class LibVlcEngineAdapter(
         }
         val now = System.currentTimeMillis()
         if ((now - lastSeekRequestedAtMs) < SEEK_SETTLE_GRACE_MS) {
+            val live = runCatching { mediaPlayer?.time }.getOrNull()?.takeIf { it >= 0L }
+            if (live != null && kotlin.math.abs(live - pendingSeekMs) <= PlaybackProgressPolicy.SEEK_ARRIVAL_TOLERANCE_MS) {
+                lastKnownPositionMs = live
+            }
             return lastKnownPositionMs.coerceAtLeast(0L)
         }
         val liveTime = runCatching { mediaPlayer?.time }.getOrNull()?.takeIf { it >= 0L }

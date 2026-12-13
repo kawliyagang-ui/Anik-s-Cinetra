@@ -73,8 +73,8 @@ object AppInstaller {
     ): Result<File> = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         var fos: FileOutputStream? = null
+        val file = File(context.cacheDir, "cinetra_update.apk")
         try {
-            val file = File(context.cacheDir, "cinetra_update.apk")
             if (file.exists()) file.delete()
 
             val url = URL(downloadUrl)
@@ -92,7 +92,8 @@ object AppInstaller {
 
             val contentLength = connection.contentLengthLong.let { if (it > 0L) it else expectedSize }
             val inputStream = connection.inputStream
-            fos = FileOutputStream(file)
+            val out = FileOutputStream(file)
+            fos = out
 
             val buffer = ByteArray(8_192)
             var downloadedBytes = 0L
@@ -101,11 +102,12 @@ object AppInstaller {
 
             while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                 if (!coroutineContext.isActive) {
-                    fos.close()
+                    out.close()
+                    fos = null
                     file.delete()
                     return@withContext Result.failure(Exception("Download cancelled"))
                 }
-                fos.write(buffer, 0, bytesRead)
+                out.write(buffer, 0, bytesRead)
                 downloadedBytes += bytesRead
 
                 val percent = if (contentLength > 0L) {
@@ -118,23 +120,29 @@ object AppInstaller {
                     onProgress(percent, downloadedBytes, contentLength)
                 }
             }
-            fos.flush()
-            fos.close()
+            out.flush()
+            out.close()
             fos = null
 
+            val actualSize = file.length()
             // Verify size if expected size is known and > 0
-            if (expectedSize > 0L && file.length() != expectedSize) {
+            if (expectedSize > 0L && actualSize != expectedSize) {
                 file.delete()
-                return@withContext Result.failure(IllegalStateException("Downloaded APK size mismatch (${file.length()} vs expected $expectedSize)"))
+                return@withContext Result.failure(IllegalStateException("Downloaded APK size mismatch ($actualSize vs expected $expectedSize)"))
             }
-            if (file.length() <= 0L) {
+            if (actualSize <= 0L) {
                 file.delete()
                 return@withContext Result.failure(IllegalStateException("Downloaded APK is empty"))
             }
 
             Result.success(file)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { fos?.close() }
+            runCatching { if (file.exists()) file.delete() }
+            throw e
         } catch (e: Exception) {
-            fos?.close()
+            runCatching { fos?.close() }
+            runCatching { if (file.exists()) file.delete() }
             Result.failure(e)
         } finally {
             connection?.disconnect()

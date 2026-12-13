@@ -166,6 +166,7 @@ data class UnifiedPlayerUiState(
     val audioBoostPercent: Int = 0,
     val inspection: MediaFormatInspection? = null,
     val fallbackBannerMessage: String? = null,
+    val seekWarningMessage: String? = null,
     val fatalErrorTitle: String? = null,
     val fatalErrorDetail: String? = null,
     val hasAttemptedAutoFallback: Boolean = false,
