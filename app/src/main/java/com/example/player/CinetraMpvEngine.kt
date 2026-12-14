@@ -906,9 +906,27 @@ class CinetraMpvEngine(
             val lang = runCatching { entry["lang"]?.asString() }.getOrNull()?.takeIf { it.isNotBlank() }
             val codec = runCatching { entry["codec"]?.asString() }.getOrNull()?.takeIf { it.isNotBlank() }
             val isExternal = runCatching { entry["external"]?.asBoolean() }.getOrNull() == true
+            val isAlbumArt = runCatching { entry["albumart"]?.asBoolean() }.getOrNull() == true
+            val isImage = runCatching { entry["image"]?.asBoolean() }.getOrNull() == true
+            val externalFileName = runCatching { entry["external-filename"]?.asString() }.getOrNull()?.takeIf { it.isNotBlank() }
+            val bitrateBps = runCatching { entry["demux-bitrate"]?.asInt()?.toLong() }.getOrNull()?.coerceAtLeast(0L) ?: 0L
+            val fps = runCatching { entry["demux-fps"]?.asDouble()?.toFloat() }.getOrNull() ?: 0f
             val w = runCatching { entry["demux-w"]?.asInt()?.toInt() }.getOrNull() ?: 0
             val h = runCatching { entry["demux-h"]?.asInt()?.toInt() }.getOrNull() ?: 0
             val ch = runCatching { entry["demux-channel-count"]?.asInt()?.toInt() }.getOrNull() ?: 0
+
+            if (type == "video" && CinetraTrackSelector.isAttachmentOrImageVideoTrack(
+                    codec = codec,
+                    title = title,
+                    external = isExternal,
+                    albumArt = isAlbumArt,
+                    image = isImage,
+                    externalFileName = externalFileName,
+                    fps = fps,
+                )
+            ) {
+                continue
+            }
 
             val label = buildTrackLabel(
                 type = type,
@@ -933,6 +951,11 @@ class CinetraMpvEngine(
                 width = w,
                 height = h,
                 channelCount = ch,
+                bitrateBps = bitrateBps,
+                isAlbumArt = isAlbumArt,
+                isImageTrack = isImage,
+                externalFileName = externalFileName,
+                rawTitle = title,
             )
             when (type) {
                 "video" -> videos += track

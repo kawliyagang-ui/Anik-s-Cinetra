@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAndroidRectF
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -354,10 +356,20 @@ fun CinetraUniversalPlayerScreen(
         Modifier
     }
 
+    val density = LocalDensity.current
+    var rootWidthDp by remember { mutableStateOf(0.dp) }
+    var rootHeightDp by remember { mutableStateOf(0.dp) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onSizeChanged { sz ->
+                with(density) {
+                    rootWidthDp = sz.width.toDp()
+                    rootHeightDp = sz.height.toDp()
+                }
+            }
             .then(pipModifier),
     ) {
         // Single Cinetra Player (libmpv/FFmpeg) Video Surface
@@ -660,6 +672,8 @@ fun CinetraUniversalPlayerScreen(
                 controller.applySubtitleStyle(SubtitleStyleSettings.DEFAULT)
                 onResetSubtitleStyle()
             },
+            availableWidthDp = rootWidthDp,
+            availableHeightDp = rootHeightDp,
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
                 hudInteractionNonce++
@@ -671,6 +685,13 @@ fun CinetraUniversalPlayerScreen(
             onSelectAudioTrack = { track -> controller.selectAudioTrack(track.index) },
             onAdjustAudioDelayMs = controller::setAudioDelayMs,
             onSetSafeBoostPercent = controller::setSafeAudioBoost,
+            decoderPreference = uiState.decoderPreference,
+            onSelectDecoder = { pref ->
+                controller.setDecoderPreference(pref)
+                onUpdateDecoder(pref)
+            },
+            availableWidthDp = rootWidthDp,
+            availableHeightDp = rootHeightDp,
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
                 hudInteractionNonce++
@@ -682,6 +703,8 @@ fun CinetraUniversalPlayerScreen(
             longPressSpeed = settings.longPressSpeed,
             onSelectSpeed = controller::setNormalSpeed,
             onSelectLongPressSpeed = onUpdateLongPressSpeed,
+            availableWidthDp = rootWidthDp,
+            availableHeightDp = rootHeightDp,
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
                 hudInteractionNonce++
@@ -714,6 +737,8 @@ fun CinetraUniversalPlayerScreen(
                     enterPip()
                 }
             } else null,
+            availableWidthDp = rootWidthDp,
+            availableHeightDp = rootHeightDp,
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
                 hudInteractionNonce++

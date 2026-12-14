@@ -155,14 +155,236 @@ object CinetraTrackSelector {
             ?: tracks.firstOrNull()
     }
 
-    fun formatVideoQualityLabel(track: UnifiedTrackInfo): String {
-        val res = if (track.height > 0) "${track.height}p" else track.label
-        val codec = track.codec?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
-        return if (codec != null && !res.contains(codec, ignoreCase = true)) {
-            "$res • $codec"
-        } else {
-            res
+    val ORDERED_PLAYBACK_SPEEDS: List<Float> = PlayerSettingsState.ALLOWED_SPEEDS
+
+    private val languageDisplayNames: Map<String, String> = mapOf(
+        "bn" to "Bengali", "ben" to "Bengali", "bengali" to "Bengali", "bangla" to "Bengali",
+        "en" to "English", "eng" to "English",
+        "hi" to "Hindi", "hin" to "Hindi",
+        "ja" to "Japanese", "jpn" to "Japanese",
+        "ko" to "Korean", "kor" to "Korean",
+        "zh" to "Chinese", "zho" to "Chinese", "chi" to "Chinese",
+        "es" to "Spanish", "spa" to "Spanish",
+        "fr" to "French", "fra" to "French", "fre" to "French",
+        "de" to "German", "deu" to "German", "ger" to "German",
+        "it" to "Italian", "ita" to "Italian",
+        "pt" to "Portuguese", "por" to "Portuguese",
+        "ru" to "Russian", "rus" to "Russian",
+        "ar" to "Arabic", "ara" to "Arabic",
+        "ta" to "Tamil", "tam" to "Tamil",
+        "te" to "Telugu", "tel" to "Telugu",
+        "ml" to "Malayalam", "mal" to "Malayalam",
+        "ur" to "Urdu", "urd" to "Urdu",
+        "tr" to "Turkish", "tur" to "Turkish",
+        "id" to "Indonesian", "ind" to "Indonesian",
+        "th" to "Thai", "tha" to "Thai",
+        "vi" to "Vietnamese", "vie" to "Vietnamese",
+    )
+
+    private val imageOrAttachmentCodecs: Set<String> = setOf(
+        "mjpeg", "jpeg", "jpg", "png", "apng", "webp", "gif", "bmp", "tiff", "tif",
+        "ico", "svg", "heic", "heif", "avif", "j2k", "jpeg2000", "ppm", "pgm", "pbm",
+        "ttf", "otf", "woff", "woff2", "sfnt", "attachment", "bin_data", "unknown_data",
+    )
+
+    private val realVideoCodecPrefixes: Set<String> = setOf(
+        "h264", "avc", "hevc", "h265", "hev1", "hvc1", "av1", "av01",
+        "vp8", "vp9", "mpeg", "mp4v", "wmv", "vc1", "theora", "prores",
+        "divx", "xvid", "h263", "flv", "rv", "dv",
+    )
+
+    private val imageOrAttachmentExtensions: Set<String> = setOf(
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif",
+        ".ico", ".svg", ".heic", ".avif", ".ttf", ".otf", ".woff", ".woff2",
+    )
+
+    private val attachmentNameTokens: Set<String> = setOf(
+        "logo-attachment", "albumart", "cover_art", "cover-art", "folder.jpg", "poster.jpg",
+    )
+
+    fun isAttachmentOrImageVideoTrack(
+        codec: String?,
+        title: String? = null,
+        external: Boolean = false,
+        albumArt: Boolean = false,
+        image: Boolean = false,
+        externalFileName: String? = null,
+        fps: Float = 0f,
+    ): Boolean {
+        if (albumArt || image) return true
+        val normCodec = codec.orEmpty().trim().lowercase(Locale.US)
+        if (normCodec in imageOrAttachmentCodecs ||
+            normCodec.startsWith("image/") ||
+            normCodec.startsWith("font/") ||
+            normCodec.contains("mjpeg") ||
+            normCodec.contains("png") ||
+            normCodec.contains("jpeg") ||
+            normCodec.contains("attachment")
+        ) {
+            return true
         }
+        val names = listOfNotNull(
+            title?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() },
+            externalFileName?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() },
+        )
+        if (names.any { name -> imageOrAttachmentExtensions.any { ext -> name.endsWith(ext) } }) {
+            return true
+        }
+        val looksLikeRealVideoCodec = normCodec.isNotEmpty() &&
+            realVideoCodecPrefixes.any { normCodec.startsWith(it) }
+        if (!looksLikeRealVideoCodec) {
+            if (names.any { name -> attachmentNameTokens.any { token -> name.contains(token) } }) {
+                return true
+            }
+            if (external && normCodec.isEmpty() && fps <= 0f) {
+                return true
+            }
+            if (names.any { name -> name.contains("attachment") } && fps <= 1f) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun filterSelectableVideoTracks(tracks: List<UnifiedTrackInfo>): List<UnifiedTrackInfo> =
+        tracks.filterNot { track ->
+            isAttachmentOrImageVideoTrack(
+                codec = track.codec,
+                title = track.rawTitle ?: track.label,
+                external = track.isExternal,
+                albumArt = track.isAlbumArt,
+                image = track.isImageTrack,
+                externalFileName = track.externalFileName,
+            )
+        }
+
+    fun resolveLanguageDisplayName(langCode: String?): String? {
+        val raw = langCode.orEmpty().trim()
+        if (raw.isEmpty() || raw.equals("und", ignoreCase = true) || raw.equals("unknown", ignoreCase = true)) {
+            return null
+        }
+        val base = raw.lowercase(Locale.US).substringBefore('-').substringBefore('_')
+        languageDisplayNames[base]?.let { return it }
+        languageDisplayNames[raw.lowercase(Locale.US)]?.let { return it }
+        val fromLocale = runCatching {
+            Locale(base).getDisplayLanguage(Locale.ENGLISH)
+        }.getOrNull()?.takeIf { it.isNotBlank() && !it.equals(base, ignoreCase = true) }
+        return fromLocale?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ENGLISH) else it.toString() }
+            ?: raw.uppercase(Locale.US)
+    }
+
+    private fun normalizeAudioCodecLabel(codec: String?): String? {
+        val raw = codec.orEmpty().trim()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase(Locale.US)
+        return when {
+            lower == "aac" || lower.contains("mp4a") -> "AAC"
+            lower == "eac3" || lower == "e-ac-3" || lower == "ec-3" -> "EAC3"
+            lower == "ac3" || lower == "ac-3" -> "AC3"
+            lower.startsWith("truehd") -> "TrueHD"
+            lower.startsWith("dts") -> "DTS"
+            lower.startsWith("flac") -> "FLAC"
+            lower.startsWith("opus") -> "Opus"
+            lower.startsWith("vorbis") -> "Vorbis"
+            lower.startsWith("mp3") || lower == "mpeg" -> "MP3"
+            lower.startsWith("pcm") -> "PCM"
+            else -> raw.uppercase(Locale.US)
+        }
+    }
+
+    /**
+     * Returns `(primary, secondary)` for audio track display:
+     * - `primary` is language-first, e.g. `"Hindi • AAC 2ch"`, gracefully handling missing fields.
+     * - `secondary` is the raw release/track title only when distinct from `primary`.
+     */
+    fun formatAudioTrackDisplay(track: UnifiedTrackInfo): Pair<String, String> {
+        val langName = resolveLanguageDisplayName(track.language)
+        val codecLabel = normalizeAudioCodecLabel(track.codec)
+        val channelsLabel = if (track.channelCount > 0) "${track.channelCount}ch" else null
+        val techSummary = listOfNotNull(codecLabel, channelsLabel).joinToString(" ")
+            .takeIf { it.isNotBlank() }
+
+        val rawCandidate = (track.rawTitle?.takeIf { it.isNotBlank() }
+            ?: track.label.takeIf { it.isNotBlank() })?.trim()
+
+        val primary = when {
+            langName != null && techSummary != null -> "$langName • $techSummary"
+            langName != null -> langName
+            techSummary != null -> rawCandidate?.takeIf {
+                !it.equals(techSummary, ignoreCase = true) && !it.startsWith("Track ", ignoreCase = true)
+            }?.let { "$it • $techSummary" } ?: "Track ${track.index} • $techSummary"
+            !rawCandidate.isNullOrBlank() -> rawCandidate
+            else -> "Track ${track.index}"
+        }
+
+        val secondary = when {
+            !track.rawTitle.isNullOrBlank() -> track.rawTitle.trim().takeIf { candidate ->
+                !candidate.equals(primary, ignoreCase = true) &&
+                    !primary.startsWith("$candidate •", ignoreCase = true)
+            }.orEmpty()
+            !rawCandidate.isNullOrBlank() &&
+                !rawCandidate.equals(primary, ignoreCase = true) &&
+                !primary.startsWith("$rawCandidate •", ignoreCase = true) &&
+                !looksLikeGeneratedAudioLabel(rawCandidate, langName, codecLabel, channelsLabel) -> rawCandidate
+            else -> ""
+        }
+
+        return primary to secondary
+    }
+
+    private fun looksLikeGeneratedAudioLabel(
+        candidate: String,
+        langName: String?,
+        codecLabel: String?,
+        channelsLabel: String?,
+    ): Boolean {
+        if (!candidate.contains(" • ")) return false
+        val tokens = candidate.split(" • ").map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val known = buildSet {
+            langName?.let { add(it.lowercase(Locale.US)) }
+            codecLabel?.let { add(it.lowercase(Locale.US)) }
+            channelsLabel?.let { add(it.lowercase(Locale.US)) }
+        }
+        return tokens.all { it in known || it.startsWith("track ") }
+    }
+
+    fun formatVideoQualityLabel(track: UnifiedTrackInfo): String {
+        val res = if (track.height > 0) "${track.height}p" else track.label.ifBlank { "Video ${track.index}" }
+        val codec = track.codec?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+        val bitrate = formatBitrateLabel(track.bitrateBps)
+        return listOfNotNull(
+            res,
+            codec?.takeIf { !res.contains(it, ignoreCase = true) },
+            bitrate,
+        ).joinToString(" • ")
+    }
+
+    fun formatBitrateLabel(bitrateBps: Long): String? {
+        if (bitrateBps <= 0L) return null
+        return if (bitrateBps >= 1_000_000L) {
+            String.format(Locale.US, "%.1f Mbps", bitrateBps / 1_000_000.0)
+        } else {
+            "${(bitrateBps / 1_000L).coerceAtLeast(1L)} kbps"
+        }
+    }
+}
+
+object AudioDelayPolicy {
+    const val MIN_MS: Long = -10_000L
+    const val MAX_MS: Long = 10_000L
+    const val STEP_MS: Long = 250L
+
+    fun clamp(delayMs: Long): Long = delayMs.coerceIn(MIN_MS, MAX_MS)
+
+    fun step(currentMs: Long, deltaMs: Long): Long = clamp(currentMs + deltaMs)
+
+    fun reset(): Long = 0L
+
+    fun formatMs(delayMs: Long): String = when {
+        delayMs > 0L -> "+$delayMs ms"
+        delayMs < 0L -> "$delayMs ms"
+        else -> "0 ms"
     }
 }
 

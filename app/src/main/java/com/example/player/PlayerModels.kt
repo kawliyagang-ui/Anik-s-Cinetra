@@ -97,6 +97,11 @@ data class UnifiedTrackInfo(
     val width: Int = 0,
     val height: Int = 0,
     val channelCount: Int = 0,
+    val bitrateBps: Long = 0L,
+    val isAlbumArt: Boolean = false,
+    val isImageTrack: Boolean = false,
+    val externalFileName: String? = null,
+    val rawTitle: String? = null,
 ) {
     val isImageSubtitle: Boolean
         get() = CinetraSubtitleMapper.isImageSubtitleCodec(codec) ||
