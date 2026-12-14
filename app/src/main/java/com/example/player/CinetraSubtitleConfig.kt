@@ -143,8 +143,8 @@ object CinetraSubtitleMapper {
         val basePx = (baseFraction * 720f).roundToInt()
         return when (verticalPlacement) {
             SubtitleVerticalPlacement.BOTTOM -> {
-                val hudClearancePx = if (controlsInsetActive) 132 else 0
-                (basePx + hudClearancePx).coerceIn(14, 340)
+                if (controlsInsetActive) maxOf(basePx, 240).coerceIn(14, 340)
+                else basePx.coerceIn(14, 340)
             }
             SubtitleVerticalPlacement.TOP -> basePx.coerceIn(14, 180)
             SubtitleVerticalPlacement.CENTER -> 0
@@ -232,7 +232,7 @@ object CinetraSubtitleMapper {
                 SubtitleVerticalPlacement.TOP -> (clean.bottomOffsetFraction * 100f).roundToInt().coerceIn(5, 35)
                 SubtitleVerticalPlacement.CENTER -> 50
                 SubtitleVerticalPlacement.BOTTOM -> {
-                    val clearance = if (controlsInsetActive) 16 else 0
+                    val clearance = if (controlsInsetActive) 22 else 0
                     (100 - (clean.bottomOffsetFraction * 100f).roundToInt() - clearance).coerceIn(50, 98)
                 }
             }

@@ -338,46 +338,25 @@ private fun CinemaPlayPauseButton(
 
     Box(
         modifier = Modifier
-            .size(70.dp)
+            .size(56.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.34f),
-                        palette.accent.copy(alpha = 0.12f),
-                        Color.Transparent,
-                    )
-                )
+            .background(Color.Black.copy(alpha = 0.32f))
+            .border(1.5.dp, hudAccent.copy(alpha = 0.90f), CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = Color.White),
+                onClick = onClick,
             )
-            .border(1.5.dp, hudAccent.copy(alpha = 0.55f), CircleShape),
+            .testTag("universal_player_play_pause"),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(palette.accentDeep, palette.accent, hudAccent)
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(bounded = true, color = Color.White),
-                    onClick = onClick,
-                )
-                .testTag("universal_player_play_pause"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White,
-                modifier = Modifier.size(30.dp),
-            )
-        }
+        Icon(
+            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (isPlaying) "Pause" else "Play",
+            tint = Color.White,
+            modifier = Modifier.size(30.dp),
+        )
     }
 }
 
