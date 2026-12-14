@@ -54,12 +54,22 @@ import com.example.player.PlayerSettingsStore
 import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
+import com.example.search.PopularSearchChip
+import com.example.search.SearchDebouncer
+import com.example.search.SearchHistoryItem
+import com.example.search.SearchMediaFilter
+import com.example.search.SearchSortOption
+import com.example.search.SearchSuggestionCache
+import com.example.search.SmartSearchRanker
 import com.example.notifications.NotificationDeepLinkTarget
 import com.example.notifications.ReleaseNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -136,10 +146,23 @@ data class PagedBrowseFeedState(
 data class SearchUiState(
     val query: String = "",
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val isOffline: Boolean = false,
     val results: List<TmdbMediaDto> = emptyList(),
+    val suggestions: List<TmdbMediaDto> = emptyList(),
     val error: String? = null,
     val hasSearchedRemote: Boolean = false,
-)
+    val page: Int = 1,
+    val totalPages: Int = 1,
+    val activeChip: PopularSearchChip? = null,
+    val spellingSuggestion: String? = null,
+    val sortOption: SearchSortOption = SearchSortOption.RELEVANCE,
+    val yearFilter: Int? = null,
+    val mediaFilter: SearchMediaFilter = SearchMediaFilter.ALL,
+    val isUsingCache: Boolean = false,
+) {
+    val hasMorePages: Boolean get() = page < totalPages
+}
 
 object BrowseGenreMapper {
     fun tvGenreIdFor(movieGenreId: Int, genreName: String): Int? = when (movieGenreId) {
@@ -464,7 +487,11 @@ class MainViewModel(
 
     private val _searchUiState = MutableStateFlow(SearchUiState())
     val searchUiState: StateFlow<SearchUiState> = _searchUiState.asStateFlow()
-    private var searchJob: Job? = null
+    private val searchDebouncer = SearchDebouncer(debounceMs = SearchDebouncer.DEFAULT_DEBOUNCE_MS)
+    private val searchCache = SearchSuggestionCache<TmdbPagedResult>(maxEntries = 40, ttlMs = 3 * 60 * 1000L)
+
+    val searchHistory: StateFlow<List<SearchHistoryItem>> = localLibrary.searchHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     private val _browseFeedsState = MutableStateFlow<Map<String, PagedBrowseFeedState>>(emptyMap())
     val browseFeedsState: StateFlow<Map<String, PagedBrowseFeedState>> = _browseFeedsState.asStateFlow()
@@ -1117,57 +1144,237 @@ class MainViewModel(
         return set
     }
 
-    fun updateSearchQuery(query: String, immediate: Boolean = false) {
+    fun updateSearchQuery(
+        query: String,
+        immediate: Boolean = false,
+        commitToHistory: Boolean = false,
+    ) {
         _searchQuery.value = query
-        searchJob?.cancel()
+        searchDebouncer.cancel()
 
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             _tmdbSearchResults.value = emptyList()
-            _searchUiState.value = SearchUiState(query = query)
+            _searchUiState.value = SearchUiState(
+                query = "",
+                sortOption = _searchUiState.value.sortOption,
+                mediaFilter = _searchUiState.value.mediaFilter,
+            )
             return
         }
 
+        if (commitToHistory) {
+            recordSearchHistory(query = trimmed)
+        }
+
+        val parsed = SmartSearchRanker.parseQuery(trimmed)
+        val effectiveYear = _searchUiState.value.yearFilter ?: parsed.yearFilter
+        val effectiveMediaFilter = _searchUiState.value.mediaFilter
+        val cacheKey = buildSearchCacheKey(parsed.normalized, effectiveMediaFilter, effectiveYear, page = 1)
+
         if (!tmdbRepository.isConfigured()) {
             _tmdbSearchResults.value = emptyList()
-            _searchUiState.value = SearchUiState(
+            _searchUiState.value = _searchUiState.value.copy(
                 query = query,
                 isLoading = false,
+                isLoadingMore = false,
+                isOffline = false,
+                activeChip = null,
                 results = emptyList(),
+                suggestions = emptyList(),
                 error = "Configure TMDB_API_KEY in Secrets to search TMDB.",
+                hasSearchedRemote = true,
+                spellingSuggestion = computeSpellingSuggestion(trimmed, emptyList()),
+            )
+            return
+        }
+
+        // Instant zero-flicker cache hit
+        searchCache.get(cacheKey)?.let { cached ->
+            val mediaOnly = cached.items.filter { it.resolvedMediaType in setOf("movie", "tv") }
+            _tmdbSearchResults.value = mediaOnly
+            _searchUiState.value = _searchUiState.value.copy(
+                query = query,
+                isLoading = false,
+                isLoadingMore = false,
+                isOffline = false,
+                activeChip = null,
+                results = mediaOnly,
+                suggestions = cached.items.take(10),
+                error = null,
+                hasSearchedRemote = true,
+                page = cached.page,
+                totalPages = cached.totalPages,
+                spellingSuggestion = if (mediaOnly.size <= 2) computeSpellingSuggestion(trimmed, mediaOnly) else null,
+                isUsingCache = true,
+            )
+            return
+        }
+
+        // Keep previous suggestions/results softly while loading to avoid jarring flicker.
+        _searchUiState.value = _searchUiState.value.copy(
+            query = query,
+            isLoading = true,
+            isLoadingMore = false,
+            isOffline = false,
+            activeChip = null,
+            error = null,
+            isUsingCache = false,
+        )
+
+        searchDebouncer.submit(viewModelScope, immediate = immediate) { _, isLatest ->
+            val remoteQuery = parsed.textQuery.ifBlank { trimmed }
+            val result = when {
+                effectiveMediaFilter == SearchMediaFilter.MOVIES ->
+                    tmdbRepository.searchMoviesPage(remoteQuery, page = 1, year = effectiveYear)
+                effectiveMediaFilter == SearchMediaFilter.TV ->
+                    tmdbRepository.searchTvPage(remoteQuery, page = 1, firstAirDateYear = effectiveYear)
+                else ->
+                    tmdbRepository.searchMultiPage(remoteQuery, page = 1, includePeople = true)
+            }
+
+            if (!isLatest()) return@submit
+
+            result.fold(
+                onSuccess = { paged ->
+                    var items = paged.items
+                    var effectivePaged = paged
+
+                    // Graceful fallback for Bengali-script or Romanized Bangla intent when multi-search returns empty
+                    if (items.isEmpty() && parsed.isBanglaIntent) {
+                        val bnMovies = tmdbRepository.discoverMoviesFilteredPage(languageCode = "bn", page = 1)
+                            .getOrNull()?.items.orEmpty()
+                        val bnTv = tmdbRepository.discoverTvFilteredPage(languageCode = "bn", page = 1)
+                            .getOrNull()?.items.orEmpty()
+                        val bnMerged = (bnMovies + bnTv).distinctBy { "${it.resolvedMediaType}_${it.id}" }
+                        if (bnMerged.isNotEmpty()) {
+                            items = bnMerged
+                            effectivePaged = TmdbPagedResult(page = 1, totalPages = 1, items = bnMerged)
+                        }
+                    }
+
+                    if (!isLatest()) return@fold
+
+                    searchCache.put(cacheKey, effectivePaged)
+                    val mediaOnly = items.filter { it.resolvedMediaType in setOf("movie", "tv") }
+                    _tmdbSearchResults.value = mediaOnly
+                    _searchUiState.value = _searchUiState.value.copy(
+                        query = query,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        isOffline = false,
+                        activeChip = null,
+                        results = mediaOnly,
+                        suggestions = items.take(10),
+                        error = null,
+                        hasSearchedRemote = true,
+                        page = effectivePaged.page,
+                        totalPages = effectivePaged.totalPages,
+                        spellingSuggestion = if (mediaOnly.size <= 2) {
+                            computeSpellingSuggestion(trimmed, mediaOnly)
+                        } else {
+                            null
+                        },
+                        isUsingCache = false,
+                    )
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    if (!isLatest()) return@fold
+                    val offline = isNetworkOfflineError(err)
+                    _searchUiState.value = _searchUiState.value.copy(
+                        query = query,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        isOffline = offline,
+                        error = if (offline) {
+                            "You're offline. Showing cached history and trending picks."
+                        } else {
+                            err.localizedMessage ?: "Search failed. Check your connection and retry."
+                        },
+                        hasSearchedRemote = true,
+                        spellingSuggestion = computeSpellingSuggestion(trimmed, emptyList()),
+                    )
+                },
+            )
+        }
+    }
+
+    fun searchByQuickChip(chip: PopularSearchChip) {
+        searchDebouncer.cancel()
+        _searchQuery.value = chip.label
+        recordSearchHistory(query = chip.label, resultType = "discover", resultTitle = chip.label)
+
+        val current = _searchUiState.value
+        val sortOption = current.sortOption
+        val effectiveYear = current.yearFilter
+        val effectiveMediaFilter = current.mediaFilter
+
+        if (!tmdbRepository.isConfigured()) {
+            _searchUiState.value = current.copy(
+                query = chip.label,
+                activeChip = chip,
+                isLoading = false,
+                isLoadingMore = false,
+                error = "Configure TMDB_API_KEY in Secrets to browse by genre.",
                 hasSearchedRemote = true,
             )
             return
         }
 
-        _searchUiState.value = _searchUiState.value.copy(
-            query = query,
+        _searchUiState.value = current.copy(
+            query = chip.label,
+            activeChip = chip,
             isLoading = true,
+            isLoadingMore = false,
+            isOffline = false,
             error = null,
+            spellingSuggestion = null,
         )
 
-        searchJob = viewModelScope.launch {
-            if (!immediate) {
-                delay(360L)
-            }
-            val result = tmdbRepository.search(trimmed)
+        searchDebouncer.submit(viewModelScope, immediate = true) { _, isLatest ->
+            val result = fetchDiscoverChipPage(
+                chip = chip,
+                mediaFilter = effectiveMediaFilter,
+                yearFilter = effectiveYear,
+                sortOption = sortOption,
+                page = 1,
+            )
+            if (!isLatest()) return@submit
             result.fold(
-                onSuccess = { items ->
-                    _tmdbSearchResults.value = items
-                    _searchUiState.value = SearchUiState(
-                        query = query,
+                onSuccess = { paged ->
+                    val mediaOnly = paged.items.filter { it.resolvedMediaType in setOf("movie", "tv") }
+                    _tmdbSearchResults.value = mediaOnly
+                    _searchUiState.value = _searchUiState.value.copy(
+                        query = chip.label,
+                        activeChip = chip,
                         isLoading = false,
-                        results = items,
+                        isLoadingMore = false,
+                        isOffline = false,
+                        results = mediaOnly,
+                        suggestions = emptyList(),
                         error = null,
                         hasSearchedRemote = true,
+                        page = paged.page,
+                        totalPages = paged.totalPages,
+                        spellingSuggestion = null,
                     )
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
+                    if (!isLatest()) return@fold
+                    val offline = isNetworkOfflineError(err)
                     _searchUiState.value = _searchUiState.value.copy(
-                        query = query,
+                        query = chip.label,
+                        activeChip = chip,
                         isLoading = false,
-                        error = err.localizedMessage ?: "Search failed. Check your connection and retry.",
+                        isLoadingMore = false,
+                        isOffline = offline,
+                        error = if (offline) {
+                            "You're offline. Showing cached history and trending picks."
+                        } else {
+                            err.localizedMessage ?: "Failed to load ${chip.label} titles."
+                        },
                         hasSearchedRemote = true,
                     )
                 },
@@ -1175,8 +1382,233 @@ class MainViewModel(
         }
     }
 
+    fun loadMoreSearchResults() {
+        val current = _searchUiState.value
+        if (current.isLoading || current.isLoadingMore || !current.hasMorePages) return
+        val nextPage = current.page + 1
+
+        _searchUiState.value = current.copy(isLoadingMore = true, error = null)
+
+        viewModelScope.launch {
+            val activeChip = current.activeChip
+            val parsed = SmartSearchRanker.parseQuery(current.query.trim())
+            val effectiveYear = current.yearFilter ?: parsed.yearFilter
+
+            val result = if (activeChip != null) {
+                fetchDiscoverChipPage(
+                    chip = activeChip,
+                    mediaFilter = current.mediaFilter,
+                    yearFilter = effectiveYear,
+                    sortOption = current.sortOption,
+                    page = nextPage,
+                )
+            } else {
+                val remoteQuery = parsed.textQuery.ifBlank { current.query.trim() }
+                when (current.mediaFilter) {
+                    SearchMediaFilter.MOVIES ->
+                        tmdbRepository.searchMoviesPage(remoteQuery, page = nextPage, year = effectiveYear)
+                    SearchMediaFilter.TV ->
+                        tmdbRepository.searchTvPage(remoteQuery, page = nextPage, firstAirDateYear = effectiveYear)
+                    SearchMediaFilter.ALL ->
+                        tmdbRepository.searchMultiPage(remoteQuery, page = nextPage, includePeople = false)
+                }
+            }
+
+            result.fold(
+                onSuccess = { paged ->
+                    val incoming = paged.items.filter { it.resolvedMediaType in setOf("movie", "tv") }
+                    val merged = (current.results + incoming).distinctBy { "${it.resolvedMediaType}_${it.id}" }
+                    _tmdbSearchResults.value = merged
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingMore = false,
+                        results = merged,
+                        page = paged.page,
+                        totalPages = paged.totalPages,
+                        error = null,
+                    )
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    val offline = isNetworkOfflineError(err)
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingMore = false,
+                        isOffline = offline,
+                        error = if (offline) "Offline — couldn't load more results." else err.localizedMessage,
+                    )
+                },
+            )
+        }
+    }
+
+    fun updateSearchMediaFilter(filter: SearchMediaFilter) {
+        if (_searchUiState.value.mediaFilter == filter) return
+        val chip = _searchUiState.value.activeChip
+        _searchUiState.value = _searchUiState.value.copy(mediaFilter = filter)
+        if (chip != null) {
+            searchByQuickChip(chip)
+        } else if (_searchQuery.value.isNotBlank()) {
+            updateSearchQuery(_searchQuery.value, immediate = true)
+        }
+    }
+
+    fun updateSearchSortOption(sort: SearchSortOption) {
+        _searchUiState.value = _searchUiState.value.copy(sortOption = sort)
+    }
+
+    fun updateSearchYearFilter(year: Int?) {
+        val next = if (_searchUiState.value.yearFilter == year) null else year
+        val chip = _searchUiState.value.activeChip
+        _searchUiState.value = _searchUiState.value.copy(yearFilter = next)
+        if (chip != null) {
+            searchByQuickChip(chip)
+        } else if (_searchQuery.value.isNotBlank()) {
+            updateSearchQuery(_searchQuery.value, immediate = true)
+        }
+    }
+
+    fun clearSearchState() {
+        searchDebouncer.cancel()
+        _searchQuery.value = ""
+        _tmdbSearchResults.value = emptyList()
+        _searchUiState.value = SearchUiState()
+    }
+
     fun retrySearch() {
-        updateSearchQuery(_searchQuery.value, immediate = true)
+        val activeChip = _searchUiState.value.activeChip
+        if (activeChip != null) {
+            searchByQuickChip(activeChip)
+        } else {
+            updateSearchQuery(_searchQuery.value, immediate = true)
+        }
+    }
+
+    fun recordSearchHistory(
+        query: String,
+        resultType: String? = null,
+        resultTitle: String? = null,
+        tmdbId: Long? = null,
+    ) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            localLibrary.recordSearchHistory(
+                query = query,
+                resultType = resultType,
+                resultTitle = resultTitle,
+                tmdbId = tmdbId,
+            )
+        }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        viewModelScope.launch {
+            localLibrary.removeSearchHistoryItem(query)
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            localLibrary.clearSearchHistory()
+            _actionMessage.value = "Search history cleared"
+        }
+    }
+
+    private suspend fun fetchDiscoverChipPage(
+        chip: PopularSearchChip,
+        mediaFilter: SearchMediaFilter,
+        yearFilter: Int?,
+        sortOption: SearchSortOption,
+        page: Int,
+    ): Result<TmdbPagedResult> = coroutineScope {
+        val movieSort = sortOption.tmdbDiscoverSortBy
+        val tvSort = sortOption.tmdbTvDiscoverSortBy()
+        val tvGenreId = chip.genreId?.let { BrowseGenreMapper.tvGenreIdFor(it, chip.label) }
+
+        val fetchMovies = mediaFilter != SearchMediaFilter.TV
+        val fetchTv = mediaFilter != SearchMediaFilter.MOVIES && (chip.languageCode != null || tvGenreId != null)
+
+        val movieDeferred = if (fetchMovies) {
+            async {
+                tmdbRepository.discoverMoviesFilteredPage(
+                    genreId = chip.genreId,
+                    languageCode = chip.languageCode,
+                    year = yearFilter,
+                    sortBy = movieSort,
+                    page = page,
+                )
+            }
+        } else null
+
+        val tvDeferred = if (fetchTv) {
+            async {
+                tmdbRepository.discoverTvFilteredPage(
+                    genreId = tvGenreId,
+                    languageCode = chip.languageCode,
+                    year = yearFilter,
+                    sortBy = tvSort,
+                    page = page,
+                )
+            }
+        } else null
+
+        val movieRes = movieDeferred?.await()
+        val tvRes = tvDeferred?.await()
+
+        val firstFailure = movieRes?.exceptionOrNull() ?: tvRes?.exceptionOrNull()
+        val movies = movieRes?.getOrNull()?.items.orEmpty()
+        val tv = tvRes?.getOrNull()?.items.orEmpty()
+        if (movies.isEmpty() && tv.isEmpty() && firstFailure != null) {
+            return@coroutineScope Result.failure(firstFailure)
+        }
+
+        val merged = buildList {
+            val maxLen = maxOf(movies.size, tv.size)
+            for (i in 0 until maxLen) {
+                movies.getOrNull(i)?.let(::add)
+                tv.getOrNull(i)?.let(::add)
+            }
+        }.distinctBy { "${it.resolvedMediaType}_${it.id}" }
+
+        val totalPages = maxOf(
+            movieRes?.getOrNull()?.totalPages ?: 1,
+            tvRes?.getOrNull()?.totalPages ?: 1,
+        ).coerceAtLeast(page)
+
+        Result.success(TmdbPagedResult(page = page, totalPages = totalPages, items = merged))
+    }
+
+    private fun buildSearchCacheKey(
+        normalizedQuery: String,
+        mediaFilter: SearchMediaFilter,
+        yearFilter: Int?,
+        page: Int,
+    ): String = "$normalizedQuery|${mediaFilter.name}|${yearFilter ?: "any"}|$page"
+
+    private fun computeSpellingSuggestion(
+        rawQuery: String,
+        remoteItems: List<TmdbMediaDto>,
+    ): String? {
+        val localMovieTitles = (moviesState.value as? UiState.Success)?.data.orEmpty().map { it.title }
+        val localTvTitles = (tvSeriesState.value as? UiState.Success)?.data.orEmpty().map { it.title }
+        val tmdb = _tmdbState.value
+        val candidatePool = buildList {
+            addAll(remoteItems.map { it.displayTitle })
+            addAll(tmdb.trending.map { it.displayTitle })
+            addAll(tmdb.popularMovies.map { it.displayTitle })
+            addAll(tmdb.popularTv.map { it.displayTitle })
+            addAll(localMovieTitles)
+            addAll(localTvTitles)
+        }.distinct()
+        return SmartSearchRanker.suggestSpelling(rawQuery, candidatePool)
+    }
+
+    private fun isNetworkOfflineError(error: Throwable): Boolean {
+        val msg = error.message.orEmpty().lowercase()
+        return error is UnknownHostException ||
+            error is ConnectException ||
+            error is SocketTimeoutException ||
+            msg.contains("unable to resolve host") ||
+            msg.contains("network is unreachable") ||
+            msg.contains("failed to connect")
     }
 
     fun setGenreFilter(genre: String?) {

@@ -50,7 +50,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +80,9 @@ import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.ReleaseEligibilityGate
 import com.cinetra.shared.util.UiState
+import com.example.search.SearchMediaFilter
+import com.example.search.SearchRankableItem
+import com.example.search.SmartSearchRanker
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
@@ -742,17 +747,27 @@ fun StandaloneSearchScreen(
     BackHandler(onBack = onBack)
 
     val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
     val palette = CinetraTheme.palette
     val searchState by viewModel.searchUiState.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        // Keep ViewModel mediaFilter aligned with remembered parent tab state, then auto-focus input.
+        viewModel.updateSearchMediaFilter(SearchMediaFilter.fromLegacy(filterType))
+        runCatching { focusRequester.requestFocus() }
+    }
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
     val firestoreTv = (tvState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
     val today = remember { java.time.LocalDate.now() }
     val trimmedQuery = searchState.query.trim()
+    val parsedQuery = remember(trimmedQuery) { SmartSearchRanker.parseQuery(trimmedQuery) }
+    val mediaFilter = searchState.mediaFilter
 
     val popularSuggestions: List<BrowseGridEntry> = remember(
         tmdb.trending,
@@ -775,54 +790,182 @@ fun StandaloneSearchScreen(
             .take(12)
     }
 
-    val rankedResults: List<BrowseGridEntry> = remember(
+    val trendingQueryTitles: List<String> = remember(tmdb.trending, tmdb.popularMovies) {
+        (tmdb.trending + tmdb.popularMovies)
+            .map { it.displayTitle }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
+    }
+
+    // Build combined rankable pool (local Firestore + TMDB search/discover results) deduplicated by tmdbId + mediaType
+    val rankedPairList: List<Pair<SearchRankableItem, BrowseGridEntry>> = remember(
         trimmedQuery,
+        searchState.activeChip,
         firestoreMovies,
         firestoreTv,
         searchState.results,
         genreMap,
-        filterType,
+        mediaFilter,
         genreFilter,
+        searchState.yearFilter,
+        searchState.sortOption,
     ) {
-        if (trimmedQuery.isBlank()) return@remember emptyList()
+        if (trimmedQuery.isBlank() && searchState.activeChip == null) return@remember emptyList()
+        val currentChip = searchState.activeChip
 
-        val movieEntries = if (filterType == "TV Shows") emptyList() else {
-            val local = firestoreMovies.filter { it.title.contains(trimmedQuery, ignoreCase = true) }
-            val remote = searchState.results
-                .filter { it.resolvedMediaType == "movie" }
-                .map { viewModel.tmdbDtoToMovie(it, genreMap) }
-            (local + remote)
-                .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
-                .filter { m -> genreFilter == null || m.genres.any { it.equals(genreFilter, ignoreCase = true) } }
-                .map { BrowseGridEntry.MovieEntry(it, badgeLabel = "MOVIE") }
+        val byKey = LinkedHashMap<String, Pair<SearchRankableItem, BrowseGridEntry>>()
+
+        val localMovieMatches = if (currentChip != null) {
+            firestoreMovies.filter { m ->
+                currentChip.label.equals("Bangla", true) ||
+                    m.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+            }
+        } else {
+            firestoreMovies.filter { m ->
+                SmartSearchRanker.scoreCandidate(
+                    SearchRankableItem(
+                        id = m.id,
+                        tmdbId = m.tmdbId,
+                        mediaType = "movie",
+                        title = m.title,
+                        year = m.releaseDate.take(4).toIntOrNull(),
+                        rating = m.rating,
+                        genres = m.genres,
+                        hasImage = m.posterUrl.isNotBlank(),
+                    ),
+                    parsedQuery,
+                ) >= 200.0 || m.title.contains(parsedQuery.textQuery, ignoreCase = true)
+            }
+        }
+        localMovieMatches.forEach { movie ->
+            val rankItem = SearchRankableItem(
+                id = movie.id,
+                tmdbId = movie.tmdbId,
+                mediaType = "movie",
+                title = movie.title,
+                year = movie.releaseDate.take(4).toIntOrNull(),
+                rating = movie.rating,
+                popularity = if (movie.featured) 50.0 else 10.0,
+                genres = movie.genres,
+                hasImage = movie.posterUrl.isNotBlank(),
+            )
+            byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.MovieEntry(movie, badgeLabel = "MOVIE"))
         }
 
-        val tvEntries = if (filterType == "Movies") emptyList() else {
-            val local = firestoreTv.filter { it.title.contains(trimmedQuery, ignoreCase = true) }
-            val remote = searchState.results
-                .filter { it.resolvedMediaType == "tv" }
-                .map { viewModel.tmdbDtoToTv(it, genreMap) }
-            (local + remote)
-                .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
-                .filter { tv -> genreFilter == null || tv.genres.any { it.equals(genreFilter, ignoreCase = true) } }
-                .map { BrowseGridEntry.TvEntry(it, badgeLabel = "TV") }
+        val localTvMatches = if (currentChip != null) {
+            firestoreTv.filter { s ->
+                currentChip.label.equals("Bangla", true) ||
+                    s.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+            }
+        } else {
+            firestoreTv.filter { s ->
+                SmartSearchRanker.scoreCandidate(
+                    SearchRankableItem(
+                        id = s.id,
+                        tmdbId = s.tmdbId,
+                        mediaType = "tv",
+                        title = s.title,
+                        year = s.firstAirDate.take(4).toIntOrNull(),
+                        rating = s.rating,
+                        genres = s.genres,
+                        hasImage = s.posterUrl.isNotBlank(),
+                    ),
+                    parsedQuery,
+                ) >= 200.0 || s.title.contains(parsedQuery.textQuery, ignoreCase = true)
+            }
+        }
+        localTvMatches.forEach { tv ->
+            val rankItem = SearchRankableItem(
+                id = tv.id,
+                tmdbId = tv.tmdbId,
+                mediaType = "tv",
+                title = tv.title,
+                year = tv.firstAirDate.take(4).toIntOrNull(),
+                rating = tv.rating,
+                popularity = if (tv.featured) 50.0 else 10.0,
+                genres = tv.genres,
+                hasImage = tv.posterUrl.isNotBlank(),
+            )
+            byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.TvEntry(tv, badgeLabel = "TV"))
         }
 
-        val combined = interleaveEntries(movieEntries, tvEntries)
-        combined.sortedWith(
-            compareByDescending<BrowseGridEntry> { entry ->
-                val titleLower = entry.title.lowercase(Locale.US)
-                val qLower = trimmedQuery.lowercase(Locale.US)
-                when {
-                    titleLower == qLower -> 4
-                    titleLower.startsWith(qLower) -> 3
-                    titleLower.split(' ').any { it.startsWith(qLower) } -> 2
-                    titleLower.contains(qLower) -> 1
-                    else -> 0
+        searchState.results.forEach { dto ->
+            when (dto.resolvedMediaType) {
+                "movie" -> {
+                    val movie = viewModel.tmdbDtoToMovie(dto, genreMap)
+                    val rankItem = SearchRankableItem(
+                        id = movie.id,
+                        tmdbId = dto.id,
+                        mediaType = "movie",
+                        title = dto.displayTitle,
+                        originalTitle = dto.displayOriginalTitle,
+                        year = dto.displayYear.toIntOrNull(),
+                        rating = dto.voteAverage,
+                        popularity = dto.popularity,
+                        languageCode = dto.originalLanguage.orEmpty(),
+                        genres = movie.genres,
+                        hasImage = dto.posterPath != null || dto.backdropPath != null,
+                    )
+                    byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.MovieEntry(movie, badgeLabel = "MOVIE"))
                 }
-            }.thenByDescending { it.posterUrl.isNotBlank() }
-                .thenByDescending { it.rating }
+                "tv" -> {
+                    val tv = viewModel.tmdbDtoToTv(dto, genreMap)
+                    val rankItem = SearchRankableItem(
+                        id = tv.id,
+                        tmdbId = dto.id,
+                        mediaType = "tv",
+                        title = dto.displayTitle,
+                        originalTitle = dto.displayOriginalTitle,
+                        year = dto.displayYear.toIntOrNull(),
+                        rating = dto.voteAverage,
+                        popularity = dto.popularity,
+                        languageCode = dto.originalLanguage.orEmpty(),
+                        genres = tv.genres,
+                        hasImage = dto.posterPath != null || dto.backdropPath != null,
+                    )
+                    byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.TvEntry(tv, badgeLabel = "TV"))
+                }
+            }
+        }
+
+        val sortedRankables = SmartSearchRanker.filterAndSort(
+            items = byKey.values.map { it.first },
+            mediaFilter = mediaFilter,
+            genreFilter = genreFilter,
+            yearFilter = searchState.yearFilter,
+            sortOption = searchState.sortOption,
+            parsedQuery = parsedQuery,
         )
+        sortedRankables.mapNotNull { r -> byKey[r.dedupeKey] }
+    }
+
+    val rankedResults: List<BrowseGridEntry> = remember(rankedPairList) { rankedPairList.map { it.second } }
+
+    val availableYears: List<Int> = remember(searchState.results) {
+        searchState.results
+            .mapNotNull { it.displayYear.toIntOrNull() }
+            .distinct()
+            .sortedDescending()
+            .take(8)
+    }
+
+    // Show instant suggestions panel while typing a non-chip query
+    val instantSuggestions = remember(searchState.suggestions, mediaFilter, trimmedQuery) {
+        if (trimmedQuery.isBlank() || searchState.activeChip != null) {
+            emptyList()
+        } else {
+            searchState.suggestions
+                .filter { dto ->
+                    when (mediaFilter) {
+                        SearchMediaFilter.ALL -> dto.resolvedMediaType in setOf("movie", "tv", "person")
+                        SearchMediaFilter.MOVIES -> dto.resolvedMediaType == "movie"
+                        SearchMediaFilter.TV -> dto.resolvedMediaType == "tv"
+                    }
+                }
+                .distinctBy { "${it.resolvedMediaType}_${it.id}" }
+                .take(5)
+        }
     }
 
     Column(
@@ -836,7 +979,7 @@ fun StandaloneSearchScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 12.dp),
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -860,24 +1003,32 @@ fun StandaloneSearchScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = palette.textPrimary,
+                modifier = Modifier.weight(1f),
             )
+            if (searchState.activeChip != null) {
+                StatusPill(label = searchState.activeChip!!.label.uppercase(Locale.US), color = palette.accentBright)
+            }
         }
 
         GlassSearchBar(
             query = searchState.query,
             onQueryChange = { viewModel.updateSearchQuery(it) },
-            onClear = { viewModel.updateSearchQuery("") },
+            onClear = {
+                onGenreFilterChange(null)
+                viewModel.clearSearchState()
+            },
             onSearch = {
                 focusManager.clearFocus()
-                viewModel.updateSearchQuery(searchState.query, immediate = true)
+                viewModel.updateSearchQuery(searchState.query, immediate = true, commitToHistory = true)
             },
-            placeholder = "Search movies, TV series, titles...",
+            placeholder = "Search movies, TV, people, or Bangla...",
             modifier = Modifier.fillMaxWidth(),
             testTag = "search_input",
+            focusRequester = focusRequester,
         )
 
         if (searchState.isLoading) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -888,18 +1039,21 @@ fun StandaloneSearchScreen(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Movies", "TV Shows").forEach { type ->
-                GlassChip(
-                    selected = filterType == type,
-                    onClick = { onFilterTypeChange(type) },
-                    label = type,
-                    testTag = "search_filter_${type.lowercase(Locale.US).replace(' ', '_')}",
-                )
-            }
-        }
 
-        if (tmdb.genres.isNotEmpty()) {
+        SearchFilterSortBar(
+            mediaFilter = mediaFilter,
+            onMediaFilterChange = { next ->
+                onFilterTypeChange(next.legacyKey)
+                viewModel.updateSearchMediaFilter(next)
+            },
+            sortOption = searchState.sortOption,
+            onSortOptionChange = { viewModel.updateSearchSortOption(it) },
+            yearFilter = searchState.yearFilter,
+            availableYears = availableYears,
+            onYearFilterChange = { viewModel.updateSearchYearFilter(it) },
+        )
+
+        if (tmdb.genres.isNotEmpty() && trimmedQuery.isNotBlank() && searchState.activeChip == null) {
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(tmdb.genres.take(10), key = { it.id }) { g ->
@@ -907,52 +1061,68 @@ fun StandaloneSearchScreen(
                         selected = genreFilter.equals(g.name, ignoreCase = true),
                         onClick = { onGenreFilterChange(if (genreFilter == g.name) null else g.name) },
                         label = g.name,
+                        testTag = "search_genre_filter_${g.id}",
                     )
                 }
             }
         }
 
+        if (searchState.isOffline) {
+            Spacer(modifier = Modifier.height(8.dp))
+            SearchOfflineBanner(
+                message = "You're offline. Cached recent searches and trending titles remain available below.",
+            )
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
 
         when {
-            trimmedQuery.isBlank() -> {
+            trimmedQuery.isBlank() && searchState.activeChip == null -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 120.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        GlassCard(accentBorder = false) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = palette.accentBright,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                                Column {
-                                    Text(
-                                        text = "Search Cinetra",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = palette.textPrimary,
-                                    )
-                                    Text(
-                                        text = "Find movies and TV series across TMDB & Cinetra.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.textSecondary,
-                                    )
-                                }
-                            }
+                    if (searchHistory.isNotEmpty()) {
+                        item(key = "history_section", span = { GridItemSpan(maxLineSpan) }) {
+                            SearchHistorySection(
+                                history = searchHistory,
+                                onSelectQuery = { entry ->
+                                    focusManager.clearFocus()
+                                    viewModel.updateSearchQuery(entry.query, immediate = true, commitToHistory = true)
+                                },
+                                onDeleteOne = { entry -> viewModel.removeSearchHistoryItem(entry.query) },
+                                onClearAll = { viewModel.clearSearchHistory() },
+                            )
+                        }
+                    }
+
+                    item(key = "quick_genres", span = { GridItemSpan(maxLineSpan) }) {
+                        PopularGenreChipsRow(
+                            activeChip = searchState.activeChip,
+                            onChipClick = { chip ->
+                                focusManager.clearFocus()
+                                onGenreFilterChange(null)
+                                viewModel.searchByQuickChip(chip)
+                            },
+                        )
+                    }
+
+                    if (trendingQueryTitles.isNotEmpty()) {
+                        item(key = "trending_pills", span = { GridItemSpan(maxLineSpan) }) {
+                            TrendingQueryPillsRow(
+                                trendingTitles = trendingQueryTitles,
+                                onSelectTitle = { title ->
+                                    focusManager.clearFocus()
+                                    viewModel.updateSearchQuery(title, immediate = true, commitToHistory = true)
+                                },
+                            )
                         }
                     }
 
                     if (popularSuggestions.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "popular_header", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
                                 text = "Popular Right Now",
                                 style = MaterialTheme.typography.titleMedium,
@@ -989,122 +1159,345 @@ fun StandaloneSearchScreen(
                 }
             }
 
-            searchState.isLoading && rankedResults.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(color = palette.accentBright)
-                        Text(
-                            text = "Searching \"$trimmedQuery\"...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary,
-                        )
-                    }
-                }
+            searchState.isLoading && rankedResults.isEmpty() && instantSuggestions.isEmpty() -> {
+                SearchShimmerSkeleton()
             }
 
-            !searchState.error.isNullOrBlank() && rankedResults.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
+            !searchState.error.isNullOrBlank() && rankedResults.isEmpty() && instantSuggestions.isEmpty() -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    GlassCard(
-                        modifier = Modifier.widthIn(max = 460.dp),
-                        accentBorder = true,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp),
+                            accentBorder = true,
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ErrorOutline,
-                                contentDescription = null,
-                                tint = palette.accentBright,
-                                modifier = Modifier.size(34.dp),
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Text(
+                                    text = if (searchState.isOffline) "You're Offline" else "Search Failed",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = searchState.error.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                )
+                                GlassButton(
+                                    onClick = { viewModel.retrySearch() },
+                                    accentGlow = true,
+                                    modifier = Modifier.testTag("search_retry_button"),
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+
+                    if (searchState.isOffline && searchHistory.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SearchHistorySection(
+                                history = searchHistory,
+                                onSelectQuery = { viewModel.updateSearchQuery(it.query, immediate = true) },
+                                onDeleteOne = { viewModel.removeSearchHistoryItem(it.query) },
+                                onClearAll = { viewModel.clearSearchHistory() },
                             )
+                        }
+                    }
+
+                    if (searchState.isOffline && popularSuggestions.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(
-                                text = "Search Failed",
+                                text = "Cached Trending",
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary,
                             )
-                            Text(
-                                text = searchState.error.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary,
-                            )
-                            GlassButton(
-                                onClick = { viewModel.retrySearch() },
-                                accentGlow = true,
-                                modifier = Modifier.testTag("search_retry_button"),
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry", color = Color.White)
+                        }
+                        items(popularSuggestions.take(6), key = { "off_${it.key}" }) { entry ->
+                            when (entry) {
+                                is BrowseGridEntry.MovieEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = { onOpenMovie(entry.movie) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                is BrowseGridEntry.TvEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = { onOpenTv(entry.series) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
                     }
                 }
             }
 
-            rankedResults.isEmpty() -> {
-                EmptyStateView(
-                    title = "No results for \"$trimmedQuery\"",
-                    subtitle = "Try another title, check spelling, or clear your media/genre filters.",
-                    icon = Icons.Default.Search,
-                )
+            rankedResults.isEmpty() && instantSuggestions.isEmpty() -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SearchNoResultsCard(
+                            query = trimmedQuery,
+                            spellingSuggestion = searchState.spellingSuggestion,
+                            onApplySuggestion = { suggested ->
+                                viewModel.updateSearchQuery(suggested, immediate = true, commitToHistory = true)
+                            },
+                            onClearSearch = {
+                                onGenreFilterChange(null)
+                                viewModel.clearSearchState()
+                            },
+                        )
+                    }
+                    if (popularSuggestions.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "Trending Instead",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                            )
+                        }
+                        items(popularSuggestions.take(6), key = { "empty_tr_${it.key}" }) { entry ->
+                            when (entry) {
+                                is BrowseGridEntry.MovieEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = { onOpenMovie(entry.movie) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                is BrowseGridEntry.TvEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = { onOpenTv(entry.series) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             else -> {
-                val topResult = rankedResults.first()
-                val restResults = rankedResults.drop(1)
+                val contentAlpha = if (searchState.isLoading) 0.72f else 1.0f
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Adaptive(minSize = 120.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.alpha(contentAlpha),
                 ) {
-                    item(
-                        key = "top_result_${topResult.key}",
-                        span = { GridItemSpan(maxLineSpan) },
-                    ) {
-                        TopSearchResultCard(
-                            entry = topResult,
-                            onClick = {
-                                when (topResult) {
-                                    is BrowseGridEntry.MovieEntry -> onOpenMovie(topResult.movie)
-                                    is BrowseGridEntry.TvEntry -> onOpenTv(topResult.series)
+                    if (instantSuggestions.isNotEmpty()) {
+                        item(key = "instant_sug_header", span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "Instant Suggestions",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        item(key = "instant_sug_list", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                instantSuggestions.forEach { dto ->
+                                    InstantSuggestionRow(
+                                        item = dto,
+                                        query = trimmedQuery,
+                                        genreMap = genreMap,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            when (dto.resolvedMediaType) {
+                                                "movie" -> {
+                                                    viewModel.recordSearchHistory(
+                                                        query = trimmedQuery.ifBlank { dto.displayTitle },
+                                                        resultType = "movie",
+                                                        resultTitle = dto.displayTitle,
+                                                        tmdbId = dto.id,
+                                                    )
+                                                    onOpenMovie(viewModel.tmdbDtoToMovie(dto, genreMap))
+                                                }
+                                                "tv" -> {
+                                                    viewModel.recordSearchHistory(
+                                                        query = trimmedQuery.ifBlank { dto.displayTitle },
+                                                        resultType = "tv",
+                                                        resultTitle = dto.displayTitle,
+                                                        tmdbId = dto.id,
+                                                    )
+                                                    onOpenTv(viewModel.tmdbDtoToTv(dto, genreMap))
+                                                }
+                                                else -> {
+                                                    // Person result: open top known-for title if available, otherwise search name.
+                                                    val knownTop = dto.knownFor.firstOrNull {
+                                                        it.resolvedMediaType in setOf("movie", "tv")
+                                                    }
+                                                    viewModel.recordSearchHistory(
+                                                        query = dto.displayTitle,
+                                                        resultType = "person",
+                                                        resultTitle = knownTop?.displayTitle ?: dto.knownForDepartment,
+                                                        tmdbId = dto.id,
+                                                    )
+                                                    if (knownTop?.resolvedMediaType == "movie") {
+                                                        onOpenMovie(viewModel.tmdbDtoToMovie(knownTop, genreMap))
+                                                    } else if (knownTop?.resolvedMediaType == "tv") {
+                                                        onOpenTv(viewModel.tmdbDtoToTv(knownTop, genreMap))
+                                                    } else {
+                                                        viewModel.updateSearchQuery(dto.displayTitle, immediate = true, commitToHistory = true)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
 
-                    items(restResults, key = { it.key }) { entry ->
-                        when (entry) {
-                            is BrowseGridEntry.MovieEntry -> PosterCard(
-                                title = entry.title,
-                                posterUrl = entry.posterUrl,
-                                backdropUrl = entry.backdropUrl,
-                                rating = entry.rating,
-                                badgeLabel = entry.badgeLabel,
-                                year = entry.year,
-                                onClick = { onOpenMovie(entry.movie) },
-                                modifier = Modifier.fillMaxWidth(),
+                    if (!searchState.spellingSuggestion.isNullOrBlank() && rankedResults.size <= 2) {
+                        item(key = "did_you_mean_banner", span = { GridItemSpan(maxLineSpan) }) {
+                            GlassChip(
+                                selected = true,
+                                onClick = {
+                                    viewModel.updateSearchQuery(
+                                        searchState.spellingSuggestion!!,
+                                        immediate = true,
+                                        commitToHistory = true,
+                                    )
+                                },
+                                label = "Did you mean \"${searchState.spellingSuggestion}\"?",
+                                testTag = "search_did_you_mean_inline",
                             )
-                            is BrowseGridEntry.TvEntry -> PosterCard(
-                                title = entry.title,
-                                posterUrl = entry.posterUrl,
-                                backdropUrl = entry.backdropUrl,
-                                rating = entry.rating,
-                                badgeLabel = entry.badgeLabel,
-                                year = entry.year,
-                                onClick = { onOpenTv(entry.series) },
-                                modifier = Modifier.fillMaxWidth(),
+                        }
+                    }
+
+                    if (rankedResults.isNotEmpty()) {
+                        val topResult = rankedResults.first()
+                        val restResults = rankedResults.drop(1)
+
+                        item(
+                            key = "top_result_${topResult.key}",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            TopSearchResultCard(
+                                entry = topResult,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    when (topResult) {
+                                        is BrowseGridEntry.MovieEntry -> {
+                                            viewModel.recordSearchHistory(
+                                                query = trimmedQuery.ifBlank { topResult.title },
+                                                resultType = "movie",
+                                                resultTitle = topResult.title,
+                                                tmdbId = topResult.movie.tmdbId,
+                                            )
+                                            onOpenMovie(topResult.movie)
+                                        }
+                                        is BrowseGridEntry.TvEntry -> {
+                                            viewModel.recordSearchHistory(
+                                                query = trimmedQuery.ifBlank { topResult.title },
+                                                resultType = "tv",
+                                                resultTitle = topResult.title,
+                                                tmdbId = topResult.series.tmdbId,
+                                            )
+                                            onOpenTv(topResult.series)
+                                        }
+                                    }
+                                },
+                            )
+                        }
+
+                        items(restResults, key = { it.key }) { entry ->
+                            when (entry) {
+                                is BrowseGridEntry.MovieEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        viewModel.recordSearchHistory(
+                                            query = trimmedQuery.ifBlank { entry.title },
+                                            resultType = "movie",
+                                            resultTitle = entry.title,
+                                            tmdbId = entry.movie.tmdbId,
+                                        )
+                                        onOpenMovie(entry.movie)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                is BrowseGridEntry.TvEntry -> PosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.posterUrl,
+                                    backdropUrl = entry.backdropUrl,
+                                    rating = entry.rating,
+                                    badgeLabel = entry.badgeLabel,
+                                    year = entry.year,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        viewModel.recordSearchHistory(
+                                            query = trimmedQuery.ifBlank { entry.title },
+                                            resultType = "tv",
+                                            resultTitle = entry.title,
+                                            tmdbId = entry.series.tmdbId,
+                                        )
+                                        onOpenTv(entry.series)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+
+                        item(
+                            key = "search_load_more_footer",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            CatalogLoadMoreFooter(
+                                isLoading = searchState.isLoadingMore,
+                                hasMore = searchState.hasMorePages,
+                                currentPage = searchState.page,
+                                errorMessage = searchState.error.takeIf { rankedResults.isNotEmpty() },
+                                onLoadMore = { viewModel.loadMoreSearchResults() },
+                                testTag = "search_load_more_button",
                             )
                         }
                     }

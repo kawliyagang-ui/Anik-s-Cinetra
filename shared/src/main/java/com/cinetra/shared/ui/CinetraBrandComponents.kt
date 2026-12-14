@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -389,6 +391,7 @@ fun GlassSearchBar(
     modifier: Modifier = Modifier,
     testTag: String = "glass_search_bar",
     onSearch: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
 ) {
     val palette = CinetraTheme.palette
     val shape = RoundedCornerShape(999.dp)
@@ -437,19 +440,23 @@ fun GlassSearchBar(
                 keyboardActions = KeyboardActions(
                     onSearch = { onSearch?.invoke() },
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
             )
         }
         if (query.isNotEmpty()) {
             IconButton(
                 onClick = onClear,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("${testTag}_clear"),
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Clear",
+                    contentDescription = "Clear search",
                     tint = palette.textSecondary,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

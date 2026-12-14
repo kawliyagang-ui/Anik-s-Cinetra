@@ -23,6 +23,9 @@ object TmdbImageUrl {
 
     fun posterWithFallback(posterPath: String?, backdropPath: String?): String =
         poster(posterPath).ifBlank { backdrop(backdropPath) }
+
+    fun profile(path: String?): String =
+        if (path.isNullOrBlank()) "" else if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w185$path"
 }
 
 data class LatestMoviesQueryParams(
@@ -111,10 +114,25 @@ data class TmdbMediaDto(
     @Json(name = "first_air_date") val firstAirDate: String? = null,
     @Json(name = "media_type") val mediaType: String? = null,
     @Json(name = "genre_ids") val genreIds: List<Int> = emptyList(),
+    @Json(name = "original_title") val originalTitle: String? = null,
+    @Json(name = "original_name") val originalName: String? = null,
+    @Json(name = "original_language") val originalLanguage: String? = null,
+    val popularity: Double = 0.0,
+    @Json(name = "profile_path") val profilePath: String? = null,
+    @Json(name = "known_for_department") val knownForDepartment: String? = null,
+    @Json(name = "known_for") val knownFor: List<TmdbMediaDto> = emptyList(),
 ) {
     val displayTitle: String get() = title ?: name ?: "Untitled"
+    val displayOriginalTitle: String get() = originalTitle ?: originalName ?: ""
     val displayDate: String get() = releaseDate ?: firstAirDate ?: ""
     val resolvedMediaType: String get() = mediaType ?: if (name != null && title == null) "tv" else "movie"
+    val displayYear: String get() = displayDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+    val displayImageUrl: String
+        get() = if (resolvedMediaType == "person") {
+            TmdbImageUrl.profile(profilePath)
+        } else {
+            TmdbImageUrl.posterWithFallback(posterPath, backdropPath)
+        }
 }
 
 @JsonClass(generateAdapter = true)
@@ -238,6 +256,7 @@ interface TmdbApiService {
         @Query("api_key") apiKey: String,
         @Query("query") query: String,
         @Query("page") page: Int = 1,
+        @Query("include_adult") includeAdult: Boolean = false,
     ): TmdbPagedResponse
 
     @GET("search/movie")
@@ -245,6 +264,8 @@ interface TmdbApiService {
         @Query("api_key") apiKey: String,
         @Query("query") query: String,
         @Query("page") page: Int = 1,
+        @Query("year") year: Int? = null,
+        @Query("include_adult") includeAdult: Boolean = false,
     ): TmdbPagedResponse
 
     @GET("search/tv")
@@ -252,6 +273,8 @@ interface TmdbApiService {
         @Query("api_key") apiKey: String,
         @Query("query") query: String,
         @Query("page") page: Int = 1,
+        @Query("first_air_date_year") firstAirDateYear: Int? = null,
+        @Query("include_adult") includeAdult: Boolean = false,
     ): TmdbPagedResponse
 
     @GET("movie/{movie_id}")
@@ -283,6 +306,7 @@ interface TmdbApiService {
         @Query("watch_region") watchRegion: String? = null,
         @Query("primary_release_date.gte") primaryReleaseDateGte: String? = null,
         @Query("primary_release_date.lte") primaryReleaseDateLte: String? = null,
+        @Query("primary_release_year") primaryReleaseYear: Int? = null,
         @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
@@ -299,6 +323,7 @@ interface TmdbApiService {
         @Query("first_air_date.lte") firstAirDateLte: String? = null,
         @Query("air_date.gte") airDateGte: String? = null,
         @Query("air_date.lte") airDateLte: String? = null,
+        @Query("first_air_date_year") firstAirDateYear: Int? = null,
         @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
@@ -705,16 +730,122 @@ class TmdbRepository(private val apiKey: String) {
         else service.searchMulti(apiKey, query).results.filter { it.resolvedMediaType in listOf("movie", "tv") }
     }
 
+    suspend fun searchMultiPage(
+        query: String,
+        page: Int = 1,
+        includePeople: Boolean = true,
+    ): Result<TmdbPagedResult> = runSafe {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            TmdbPagedResult(page = 1, totalPages = 1, items = emptyList())
+        } else {
+            val response = service.searchMulti(apiKey, trimmed, page = page.coerceAtLeast(1))
+            val allowed = if (includePeople) setOf("movie", "tv", "person") else setOf("movie", "tv")
+            TmdbPagedResult(
+                page = response.page,
+                totalPages = response.totalPages.coerceAtLeast(response.page),
+                items = response.results.filter { it.resolvedMediaType in allowed },
+            )
+        }
+    }
+
     suspend fun searchMovies(query: String): Result<List<TmdbMediaDto>> = runSafe {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) emptyList()
         else service.searchMovies(apiKey, trimmed).results.map { it.copy(mediaType = "movie") }
     }
 
+    suspend fun searchMoviesPage(
+        query: String,
+        page: Int = 1,
+        year: Int? = null,
+    ): Result<TmdbPagedResult> = runSafe {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            TmdbPagedResult(page = 1, totalPages = 1, items = emptyList())
+        } else {
+            val response = service.searchMovies(apiKey, trimmed, page = page.coerceAtLeast(1), year = year)
+            TmdbPagedResult(
+                page = response.page,
+                totalPages = response.totalPages.coerceAtLeast(response.page),
+                items = response.results.map { it.copy(mediaType = "movie") },
+            )
+        }
+    }
+
     suspend fun searchTv(query: String): Result<List<TmdbMediaDto>> = runSafe {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) emptyList()
         else service.searchTv(apiKey, trimmed).results.map { it.copy(mediaType = "tv") }
+    }
+
+    suspend fun searchTvPage(
+        query: String,
+        page: Int = 1,
+        firstAirDateYear: Int? = null,
+    ): Result<TmdbPagedResult> = runSafe {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            TmdbPagedResult(page = 1, totalPages = 1, items = emptyList())
+        } else {
+            val response = service.searchTv(
+                apiKey = apiKey,
+                query = trimmed,
+                page = page.coerceAtLeast(1),
+                firstAirDateYear = firstAirDateYear,
+            )
+            TmdbPagedResult(
+                page = response.page,
+                totalPages = response.totalPages.coerceAtLeast(response.page),
+                items = response.results.map { it.copy(mediaType = "tv") },
+            )
+        }
+    }
+
+    suspend fun discoverMoviesFilteredPage(
+        genreId: Int? = null,
+        languageCode: String? = null,
+        year: Int? = null,
+        sortBy: String = "popularity.desc",
+        page: Int = 1,
+    ): Result<TmdbPagedResult> = runSafe {
+        val response = service.discoverMovies(
+            apiKey = apiKey,
+            genreId = genreId,
+            language = languageCode,
+            sortBy = sortBy,
+            primaryReleaseYear = year,
+            voteCountGte = if (sortBy.startsWith("vote_average")) 25 else null,
+            page = page.coerceAtLeast(1),
+        )
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "movie") },
+        )
+    }
+
+    suspend fun discoverTvFilteredPage(
+        genreId: Int? = null,
+        languageCode: String? = null,
+        year: Int? = null,
+        sortBy: String = "popularity.desc",
+        page: Int = 1,
+    ): Result<TmdbPagedResult> = runSafe {
+        val response = service.discoverTv(
+            apiKey = apiKey,
+            genreId = genreId,
+            language = languageCode,
+            sortBy = sortBy,
+            firstAirDateYear = year,
+            voteCountGte = if (sortBy.startsWith("vote_average")) 20 else null,
+            page = page.coerceAtLeast(1),
+        )
+        TmdbPagedResult(
+            page = response.page,
+            totalPages = response.totalPages.coerceAtLeast(response.page),
+            items = response.results.map { it.copy(mediaType = "tv") },
+        )
     }
 
     suspend fun fetchMovieDetails(movieId: Long): Result<TmdbMovieDetailDto> = runSafe {

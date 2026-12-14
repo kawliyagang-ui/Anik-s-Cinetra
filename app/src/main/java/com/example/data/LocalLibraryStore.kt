@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.cinetra.shared.model.RecentlyViewedEntry
 import com.cinetra.shared.model.UserMediaEntry
+import com.example.search.SearchHistoryItem
+import com.example.search.SearchHistoryPolicy
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -49,6 +51,7 @@ class LocalLibraryStore(private val context: Context) {
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         val AD_UNLOCK_UNTIL_MS = androidx.datastore.preferences.core.longPreferencesKey("ad_unlock_until_ms")
         val NOTIFICATION_PROMPT_SHOWN = booleanPreferencesKey("notification_prompt_shown")
+        val SEARCH_HISTORY_JSON = stringPreferencesKey("search_history_json")
     }
 
     fun isNotificationPromptCompletedSync(): Boolean =
@@ -126,6 +129,46 @@ class LocalLibraryStore(private val context: Context) {
 
     val recentlyViewed: Flow<List<RecentlyViewedEntry>> = context.cinetraLibraryDataStore.data.map { prefs ->
         decodeRecentlyViewed(prefs[Keys.RECENTLY_VIEWED_JSON])
+    }
+
+    val searchHistory: Flow<List<SearchHistoryItem>> = context.cinetraLibraryDataStore.data.map { prefs ->
+        decodeSearchHistory(prefs[Keys.SEARCH_HISTORY_JSON])
+    }
+
+    suspend fun recordSearchHistory(
+        query: String,
+        resultType: String? = null,
+        resultTitle: String? = null,
+        tmdbId: Long? = null,
+        timestampMs: Long = System.currentTimeMillis(),
+    ) {
+        if (query.isBlank()) return
+        context.cinetraLibraryDataStore.edit { prefs ->
+            val current = decodeSearchHistory(prefs[Keys.SEARCH_HISTORY_JSON])
+            val updated = SearchHistoryPolicy.addOrPromote(
+                existing = current,
+                query = query,
+                timestampMs = timestampMs,
+                resultType = resultType,
+                resultTitle = resultTitle,
+                tmdbId = tmdbId,
+            )
+            prefs[Keys.SEARCH_HISTORY_JSON] = encodeSearchHistory(updated)
+        }
+    }
+
+    suspend fun removeSearchHistoryItem(query: String) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            val current = decodeSearchHistory(prefs[Keys.SEARCH_HISTORY_JSON])
+            val updated = SearchHistoryPolicy.deleteOne(current, query)
+            prefs[Keys.SEARCH_HISTORY_JSON] = encodeSearchHistory(updated)
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.SEARCH_HISTORY_JSON] = encodeSearchHistory(SearchHistoryPolicy.clearAll())
+        }
     }
 
     val notificationPreferences: Flow<NotificationPreferences> = context.cinetraLibraryDataStore.data.map { prefs ->
@@ -337,6 +380,48 @@ class LocalLibraryStore(private val context: Context) {
                     )
                 }
             }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeSearchHistory(list: List<SearchHistoryItem>): String {
+        val arr = JSONArray()
+        list.take(SearchHistoryPolicy.MAX_ITEMS).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("query", item.query)
+                    put("timestampMs", item.timestampMs)
+                    item.resultType?.let { put("resultType", it) }
+                    item.resultTitle?.let { put("resultTitle", it) }
+                    item.tmdbId?.let { put("tmdbId", it) }
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeSearchHistory(json: String?): List<SearchHistoryItem> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val query = obj.optString("query").trim()
+                    if (query.isBlank()) continue
+                    val tmdbIdRaw = obj.optLong("tmdbId", 0L)
+                    add(
+                        SearchHistoryItem(
+                            query = query,
+                            timestampMs = obj.optLong("timestampMs", 0L),
+                            resultType = obj.optString("resultType").takeIf { it.isNotBlank() },
+                            resultTitle = obj.optString("resultTitle").takeIf { it.isNotBlank() },
+                            tmdbId = tmdbIdRaw.takeIf { it > 0L },
+                        )
+                    )
+                }
+            }.sortedByDescending { it.timestampMs }.take(SearchHistoryPolicy.MAX_ITEMS)
         } catch (_: Exception) {
             emptyList()
         }

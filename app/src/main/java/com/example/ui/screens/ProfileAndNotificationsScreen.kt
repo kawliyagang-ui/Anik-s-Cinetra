@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gavel
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,6 +119,8 @@ fun SettingsScreen(
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val recentlyViewed by viewModel.recentlyViewed.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+    var showClearSearchHistoryConfirm by remember { mutableStateOf(false) }
     val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
     val localVideos by viewModel.localVideos.collectAsStateWithLifecycle()
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
@@ -697,6 +702,95 @@ fun SettingsScreen(
                                     rating = entry.rating,
                                     onClick = { openEntry(entry.mediaType, entry.targetId, entry.title, entry.posterUrl, entry.rating) },
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Clear Search History (On-device only)
+                if (showClearSearchHistoryConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showClearSearchHistoryConfirm = false },
+                        containerColor = Color(0xFF1A0D12),
+                        title = { Text("Clear search history?", color = palette.textPrimary) },
+                        text = {
+                            Text(
+                                "Remove all ${searchHistory.size} saved searches from this device. Search history is stored locally and never uploaded.",
+                                color = palette.textSecondary,
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showClearSearchHistoryConfirm = false
+                                    viewModel.clearSearchHistory()
+                                },
+                                modifier = Modifier.testTag("settings_confirm_clear_search_history_btn"),
+                            ) {
+                                Text("Clear All", color = palette.accentBright, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearSearchHistoryConfirm = false }) {
+                                Text("Cancel", color = palette.textSecondary)
+                            }
+                        },
+                    )
+                }
+
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "Clear search history",
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Search History",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = if (searchHistory.isEmpty()) {
+                                        "No saved searches • on-device only"
+                                    } else {
+                                        "${searchHistory.size} saved locally • never uploaded"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        if (searchHistory.isNotEmpty()) {
+                            GlassButton(
+                                onClick = { showClearSearchHistoryConfirm = true },
+                                accentGlow = false,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settings_clear_search_history_btn"),
+                            ) {
+                                Text("Clear", fontWeight = FontWeight.SemiBold, color = palette.accentBright)
                             }
                         }
                     }
