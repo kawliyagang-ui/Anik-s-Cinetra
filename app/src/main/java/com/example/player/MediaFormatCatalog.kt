@@ -38,22 +38,16 @@ object MediaFormatCatalog {
 
     val SUBTITLE_EXTENSIONS: Set<String> = setOf("srt", "ass", "ssa", "vtt", "sub", "sup")
 
-    /**
-     * Containers routed to Media3 first in Auto mode when codecs/tracks are MediaCodec-friendly.
-     */
-    val MEDIA3_PREFERRED_CONTAINERS: Set<String> = setOf(
-        "MP4", "M4V", "MOV", "WebM", "3GP", "HLS", "DASH",
-    )
-
-    /**
-     * Containers routed to LibVLC first in Auto mode for broad demuxer/codec/subtitle compatibility.
-     */
-    val LIBVLC_FIRST_CONTAINERS: Set<String> = setOf(
-        "MKV", "AVI", "WMV", "ASF", "FLV", "F4V",
-        "TS", "M2TS", "MTS", "RM", "RMVB", "VOB",
-        "MXF", "OGV", "OGG", "MPEG", "MPG", "MPE", "DV",
-        "Unknown",
-    )
+    fun mimeTypeForSubtitleName(name: String): String {
+        val lower = name.lowercase(Locale.US)
+        return when {
+            lower.endsWith(".vtt") -> "text/vtt"
+            lower.endsWith(".ass") || lower.endsWith(".ssa") -> "text/x-ssa"
+            lower.endsWith(".sub") -> "application/x-subrip"
+            lower.endsWith(".sup") -> "application/pgs"
+            else -> "application/x-subrip"
+        }
+    }
 
     private val EXTENSION_TO_LABEL: Map<String, String> = mapOf(
         "mp4" to "MP4",
@@ -491,64 +485,24 @@ object MediaFormatCatalog {
         return groups.any { na in it && nb in it }
     }
 
-    fun isLibVlcFirstAudioMime(mime: String?): Boolean {
+    fun isBitmapSubtitleMime(mime: String?): Boolean {
         val m = mime?.lowercase(Locale.US).orEmpty()
-        return m.contains("ac3") ||
-            m.contains("ac-3") ||
-            m.contains("eac3") ||
-            m.contains("ec-3") ||
-            m.contains("dts") ||
-            m.contains("true-hd") ||
-            m.contains("truehd") ||
-            m.contains("mlp") ||
-            m.contains("wma") ||
-            m.contains("x-ms-wma") ||
-            m.contains("amr") ||
-            m.contains("realaudio") ||
-            m.contains("ra_") ||
-            m.contains("cook")
-    }
-
-    fun isLibVlcFirstSubtitleMime(mime: String?): Boolean {
-        val m = mime?.lowercase(Locale.US).orEmpty()
-        return m.contains("ssa") ||
-            m.contains("ass") ||
-            m.contains("pgs") ||
+        return m.contains("pgs") ||
             m.contains("hdmv") ||
             m.contains("vobsub") ||
             m.contains("dvd") ||
-            m.contains("x-sub") ||
+            m.contains("dvbsub") ||
             m.contains("subpicture")
     }
 
-    fun isLibVlcFirstSubtitleExtension(nameOrUri: String?): Boolean {
-        val ext = extractExtension(nameOrUri)?.lowercase(Locale.US) ?: return false
-        return ext in setOf("ass", "ssa", "sub", "sup", "idx")
+    fun isStyledAssSubtitleMime(mime: String?): Boolean {
+        val m = mime?.lowercase(Locale.US).orEmpty()
+        return m.contains("ssa") || m.contains("ass")
     }
 
-    fun isLegacyOrUnusualVideoMime(mime: String?): Boolean {
-        val m = mime?.lowercase(Locale.US).orEmpty()
-        return m.contains("mpeg2") ||
-            m.contains("mpeg1") ||
-            m.contains("video/mpeg") ||
-            m.contains("divx") ||
-            m.contains("xvid") ||
-            m.contains("wmv") ||
-            m.contains("vc1") ||
-            m.contains("vc-1") ||
-            m.contains("theora") ||
-            m.contains("realvideo") ||
-            m.contains("rv40") ||
-            m.contains("rv30") ||
-            m.contains("prores") ||
-            m.contains("mjpeg") ||
-            m.contains("motion-jpeg") ||
-            m.contains("x-dv") ||
-            m.contains("video/dv") ||
-            m.contains("flv") ||
-            m.contains("sorenson") ||
-            m.contains("h263") ||
-            m.contains("3gpp")
+    fun isStyledOrBitmapSubtitleExtension(nameOrUri: String?): Boolean {
+        val ext = extractExtension(nameOrUri)?.lowercase(Locale.US) ?: return false
+        return ext in setOf("ass", "ssa", "sub", "sup", "idx")
     }
 
     private fun startsWithBytes(data: ByteArray, prefix: ByteArray, length: Int): Boolean {

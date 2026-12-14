@@ -195,7 +195,7 @@ fun LocalLibraryScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text("Local Video Player", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
-                        Text("${videos.size} accessible videos • ExoPlayer + LibVLC", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        Text("${videos.size} accessible videos • Cinetra Player", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     }
                 }
                 Row {

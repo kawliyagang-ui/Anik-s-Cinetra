@@ -16,8 +16,8 @@ android {
     applicationId = "com.cinetra.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.6.4"
+    versionCode = 9
+    versionName = "1.7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,7 +63,22 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { test ->
+        // Use Google's Maven Central mirror to avoid HTTP 429 rate-limiting on repo1.maven.org
+        test.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2/"
+        )
+        test.systemProperty(
+          "robolectric.dependency.repo.id",
+          "central"
+        )
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -106,12 +121,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
-  implementation(libs.androidx.media3.common)
-  implementation(libs.androidx.media3.exoplayer)
-  implementation(libs.androidx.media3.exoplayer.dash)
-  implementation(libs.androidx.media3.exoplayer.hls)
-  implementation(libs.androidx.media3.ui)
-  implementation(libs.libvlc.all)
+  implementation(libs.mpv.android.lib)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)

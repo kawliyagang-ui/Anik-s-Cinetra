@@ -19,14 +19,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
@@ -34,7 +32,6 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,243 +55,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.StatusPill
+import com.example.player.CinetraPlayerUiState
+import com.example.player.CinetraTrackSelector
 import com.example.player.DecoderPreference
-import com.example.player.PlaybackEnginePreference
 import com.example.player.PlayerSettingsState
-import com.example.player.UnifiedPlayerUiState
 import com.example.player.UnifiedTrackInfo
 import com.example.player.VideoScaleMode
 
 private val CinemaSheetContainer = Color(0xF50B0B10)
 private val CinemaSheetBorder = Color(0x28FFFFFF)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun SubtitleManagementDialog(
-    uiState: UnifiedPlayerUiState,
-    settings: PlayerSettingsState,
-    onSelectSubtitle: (UnifiedTrackInfo?) -> Unit,
-    onImportSubtitleClick: () -> Unit,
-    onUpdateSubtitleStyle: (sizeSp: Float, colorArgb: Long, bottomFraction: Float) -> Unit,
-    onAdjustSubtitleDelayMs: (Long) -> Unit,
-    onSwitchToLibVlc: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = CinetraTheme.palette
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        scrimColor = Color.Black.copy(alpha = 0.62f),
-        sheetMaxWidth = 560.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            SheetHeaderRow(
-                icon = Icons.Default.Subtitles,
-                title = "Subtitles",
-                badge = "${uiState.subtitleTracks.size} track${if (uiState.subtitleTracks.size == 1) "" else "s"}",
-            )
-
-            SheetGlassSection {
-                Text(
-                    "Available Tracks",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val anySubSelected = uiState.subtitleTracks.any { it.isSelected }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TrackChoiceRow(
-                        title = "Off",
-                        subtitle = "Hide captions",
-                        selected = !anySubSelected,
-                        onClick = {
-                            onSelectSubtitle(null)
-                            onDismiss()
-                        },
-                    )
-
-                    if (uiState.subtitleTracks.isEmpty()) {
-                        Text(
-                            text = "No embedded subtitles found. Import an .SRT, .ASS, .SSA, .VTT, .SUB, or .SUP file below.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                        )
-                    } else {
-                        uiState.subtitleTracks.forEach { track ->
-                            val subMeta = listOfNotNull(
-                                if (track.isExternal) "External" else "Embedded",
-                                track.language?.uppercase(),
-                                track.codec?.takeIf { it.isNotBlank() },
-                            ).joinToString(" • ")
-                            TrackChoiceRow(
-                                title = track.label,
-                                subtitle = subMeta,
-                                selected = track.isSelected,
-                                onClick = {
-                                    onSelectSubtitle(track)
-                                    onDismiss()
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                GlassButton(
-                    onClick = onImportSubtitleClick,
-                    accentGlow = false,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("import_subtitle_button"),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = palette.accentBright)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Subtitle (.SRT / .ASS / .VTT / .SUB)", color = palette.textPrimary)
-                }
-            }
-
-            SheetGlassSection {
-                Text(
-                    "Text Size • ${settings.subtitleSizeSp.toInt()}sp",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Slider(
-                    value = settings.subtitleSizeSp,
-                    onValueChange = { onUpdateSubtitleStyle(it, settings.subtitleColorArgb, settings.subtitleBottomFraction) },
-                    valueRange = 12f..32f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.accentBright,
-                        activeTrackColor = palette.accent,
-                        inactiveTrackColor = palette.trackBackground,
-                    ),
-                )
-
-                Text(
-                    "Caption Color",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PlayerSettingsState.SUBTITLE_COLORS.forEach { (name, argb) ->
-                        val selected = settings.subtitleColorArgb == argb
-                        val swatchColor = Color(argb.toInt())
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor)
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) palette.accentBright else CinemaSheetBorder,
-                                    shape = CircleShape,
-                                )
-                                .clickable {
-                                    onUpdateSubtitleStyle(settings.subtitleSizeSp, argb, settings.subtitleBottomFraction)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = name,
-                                    tint = CinetraColorMath.contrastingForeground(swatchColor),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    "Bottom Clearance • ${(settings.subtitleBottomFraction * 100).toInt()}%",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Slider(
-                    value = settings.subtitleBottomFraction,
-                    onValueChange = { onUpdateSubtitleStyle(settings.subtitleSizeSp, settings.subtitleColorArgb, it) },
-                    valueRange = 0.04f..0.28f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.accentBright,
-                        activeTrackColor = palette.accent,
-                        inactiveTrackColor = palette.trackBackground,
-                    ),
-                )
-            }
-
-            SheetGlassSection {
-                Text(
-                    "Subtitle Sync Delay",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                if (uiState.capabilities.supportsSubtitleDelay) {
-                    DelayStepControl(
-                        delayMs = uiState.subtitleDelayMs,
-                        onAdjust = onAdjustSubtitleDelayMs,
-                    )
-                } else {
-                    Text(
-                        "Live subtitle timing shift requires the LibVLC engine.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassButton(
-                        onClick = onSwitchToLibVlc,
-                        accentGlow = false,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("Switch to LibVLC at Current Timestamp", color = palette.accentBright)
-                    }
-                }
-            }
-
-            SheetDoneButton(onDismiss = onDismiss)
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioManagementDialog(
-    uiState: UnifiedPlayerUiState,
+    uiState: CinetraPlayerUiState,
     onSelectAudioTrack: (UnifiedTrackInfo) -> Unit,
     onAdjustAudioDelayMs: (Long) -> Unit,
     onSetSafeBoostPercent: (Int) -> Unit,
-    onSwitchToLibVlc: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = CinetraTheme.palette
@@ -319,7 +99,7 @@ fun AudioManagementDialog(
         ) {
             SheetHeaderRow(
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
-                title = "Audio & Boost",
+                title = "Audio & Sync",
                 badge = "${uiState.audioTracks.size.coerceAtLeast(1)} track${if (uiState.audioTracks.size <= 1) "" else "s"}",
             )
 
@@ -334,7 +114,9 @@ fun AudioManagementDialog(
                 if (uiState.audioTracks.isEmpty()) {
                     TrackChoiceRow(
                         title = "Default audio track",
-                        subtitle = uiState.inspection?.audioTracks?.firstOrNull()?.mimeType.orEmpty(),
+                        subtitle = uiState.audioCodecLabel.ifBlank {
+                            uiState.inspection?.audioTracks?.firstOrNull()?.codecTag.orEmpty()
+                        },
                         selected = true,
                         onClick = onDismiss,
                     )
@@ -343,7 +125,8 @@ fun AudioManagementDialog(
                         uiState.audioTracks.forEach { track ->
                             val details = listOfNotNull(
                                 track.language?.uppercase(),
-                                track.codec?.takeIf { it.isNotBlank() },
+                                if (track.channelCount > 0) "${track.channelCount}ch" else null,
+                                track.codec?.uppercase()?.takeIf { it.isNotBlank() },
                             ).joinToString(" • ")
                             TrackChoiceRow(
                                 title = track.label,
@@ -367,7 +150,7 @@ fun AudioManagementDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Hardware-safe gain cap (+8 dB / 150%) prevents clipping.",
+                    text = "Hardware-safe gain cap (150% max) prevents clipping.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                 )
@@ -391,29 +174,10 @@ fun AudioManagementDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                if (uiState.capabilities.supportsAudioDelay) {
-                    DelayStepControl(
-                        delayMs = uiState.audioDelayMs,
-                        onAdjust = onAdjustAudioDelayMs,
-                    )
-                } else {
-                    Text(
-                        "Live audio delay compensation requires the LibVLC engine.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassButton(
-                        onClick = onSwitchToLibVlc,
-                        accentGlow = false,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("Switch to LibVLC at Current Timestamp", color = palette.accentBright)
-                    }
-                }
+                DelayStepControl(
+                    delayMs = uiState.audioDelayMs,
+                    onAdjust = onAdjustAudioDelayMs,
+                )
             }
 
             SheetDoneButton(onDismiss = onDismiss)
@@ -516,88 +280,6 @@ fun SpeedSelectionDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun EngineSelectionDialog(
-    uiState: UnifiedPlayerUiState,
-    onSelectEnginePreference: (PlaybackEnginePreference) -> Unit,
-    onSelectDecoder: (DecoderPreference) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = CinetraTheme.palette
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = if (palette.isDark) CinemaSheetContainer else palette.surface,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        scrimColor = Color.Black.copy(alpha = 0.62f),
-        sheetMaxWidth = 560.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            SheetHeaderRow(
-                icon = Icons.Default.Tune,
-                title = "Playback Engine",
-                badge = uiState.activeEngine.displayName,
-            )
-
-            SheetGlassSection {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaybackEnginePreference.entries.forEach { pref ->
-                        val selected = uiState.selectedEnginePreference == pref
-                        TrackChoiceRow(
-                            title = pref.label,
-                            subtitle = pref.subtitle,
-                            selected = selected,
-                            onClick = { onSelectEnginePreference(pref) },
-                            modifier = Modifier.testTag("player_engine_chip_${pref.name.lowercase()}"),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    "Active now: ${uiState.activeEngine.displayName} • ${uiState.decoderModeLabel}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.emerald,
-                )
-            }
-
-            SheetGlassSection {
-                Text(
-                    "Decoder Mode",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DecoderPreference.entries.forEach { dec ->
-                        CinemaSelectablePill(
-                            label = dec.label.removeSuffix(" decoding"),
-                            selected = uiState.decoderModeLabel.contains(dec.label.substringBefore(" "), ignoreCase = true),
-                            onClick = { onSelectDecoder(dec) },
-                        )
-                    }
-                }
-            }
-
-            SheetDoneButton(onDismiss = onDismiss)
-        }
-    }
-}
-
 @Composable
 private fun DelayStepControl(
     delayMs: Long,
@@ -613,7 +295,7 @@ private fun DelayStepControl(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
-                onClick = { onAdjust(delayMs - 250L) },
+                onClick = { onAdjust((delayMs - 250L).coerceIn(-10_000L, 10_000L)) },
                 accentGlow = false,
                 modifier = Modifier
                     .weight(1f)
@@ -633,7 +315,7 @@ private fun DelayStepControl(
                 Text("Reset", color = palette.accentBright)
             }
             GlassButton(
-                onClick = { onAdjust(delayMs + 250L) },
+                onClick = { onAdjust((delayMs + 250L).coerceIn(-10_000L, 10_000L)) },
                 accentGlow = false,
                 modifier = Modifier
                     .weight(1f)
@@ -649,11 +331,11 @@ private fun DelayStepControl(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerQuickSettingsDialog(
-    uiState: UnifiedPlayerUiState,
+    uiState: CinetraPlayerUiState,
     settings: PlayerSettingsState,
     sleepRemainingMinutes: Int?,
-    onSelectEnginePreference: (PlaybackEnginePreference) -> Unit,
     onSelectDecoder: (DecoderPreference) -> Unit,
+    onSelectVideoTrack: (Int) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectLongPressSpeed: (Float) -> Unit,
     onSelectSleepMinutes: (Int?) -> Unit,
@@ -687,94 +369,96 @@ fun PlayerQuickSettingsDialog(
         ) {
             SheetHeaderRow(
                 icon = Icons.Default.Settings,
-                title = "Player Settings",
-                badge = uiState.activeEngine.displayName,
+                title = "Cinetra Player",
+                badge = if (uiState.isUsingSoftwareFallback) "SW" else "HW",
             )
 
-            // Detected Stream Inspection Banner
-            uiState.inspection?.let { insp ->
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                if (palette.isDark) {
-                                    listOf(palette.accent.copy(alpha = 0.16f), Color(0x55120A0E))
-                                } else {
-                                    listOf(palette.accent.copy(alpha = 0.08f), Color.White.copy(alpha = 0.85f))
-                                }
-                            )
+            // Stream Info Card
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            if (palette.isDark) {
+                                listOf(palette.accent.copy(alpha = 0.16f), Color(0x55120A0E))
+                            } else {
+                                listOf(palette.accent.copy(alpha = 0.08f), Color.White.copy(alpha = 0.85f))
+                            }
                         )
-                        .border(1.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                ) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Stream & Format Details", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
-                        Text(
-                            text = insp.capabilitySummary.ifBlank { insp.containerLabel },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
-                        Text(
-                            text = "Active: ${uiState.activeEngine.displayName} • ${uiState.decoderModeLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.emerald,
-                        )
-                    }
+                    )
+                    .border(1.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                    .padding(14.dp)
+                    .testTag("player_stream_info_card"),
+            ) {
+                Icon(Icons.Default.Info, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Stream & Format Info", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    val container = uiState.inspection?.containerLabel?.takeIf { it.isNotBlank() } ?: "Auto-probed"
+                    val res = if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
+                        val fps = if (uiState.videoFps > 0f) " @ ${String.format(java.util.Locale.US, "%.2f", uiState.videoFps)} fps" else ""
+                        "${uiState.videoWidth}×${uiState.videoHeight}$fps"
+                    } else "Probing…"
+                    Text(
+                        text = "Container: $container • $res",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    val vCodec = uiState.videoCodecLabel.ifBlank { "—" }
+                    val aCodec = uiState.audioCodecLabel.ifBlank { "—" }
+                    val ch = if (uiState.audioChannelCount > 0) " (${uiState.audioChannelCount}ch)" else ""
+                    val sr = if (uiState.audioSampleRate > 0) " ${uiState.audioSampleRate / 1000}kHz" else ""
+                    Text(
+                        text = "Video: $vCodec • Audio: $aCodec$ch$sr",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    Text(
+                        text = "Decoder: ${uiState.activeHwdecLabel} • Tracks: ${uiState.videoTracks.size}V / ${uiState.audioTracks.size}A / ${uiState.subtitleTracks.size}S",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.emerald,
+                    )
                 }
             }
 
-            // Engine & Decoder Section
-            SheetGlassSection {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            // Video Quality Selector (when HLS/DASH or multi-video container exposes >1 track)
+            if (uiState.videoTracks.size > 1) {
+                SheetGlassSection {
                     Text(
-                        "Playback Engine",
+                        "Video Quality",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.accentBright,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Active: ${uiState.activeEngine.displayName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.emerald,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PlaybackEnginePreference.entries.forEach { pref ->
-                        CinemaSelectablePill(
-                            label = pref.label,
-                            selected = uiState.selectedEnginePreference == pref,
-                            onClick = { onSelectEnginePreference(pref) },
-                            modifier = Modifier.testTag("player_engine_chip_${pref.name.lowercase()}"),
-                        )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        uiState.videoTracks.forEach { track ->
+                            CinemaSelectablePill(
+                                label = CinetraTrackSelector.formatVideoQualityLabel(track),
+                                selected = track.isSelected,
+                                onClick = { onSelectVideoTrack(track.index) },
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = uiState.selectedEnginePreference.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
+            }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    "Decoder Mode",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            // Decoder Preference (same core HW -> SW)
+            SheetGlassSection {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Tune, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Decoder Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -782,12 +466,18 @@ fun PlayerQuickSettingsDialog(
                 ) {
                     DecoderPreference.entries.forEach { dec ->
                         CinemaSelectablePill(
-                            label = dec.label.removeSuffix(" decoding"),
-                            selected = uiState.decoderModeLabel.contains(dec.label.substringBefore(" "), ignoreCase = true),
+                            label = dec.label,
+                            selected = uiState.decoderPreference == dec,
                             onClick = { onSelectDecoder(dec) },
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Uses MediaCodec hardware decoding with automatic software fallback inside Cinetra Player.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
             }
 
             // Speed & Long Press Speed Section

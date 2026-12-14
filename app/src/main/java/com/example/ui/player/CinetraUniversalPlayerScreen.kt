@@ -10,12 +10,13 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Rational
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -33,9 +34,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +45,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,19 +68,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
 import com.cinetra.shared.theme.CinetraTheme
-import com.example.player.DecoderPreference
-import com.example.player.PlaybackEnginePreference
-import com.example.player.PlaybackEngineType
+import com.example.player.CinetraPlayerController
+import com.example.player.ExternalSubtitleSpec
+import com.example.player.MediaFormatCatalog
 import com.example.player.PlayerSettingsState
 import com.example.player.ScreenOrientationPref
-import com.example.player.UnifiedVideoController
+import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import org.videolan.libvlc.util.VLCVideoLayout
 import java.util.Locale
 
 private enum class ActivePlayerDialog {
@@ -91,16 +84,15 @@ private enum class ActivePlayerDialog {
     SUBTITLES,
     AUDIO,
     SPEED,
-    ENGINE,
     SETTINGS,
 }
 
-@OptIn(UnstableApi::class)
 @Composable
 fun CinetraUniversalPlayerScreen(
     item: UniversalPlaybackItem,
     settings: PlayerSettingsState,
     isInPipMode: Boolean = false,
+    initialSubtitleDelayMs: Long = 0L,
     onSaveProgress: (
         item: UniversalPlaybackItem,
         positionMs: Long,
@@ -109,38 +101,39 @@ fun CinetraUniversalPlayerScreen(
         completed: Boolean,
     ) -> Unit,
     onSelectNextItem: (UniversalPlaybackItem) -> Unit,
+    onUpdateDecoder: (com.example.player.DecoderPreference) -> Unit = {},
     onUpdateLongPressSpeed: (Float) -> Unit,
-    onUpdateSubtitleStyle: (sizeSp: Float, colorArgb: Long, bottomFraction: Float) -> Unit,
-    rememberedEngineForFile: PlaybackEngineType? = null,
-    onUpdateEnginePreference: (PlaybackEnginePreference) -> Unit = {},
-    onRememberSuccessfulEngine: (fileKey: String, engine: PlaybackEngineType) -> Unit = { _, _ -> },
+    onUpdateSubtitleStyle: (SubtitleStyleSettings) -> Unit,
+    onResetSubtitleStyle: () -> Unit,
+    onSavePerFileSubtitleDelay: (item: UniversalPlaybackItem, delayMs: Long) -> Unit = { _, _ -> },
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val palette = CinetraTheme.palette
     val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
 
+    val latestSettings by rememberUpdatedState(settings)
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
-    val latestOnRememberEngine by rememberUpdatedState(onRememberSuccessfulEngine)
-    val latestOnUpdateEnginePref by rememberUpdatedState(onUpdateEnginePreference)
-    val latestRememberedEngine by rememberUpdatedState(rememberedEngineForFile)
+    val latestOnSelectNext by rememberUpdatedState(onSelectNextItem)
 
     val controller = remember(context) {
-        UnifiedVideoController(
+        CinetraPlayerController(
             context = context,
-            scope = scope,
-            onPersistPosition = { itemArg, pos, dur, explicitStart, done ->
+            settingsProvider = { latestSettings },
+            onProgressUpdate = { itemArg, pos, dur, explicitStart, done, _ ->
                 latestOnSaveProgress(itemArg, pos, dur, explicitStart, done)
             },
-            onRememberSuccessfulEngine = { fileKey, engine ->
-                latestOnRememberEngine(fileKey, engine)
-            },
-            onPersistEnginePreference = { pref ->
-                latestOnUpdateEnginePref(pref)
+            onPlaybackCompleted = { finishedItem ->
+                if (latestSettings.autoplayNext) {
+                    val list = finishedItem.playlist
+                    val idx = list.indexOfFirst { it.playbackId == finishedItem.playbackId }
+                    if (idx >= 0 && idx + 1 < list.size) {
+                        latestOnSelectNext(list[idx + 1])
+                    }
+                }
             },
         )
     }
@@ -152,9 +145,7 @@ fun CinetraUniversalPlayerScreen(
     var activeDialog by remember { mutableStateOf(ActivePlayerDialog.NONE) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
-    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
-    var exoPlayerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     var isLandscape by remember(settings.orientationPreference) {
         mutableStateOf(settings.orientationPreference == ScreenOrientationPref.LANDSCAPE)
@@ -167,7 +158,7 @@ fun CinetraUniversalPlayerScreen(
     val enterPip: () -> Unit = {
         if (canEnterPip && activity != null) {
             hudInteractionNonce++
-            controller.endTemporarySpeed()
+            controller.setLongPressSpeedActive(false)
             runCatching {
                 activity.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
             }
@@ -191,38 +182,33 @@ fun CinetraUniversalPlayerScreen(
                 )
             }
             val label = queryDisplayName(context, subUri) ?: "External Subtitle"
-            controller.importExternalSubtitle(subUri, label)
+            val mime = MediaFormatCatalog.mimeTypeForSubtitleName(label)
+            controller.importExternalSubtitle(
+                ExternalSubtitleSpec(uri = subUri, label = label, mimeType = mime),
+            )
         }
     }
 
     // Prepare media whenever item changes
     LaunchedEffect(item.playbackId, item.uri) {
-        bufferedPositionMs = 0L
-        controller.prepare(item, settings, rememberedEngineForFile = latestRememberedEngine)
-    }
-
-    LaunchedEffect(settings) {
-        controller.updateSettings(settings)
-    }
-
-    // Keep subtitles cleanly above bottom controls while controls are visible
-    LaunchedEffect(controlsVisible, isLocked, isInPipMode, uiState.fatalErrorTitle) {
-        controller.setSubtitleControlsInsetActive(
-            controlsVisible && !isLocked && !isInPipMode && uiState.fatalErrorTitle == null
+        controller.prepare(
+            item = item,
+            initialSubtitleDelayMs = initialSubtitleDelayMs,
+            initialSubtitleStyle = settings.subtitleStyle,
+            autoPlay = true,
         )
     }
 
-    // Track real ExoPlayer buffered position passively for timeline display
-    LaunchedEffect(uiState.activeEngine, exoPlayerViewRef) {
-        while (isActive) {
-            if (uiState.activeEngine == PlaybackEngineType.MEDIA3_EXOPLAYER) {
-                val buf = exoPlayerViewRef?.player?.bufferedPosition ?: 0L
-                if (buf >= 0L) bufferedPositionMs = buf
-            } else {
-                bufferedPositionMs = 0L
-            }
-            delay(250L)
-        }
+    // Apply live subtitle style updates immediately without restarting playback
+    LaunchedEffect(settings.subtitleStyle) {
+        controller.applySubtitleStyle(settings.subtitleStyle)
+    }
+
+    // Keep subtitles safely above bottom controls while controls are visible
+    LaunchedEffect(controlsVisible, isLocked, isInPipMode, uiState.fatalErrorTitle) {
+        controller.setSubtitleControlsInsetActive(
+            controlsVisible && !isLocked && !isInPipMode && uiState.fatalErrorTitle == null,
+        )
     }
 
     // Sleep Timer Countdown
@@ -233,7 +219,7 @@ fun CinetraUniversalPlayerScreen(
             remaining--
             sleepTimerMinutes = remaining
         }
-        controller.endTemporarySpeed()
+        controller.setLongPressSpeedActive(false)
         controller.pause()
         sleepTimerMinutes = null
     }
@@ -258,7 +244,7 @@ fun CinetraUniversalPlayerScreen(
     }
 
     LaunchedEffect(useAutoSensor, isLandscape) {
-        controller.endTemporarySpeed()
+        controller.setLongPressSpeedActive(false)
         activity?.requestedOrientation = when {
             useAutoSensor -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             isLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -266,12 +252,12 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
-    // Lifecycle & temporary 2x safety observer
+    // Lifecycle safety observer
     DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                controller.endTemporarySpeed()
-                controller.persistProgressNow()
+                controller.setLongPressSpeedActive(false)
+                controller.onLifecyclePause()
                 if (!isInPipMode) {
                     controller.pause()
                 }
@@ -291,7 +277,7 @@ fun CinetraUniversalPlayerScreen(
             if (act != null && act is androidx.activity.ComponentActivity) {
                 val hintListener = Runnable {
                     if (uiState.isPlaying) {
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         runCatching {
                             act.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
                         }
@@ -307,7 +293,7 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
-    // Auto-hide HUD after ~3.5s while playing; never hides while scrubbing, paused, in sheet, or showing error
+    // Auto-hide HUD after 3.5s while playing; never hides while scrubbing, paused, in sheet, or on error
     LaunchedEffect(
         controlsVisible,
         uiState.isPlaying,
@@ -339,8 +325,8 @@ fun CinetraUniversalPlayerScreen(
                 hudInteractionNonce++
             }
             else -> {
-                controller.endTemporarySpeed()
-                controller.persistProgressNow()
+                controller.setLongPressSpeedActive(false)
+                controller.saveProgressNow()
                 onExit()
             }
         }
@@ -374,56 +360,35 @@ fun CinetraUniversalPlayerScreen(
             .background(Color.Black)
             .then(pipModifier),
     ) {
-        // Active Engine Video Surface
-        when (uiState.activeEngine) {
-            PlaybackEngineType.MEDIA3_EXOPLAYER -> {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            useController = false
-                            keepScreenOn = true
-                            exoPlayerViewRef = this
-                            controller.attachExoPlayerView(this)
+        // Single Cinetra Player (libmpv/FFmpeg) Video Surface
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    keepScreenOn = true
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(h: SurfaceHolder) {
+                            controller.attachSurface(h.surface, width, height)
                         }
-                    },
-                    update = { pv ->
-                        exoPlayerViewRef = pv
-                        controller.attachExoPlayerView(pv)
-                    },
-                    onRelease = { pv ->
-                        if (exoPlayerViewRef === pv) exoPlayerViewRef = null
-                        controller.detachExoPlayerView(pv)
-                    },
-                )
-            }
 
-            PlaybackEngineType.LIBVLC -> {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        VLCVideoLayout(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            keepScreenOn = true
-                            controller.attachVlcLayout(this)
+                        override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, ht: Int) {
+                            controller.surfaceChanged(w, ht)
                         }
-                    },
-                    update = { layout ->
-                        controller.attachVlcLayout(layout)
-                    },
-                    onRelease = { layout ->
-                        controller.detachVlcLayout(layout)
-                    },
-                )
-            }
-        }
+
+                        override fun surfaceDestroyed(h: SurfaceHolder) {
+                            controller.detachSurface()
+                        }
+                    })
+                }
+            },
+            onRelease = {
+                controller.detachSurface()
+            },
+        )
 
         // Gesture Layer (disabled in PiP)
         if (!isInPipMode) {
@@ -447,8 +412,8 @@ fun CinetraUniversalPlayerScreen(
                     }
                 },
                 onSetVolumeRatio = controller::setVolumeRatio,
-                onLongPressStart = { controller.beginTemporarySpeed(settings.longPressSpeed) },
-                onLongPressEnd = { controller.endTemporarySpeed() },
+                onLongPressStart = { controller.setLongPressSpeedActive(true, settings.longPressSpeed) },
+                onLongPressEnd = { controller.setLongPressSpeedActive(false) },
                 onSingleTap = {
                     controlsVisible = !controlsVisible
                     hudInteractionNonce++
@@ -481,8 +446,8 @@ fun CinetraUniversalPlayerScreen(
             )
         }
 
-        // Auto-Fallback Banner Glass Pill
-        val bannerMsg = uiState.fallbackBannerMessage
+        // Info Banner Pill (e.g. automatic SW fallback notice)
+        val bannerMsg = uiState.infoBannerMessage
         AnimatedVisibility(
             visible = !isInPipMode && bannerMsg != null && uiState.fatalErrorTitle == null,
             enter = fadeIn(tween(180)),
@@ -516,69 +481,20 @@ fun CinetraUniversalPlayerScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                TextButton(onClick = controller::dismissBanner) {
+                TextButton(onClick = controller::clearInfoBanner) {
                     Text("OK", color = hudAccent, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // Honest Non-Seekable File Warning Banner
-        val seekWarnMsg = uiState.seekWarningMessage
-        AnimatedVisibility(
-            visible = !isInPipMode && seekWarnMsg != null && uiState.fatalErrorTitle == null,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = if (bannerMsg != null) 128.dp else 74.dp, start = 16.dp, end = 16.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xD90E0E12))
-                    .border(1.dp, palette.amber.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ErrorOutline,
-                    contentDescription = "Seeking unavailable",
-                    tint = palette.amber,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = seekWarnMsg.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFF5F5F7),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                TextButton(onClick = controller::dismissSeekWarning) {
-                    Text("OK", color = palette.amber, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // Cinema Error State Card
+        // Cinema Error State Card (single player: Retry + Back)
         uiState.fatalErrorTitle?.let { errTitle ->
-            val altEngine = if (uiState.activeEngine == PlaybackEngineType.MEDIA3_EXOPLAYER) {
-                PlaybackEngineType.LIBVLC
-            } else {
-                PlaybackEngineType.MEDIA3_EXOPLAYER
-            }
             CinemaErrorCard(
                 errorTitle = errTitle,
                 errorDetail = uiState.fatalErrorDetail.orEmpty(),
-                activeEngine = uiState.activeEngine,
-                altEngine = altEngine,
-                onTryOtherEngine = { controller.switchEngineManual(altEngine, DecoderPreference.SOFTWARE) },
-                onRetrySameEngine = { controller.switchEngineManual(uiState.activeEngine) },
+                onRetry = controller::retry,
                 onBack = {
-                    controller.persistProgressNow()
+                    controller.saveProgressNow()
                     onExit()
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -616,19 +532,14 @@ fun CinetraUniversalPlayerScreen(
                     uiState = uiState,
                     canEnterPip = canEnterPip,
                     onBack = {
-                        controller.endTemporarySpeed()
-                        controller.persistProgressNow()
+                        controller.setLongPressSpeedActive(false)
+                        controller.saveProgressNow()
                         onExit()
-                    },
-                    onEngineBadgeClick = {
-                        hudInteractionNonce++
-                        controller.endTemporarySpeed()
-                        activeDialog = ActivePlayerDialog.ENGINE
                     },
                     onEnterPip = enterPip,
                     onOpenSettings = {
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         activeDialog = ActivePlayerDialog.SETTINGS
                     },
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -655,7 +566,7 @@ fun CinetraUniversalPlayerScreen(
                     uiState = uiState,
                     isScrubbing = isScrubbing,
                     scrubPositionMs = scrubPositionMs,
-                    bufferedPositionMs = bufferedPositionMs,
+                    bufferedPositionMs = uiState.bufferedPositionMs,
                     sleepTimerMinutes = sleepTimerMinutes,
                     isLandscape = isLandscape,
                     canEnterPip = canEnterPip,
@@ -676,7 +587,7 @@ fun CinetraUniversalPlayerScreen(
                     onScrubCommit = { target ->
                         isScrubbing = false
                         hudInteractionNonce++
-                        controller.seekTo(target, fromUserSeekCommit = true)
+                        controller.seekTo(target)
                     },
                     onToggleOrientation = {
                         hudInteractionNonce++
@@ -684,45 +595,40 @@ fun CinetraUniversalPlayerScreen(
                         isLandscape = !isLandscape
                     },
                     onLockClick = {
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         isLocked = true
                         controlsVisible = true
                         hudInteractionNonce++
                     },
                     onSpeedClick = {
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         activeDialog = ActivePlayerDialog.SPEED
                     },
                     onSubtitlesClick = {
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         activeDialog = ActivePlayerDialog.SUBTITLES
                     },
                     onAudioClick = {
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         activeDialog = ActivePlayerDialog.AUDIO
                     },
                     onAspectClick = {
                         hudInteractionNonce++
                         controller.cycleScaleMode()
                     },
-                    onEngineClick = {
-                        hudInteractionNonce++
-                        controller.endTemporarySpeed()
-                        activeDialog = ActivePlayerDialog.ENGINE
-                    },
                     onPipClick = enterPip,
                     onMoreClick = {
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
+                        controller.setLongPressSpeedActive(false)
                         activeDialog = ActivePlayerDialog.SETTINGS
                     },
                     onNextClick = { next ->
                         hudInteractionNonce++
-                        controller.endTemporarySpeed()
-                        controller.persistProgressNow()
+                        controller.setLongPressSpeedActive(false)
+                        controller.saveProgressNow()
                         onSelectNextItem(next)
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -732,20 +638,27 @@ fun CinetraUniversalPlayerScreen(
     }
 
     when (activeDialog) {
-        ActivePlayerDialog.SUBTITLES -> SubtitleManagementDialog(
+        ActivePlayerDialog.SUBTITLES -> SubtitleSettingsSheet(
             uiState = uiState,
-            settings = settings,
-            onSelectSubtitle = controller::selectSubtitleTrack,
+            style = settings.subtitleStyle,
+            subtitleDelayMs = uiState.subtitleDelayMs,
+            onSelectSubtitle = { track -> controller.selectSubtitleTrack(track?.index) },
             onImportSubtitleClick = {
                 subtitlePicker.launch(
-                    arrayOf("text/*", "application/x-subrip", "application/octet-stream")
+                    arrayOf("text/*", "application/x-subrip", "application/octet-stream"),
                 )
             },
-            onUpdateSubtitleStyle = onUpdateSubtitleStyle,
-            onAdjustSubtitleDelayMs = controller::setSubtitleDelayMs,
-            onSwitchToLibVlc = {
-                activeDialog = ActivePlayerDialog.NONE
-                controller.switchEngineManual(PlaybackEngineType.LIBVLC)
+            onUpdateStyle = { nextStyle ->
+                controller.applySubtitleStyle(nextStyle)
+                onUpdateSubtitleStyle(nextStyle)
+            },
+            onAdjustDelayMs = { delayMs ->
+                controller.setSubtitleDelayMs(delayMs)
+                onSavePerFileSubtitleDelay(item, delayMs)
+            },
+            onResetDefaults = {
+                controller.applySubtitleStyle(SubtitleStyleSettings.DEFAULT)
+                onResetSubtitleStyle()
             },
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
@@ -755,13 +668,9 @@ fun CinetraUniversalPlayerScreen(
 
         ActivePlayerDialog.AUDIO -> AudioManagementDialog(
             uiState = uiState,
-            onSelectAudioTrack = controller::selectAudioTrack,
+            onSelectAudioTrack = { track -> controller.selectAudioTrack(track.index) },
             onAdjustAudioDelayMs = controller::setAudioDelayMs,
             onSetSafeBoostPercent = controller::setSafeAudioBoost,
-            onSwitchToLibVlc = {
-                activeDialog = ActivePlayerDialog.NONE
-                controller.switchEngineManual(PlaybackEngineType.LIBVLC)
-            },
             onDismiss = {
                 activeDialog = ActivePlayerDialog.NONE
                 hudInteractionNonce++
@@ -779,22 +688,15 @@ fun CinetraUniversalPlayerScreen(
             },
         )
 
-        ActivePlayerDialog.ENGINE -> EngineSelectionDialog(
-            uiState = uiState,
-            onSelectEnginePreference = controller::switchEnginePreference,
-            onSelectDecoder = controller::switchDecoderMode,
-            onDismiss = {
-                activeDialog = ActivePlayerDialog.NONE
-                hudInteractionNonce++
-            },
-        )
-
         ActivePlayerDialog.SETTINGS -> PlayerQuickSettingsDialog(
             uiState = uiState,
             settings = settings,
             sleepRemainingMinutes = sleepTimerMinutes,
-            onSelectEnginePreference = controller::switchEnginePreference,
-            onSelectDecoder = controller::switchDecoderMode,
+            onSelectDecoder = { pref ->
+                controller.setDecoderPreference(pref)
+                onUpdateDecoder(pref)
+            },
+            onSelectVideoTrack = controller::selectVideoTrack,
             onSelectSpeed = controller::setNormalSpeed,
             onSelectLongPressSpeed = onUpdateLongPressSpeed,
             onSelectSleepMinutes = { mins -> sleepTimerMinutes = mins },

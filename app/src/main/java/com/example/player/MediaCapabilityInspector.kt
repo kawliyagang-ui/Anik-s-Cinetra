@@ -2,284 +2,302 @@ package com.example.player
 
 import android.content.Context
 import android.media.MediaCodecInfo
-import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
-import androidx.media3.common.PlaybackException
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 
 /**
- * Pure, unit-testable engine routing and bidirectional fallback policy for Auto / Media3 / LibVLC.
+ * Pure, unit-testable state transitions for [CinetraPlaybackState].
  */
-object CodecFallbackPolicy {
+object CinetraPlayerStateMachine {
+    fun onPrepareStarted(): CinetraPlaybackState = CinetraPlaybackState.LOADING
 
-    /**
-     * Chooses the initial engine for playback:
-     * - Manual MEDIA3_EXOPLAYER / LIBVLC preference is always honored.
-     * - AUTO mode honors a remembered per-file successful engine first.
-     * - Otherwise selects LibVLC first for MKV/AVI/WMV/ASF/FLV/TS/M2TS/RM/RMVB/VOB/MXF/OGV/DV/Unknown,
-     *   AC-3/E-AC-3/DTS/TrueHD/WMA/AMR audio, ASS/SSA/PGS/VobSub subtitles, legacy/unusual video codecs,
-     *   misnamed containers, or unsupported MediaCodec profiles; Media3 first for hardware-friendly
-     *   MP4/M4V/MOV/WebM/3GP/HLS/DASH files.
-     */
-    fun chooseInitialEngine(
-        enginePreference: PlaybackEnginePreference,
-        decoderPreference: DecoderPreference,
-        inspection: MediaFormatInspection?,
-        rememberedEngineForFile: PlaybackEngineType? = null,
-        externalSubtitleNames: List<String> = emptyList(),
-    ): PlaybackEngineType {
-        return when (enginePreference) {
-            PlaybackEnginePreference.MEDIA3_EXOPLAYER -> PlaybackEngineType.MEDIA3_EXOPLAYER
-            PlaybackEnginePreference.LIBVLC -> PlaybackEngineType.LIBVLC
-            PlaybackEnginePreference.AUTO -> {
-                if (rememberedEngineForFile != null) {
-                    return rememberedEngineForFile
-                }
-                if (inspection == null) {
-                    return PlaybackEngineType.MEDIA3_EXOPLAYER
-                }
-                if (shouldPreferLibVlcFirst(decoderPreference, inspection, externalSubtitleNames)) {
-                    PlaybackEngineType.LIBVLC
-                } else {
-                    PlaybackEngineType.MEDIA3_EXOPLAYER
-                }
+    fun onFileLoaded(playWhenReady: Boolean): CinetraPlaybackState =
+        if (playWhenReady) CinetraPlaybackState.BUFFERING else CinetraPlaybackState.PAUSED
+
+    fun onBufferingChanged(
+        current: CinetraPlaybackState,
+        buffering: Boolean,
+        isPaused: Boolean,
+        isSeeking: Boolean,
+    ): CinetraPlaybackState {
+        if (current == CinetraPlaybackState.ERROR || current == CinetraPlaybackState.ENDED || current == CinetraPlaybackState.IDLE) {
+            return current
+        }
+        if (isSeeking) return CinetraPlaybackState.SEEKING
+        if (buffering) return CinetraPlaybackState.BUFFERING
+        return if (isPaused) CinetraPlaybackState.PAUSED else CinetraPlaybackState.PLAYING
+    }
+
+    fun onPauseChanged(
+        current: CinetraPlaybackState,
+        paused: Boolean,
+        buffering: Boolean,
+        isSeeking: Boolean,
+    ): CinetraPlaybackState {
+        if (current == CinetraPlaybackState.ERROR || current == CinetraPlaybackState.ENDED || current == CinetraPlaybackState.IDLE) {
+            return current
+        }
+        if (isSeeking) return CinetraPlaybackState.SEEKING
+        if (buffering && !paused) return CinetraPlaybackState.BUFFERING
+        return if (paused) CinetraPlaybackState.PAUSED else CinetraPlaybackState.PLAYING
+    }
+
+    fun onSeekStarted(current: CinetraPlaybackState): CinetraPlaybackState {
+        if (current == CinetraPlaybackState.IDLE || current == CinetraPlaybackState.ERROR) {
+            return current
+        }
+        return CinetraPlaybackState.SEEKING
+    }
+
+    fun onSeekSettled(paused: Boolean, buffering: Boolean): CinetraPlaybackState = when {
+        buffering -> CinetraPlaybackState.BUFFERING
+        paused -> CinetraPlaybackState.PAUSED
+        else -> CinetraPlaybackState.PLAYING
+    }
+
+    fun onPlaybackEnded(): CinetraPlaybackState = CinetraPlaybackState.ENDED
+
+    fun onFatalError(): CinetraPlaybackState = CinetraPlaybackState.ERROR
+}
+
+/**
+ * Pure, unit-testable track matching & selection helpers for Cinetra Player.
+ */
+object CinetraTrackSelector {
+    private val languageAliases: Map<String, Set<String>> = listOf(
+        setOf("bn", "ben", "bengali", "bangla"),
+        setOf("en", "eng", "english"),
+        setOf("hi", "hin", "hindi"),
+        setOf("ja", "jpn", "japanese"),
+        setOf("ko", "kor", "korean"),
+        setOf("zh", "zho", "chi", "chinese"),
+        setOf("es", "spa", "spanish"),
+        setOf("fr", "fra", "fre", "french"),
+        setOf("de", "deu", "ger", "german"),
+        setOf("it", "ita", "italian"),
+        setOf("pt", "por", "portuguese"),
+        setOf("ru", "rus", "russian"),
+        setOf("ar", "ara", "arabic"),
+        setOf("ta", "tam", "tamil"),
+        setOf("te", "tel", "telugu"),
+        setOf("ml", "mal", "malayalam"),
+        setOf("ur", "urd", "urdu"),
+        setOf("tr", "tur", "turkish"),
+        setOf("id", "ind", "indonesian"),
+        setOf("th", "tha", "thai"),
+        setOf("vi", "vie", "vietnamese"),
+    ).flatMap { group -> group.map { it to group } }.toMap()
+
+    private fun languagesMatch(trackLangRaw: String?, preferredLangRaw: String): Boolean {
+        val lang = trackLangRaw.orEmpty().trim().lowercase(Locale.US)
+        val pref = preferredLangRaw.trim().lowercase(Locale.US)
+        if (lang.isBlank() || pref.isBlank()) return false
+        if (lang == pref || lang.startsWith("$pref-") || lang.startsWith("${pref}_") || pref.startsWith("$lang-")) {
+            return true
+        }
+        val langBase = lang.substringBefore('-').substringBefore('_')
+        val prefBase = pref.substringBefore('-').substringBefore('_')
+        if (langBase == prefBase) return true
+        val prefGroup = languageAliases[prefBase]
+        if (prefGroup != null && langBase in prefGroup) return true
+        return langBase.startsWith(prefBase.take(2)) && prefBase.length >= 3 && langBase.length >= 3
+    }
+
+    fun choosePreferredAudioTrack(
+        tracks: List<UnifiedTrackInfo>,
+        preferredLanguage: String,
+    ): UnifiedTrackInfo? {
+        if (tracks.isEmpty()) return null
+        val pref = preferredLanguage.trim().lowercase(Locale.US)
+        if (pref.isNotBlank()) {
+            val match = tracks.firstOrNull { track ->
+                languagesMatch(track.language, pref)
             }
+            if (match != null) return match
         }
+        return tracks.firstOrNull { it.isSelected } ?: tracks.first()
     }
 
-    fun shouldPreferLibVlcFirst(
-        decoderPreference: DecoderPreference,
-        inspection: MediaFormatInspection,
-        externalSubtitleNames: List<String> = emptyList(),
-    ): Boolean {
-        if (decoderPreference == DecoderPreference.SOFTWARE && !inspection.exoSoftwareSupported) {
-            return true
+    fun findMatchingTrack(
+        tracks: List<UnifiedTrackInfo>,
+        targetLabel: String?,
+        targetLanguage: String?,
+        preferExternal: Boolean? = null,
+    ): UnifiedTrackInfo? {
+        if (tracks.isEmpty()) return null
+        if (!targetLabel.isNullOrBlank()) {
+            tracks.firstOrNull {
+                it.label.equals(targetLabel, ignoreCase = true) &&
+                    (preferExternal == null || it.isExternal == preferExternal)
+            }?.let { return it }
         }
-        if (inspection.isUnknownOrMisnamed) {
-            return true
+        if (!targetLanguage.isNullOrBlank()) {
+            tracks.firstOrNull {
+                languagesMatch(it.language, targetLanguage) &&
+                    (preferExternal == null || it.isExternal == preferExternal)
+            }?.let { return it }
         }
-        if (inspection.containerLabel in MediaFormatCatalog.LIBVLC_FIRST_CONTAINERS) {
-            return true
-        }
-        if (!inspection.exoMediaCodecSupported) {
-            return true
-        }
-        if (inspection.primaryVideoMime.isNotBlank() &&
-            MediaFormatCatalog.isLegacyOrUnusualVideoMime(inspection.primaryVideoMime)
-        ) {
-            return true
-        }
-        if (inspection.videoProfileLabel.contains("Dolby Vision", ignoreCase = true) &&
-            !inspection.exoHardwareSupported
-        ) {
-            return true
-        }
-        if (inspection.audioTracks.any { MediaFormatCatalog.isLibVlcFirstAudioMime(it.mimeType) }) {
-            return true
-        }
-        if (inspection.embeddedSubtitleMimes.any { MediaFormatCatalog.isLibVlcFirstSubtitleMime(it) }) {
-            return true
-        }
-        if (externalSubtitleNames.any { MediaFormatCatalog.isLibVlcFirstSubtitleExtension(it) }) {
-            return true
-        }
-        return false
+        return null
     }
 
-    /**
-     * Explains why Auto mode selected LibVLC first, or null when Media3 was chosen first.
-     */
-    fun autoSelectionReason(
-        decoderPreference: DecoderPreference,
-        inspection: MediaFormatInspection,
-        rememberedEngineForFile: PlaybackEngineType? = null,
-        externalSubtitleNames: List<String> = emptyList(),
-    ): String? {
-        if (rememberedEngineForFile != null) {
-            return "Remembered working engine (${rememberedEngineForFile.displayName}) for this file"
-        }
-        if (!shouldPreferLibVlcFirst(decoderPreference, inspection, externalSubtitleNames)) {
-            return null
-        }
-        return inspection.fallbackAdvisoryReason
-            ?: when {
-                inspection.isUnknownOrMisnamed ->
-                    "Unknown or misnamed container (${inspection.containerLabel}) routed to LibVLC"
-                inspection.containerLabel in MediaFormatCatalog.LIBVLC_FIRST_CONTAINERS ->
-                    "${inspection.containerLabel} container routed to LibVLC"
-                inspection.audioTracks.any { MediaFormatCatalog.isLibVlcFirstAudioMime(it.mimeType) } ->
-                    "Audio codec requires LibVLC decoder"
-                inspection.embeddedSubtitleMimes.any { MediaFormatCatalog.isLibVlcFirstSubtitleMime(it) } ||
-                    externalSubtitleNames.any { MediaFormatCatalog.isLibVlcFirstSubtitleExtension(it) } ->
-                    "Styled/bitmap subtitles (ASS/PGS/VobSub) routed to LibVLC"
-                inspection.primaryVideoMime.isNotBlank() &&
-                    MediaFormatCatalog.isLegacyOrUnusualVideoMime(inspection.primaryVideoMime) ->
-                    "Legacy video codec routed to LibVLC"
-                !inspection.exoMediaCodecSupported ->
-                    "No compatible MediaCodec decoder detected"
-                decoderPreference == DecoderPreference.SOFTWARE && !inspection.exoSoftwareSupported ->
-                    "Software decoding requested via LibVLC"
-                else -> "Universal format support via LibVLC"
-            }
+    fun chooseInitialSubtitleTrack(
+        tracks: List<UnifiedTrackInfo>,
+        autoDetectSubtitles: Boolean,
+    ): UnifiedTrackInfo? {
+        if (!autoDetectSubtitles || tracks.isEmpty()) return null
+        return tracks.firstOrNull { it.isExternal }
+            ?: tracks.firstOrNull { it.isSelected }
+            ?: tracks.firstOrNull()
     }
 
-    /**
-     * Bidirectional single-pass fallback between Media3 and LibVLC in Auto mode.
-     * Returns the engine to fall back to, or null if no fallback should occur (prevents retry loops).
-     */
-    fun resolveFallbackEngine(
-        enginePreference: PlaybackEnginePreference,
-        currentEngine: PlaybackEngineType,
-        attemptedEngines: Set<PlaybackEngineType>,
-        reason: FallbackReason = FallbackReason.ENGINE_ERROR,
-        errorCode: Int = PlaybackException.ERROR_CODE_UNSPECIFIED,
-        errorMessage: String? = null,
-    ): PlaybackEngineType? {
-        if (enginePreference != PlaybackEnginePreference.AUTO) return null
-        if (reason == FallbackReason.NONE) return null
-
-        val candidate = if (currentEngine == PlaybackEngineType.MEDIA3_EXOPLAYER) {
-            PlaybackEngineType.LIBVLC
+    fun formatVideoQualityLabel(track: UnifiedTrackInfo): String {
+        val res = if (track.height > 0) "${track.height}p" else track.label
+        val codec = track.codec?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+        return if (codec != null && !res.contains(codec, ignoreCase = true)) {
+            "$res • $codec"
         } else {
-            PlaybackEngineType.MEDIA3_EXOPLAYER
-        }
-        if (candidate in attemptedEngines) return null
-
-        // Never retry endlessly for pure I/O / permission / missing-file failures.
-        if (errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
-            errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
-            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-        ) {
-            return null
-        }
-
-        if (reason == FallbackReason.AUDIO_ONLY_WITH_VIDEO ||
-            reason == FallbackReason.NO_FIRST_FRAME_TIMEOUT ||
-            reason == FallbackReason.FATAL_BUFFERING ||
-            reason == FallbackReason.DECODER_INIT_ERROR ||
-            reason == FallbackReason.UNSUPPORTED_FORMAT
-        ) {
-            return candidate
-        }
-
-        if (currentEngine == PlaybackEngineType.LIBVLC) {
-            return candidate
-        }
-
-        return if (isMedia3FallbackError(errorCode, errorMessage)) candidate else null
-    }
-
-    fun classifyMedia3Error(errorCode: Int, errorMessage: String?): FallbackReason {
-        return when {
-            errorCode in 4001..4006 -> FallbackReason.DECODER_INIT_ERROR
-            errorCode in 3001..3999 -> FallbackReason.UNSUPPORTED_FORMAT
-            errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-                errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
-                FallbackReason.UNSUPPORTED_FORMAT
-            errorCode in 4007..4999 || errorCode in 7000..7999 -> FallbackReason.DECODER_INIT_ERROR
-            errorCode in 5001..5005 -> FallbackReason.ENGINE_ERROR
-            else -> {
-                val msg = errorMessage.orEmpty().lowercase(Locale.US)
-                when {
-                    msg.contains("unsupported") || msg.contains("unrecognized") || msg.contains("malformed") ->
-                        FallbackReason.UNSUPPORTED_FORMAT
-                    msg.contains("decoder") || msg.contains("codec") || msg.contains("renderer") ->
-                        FallbackReason.DECODER_INIT_ERROR
-                    msg.contains("no first frame") || msg.contains("audio without video") ->
-                        FallbackReason.AUDIO_ONLY_WITH_VIDEO
-                    msg.contains("buffering") -> FallbackReason.FATAL_BUFFERING
-                    else -> FallbackReason.ENGINE_ERROR
-                }
-            }
+            res
         }
     }
+}
 
-    private fun isMedia3FallbackError(errorCode: Int, errorMessage: String?): Boolean {
-        return when {
-            errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED -> true
-            errorCode in 3001..3999 -> true // Parsing container / manifest unsupported or malformed
-            errorCode in 4001..4999 -> true // MediaCodec decoder init / query / decode / format unsupported
-            errorCode in 5001..5005 -> true // AudioTrack init / write / offload decoder failures
-            errorCode in 7000..7999 -> true // Video frame processor init / processing failures
-            else -> {
-                val msg = errorMessage.orEmpty().lowercase(Locale.US)
-                msg.contains("decoder") ||
-                    msg.contains("codec") ||
-                    msg.contains("format") ||
-                    msg.contains("hevc") ||
-                    msg.contains("hvc1") ||
-                    msg.contains("av1") ||
-                    msg.contains("dts") ||
-                    msg.contains("ac3") ||
-                    msg.contains("eac3") ||
-                    msg.contains("truehd") ||
-                    msg.contains("wma") ||
-                    msg.contains("xvid") ||
-                    msg.contains("divx") ||
-                    msg.contains("unsupported") ||
-                    msg.contains("unrecognized") ||
-                    msg.contains("renderer") ||
-                    msg.contains("track") ||
-                    msg.contains("subtitle")
-            }
+/**
+ * Pure, unit-testable user-facing error mapping.
+ * Never leaks local file paths, URIs, query strings, or personal data.
+ */
+data class FriendlyPlaybackError(
+    val title: String,
+    val detail: String,
+    val isRetryableDecoderError: Boolean = false,
+)
+
+object CinetraErrorMapper {
+    fun shouldRetryInSoftwareDecode(
+        logPrefix: String,
+        logText: String,
+        currentDecoderPreference: DecoderPreference,
+        alreadyRetriedInSoftware: Boolean,
+    ): Boolean {
+        if (alreadyRetriedInSoftware || currentDecoderPreference == DecoderPreference.SOFTWARE) {
+            return false
         }
+        val p = logPrefix.lowercase(Locale.US)
+        val t = logText.lowercase(Locale.US)
+        val isHwdecSource = p.contains("hwdec") || p.contains("mediacodec") || p.contains("vd") || p.contains("ffmpeg/video")
+        if (!isHwdecSource) return false
+        return t.contains("failed to initialize decoder") ||
+            t.contains("mediacodec") && (t.contains("fail") || t.contains("error") || t.contains("unsupported")) ||
+            t.contains("hardware decoding failed") ||
+            t.contains("cannot configure codec") ||
+            t.contains("error decoding") && t.contains("mediacodec")
     }
 
-    /**
-     * Kept for backwards compatibility with existing callers/tests.
-     */
-    fun shouldFallbackToLibVlc(
-        enginePreference: PlaybackEnginePreference,
-        currentEngine: PlaybackEngineType,
-        hasAttemptedAutoFallback: Boolean,
+    fun map(
         errorCode: Int,
-        errorMessage: String?,
-    ): Boolean {
-        if (currentEngine != PlaybackEngineType.MEDIA3_EXOPLAYER) return false
-        val attempted = if (hasAttemptedAutoFallback) {
-            setOf(PlaybackEngineType.MEDIA3_EXOPLAYER, PlaybackEngineType.LIBVLC)
-        } else {
-            setOf(PlaybackEngineType.MEDIA3_EXOPLAYER)
+        rawMessage: String?,
+        inspection: MediaFormatInspection? = null,
+        isLocalOffline: Boolean = true,
+        decoderFallbackAttempted: Boolean = false,
+    ): FriendlyPlaybackError {
+        val msg = sanitizeMessage(rawMessage)
+        val lower = msg.lowercase(Locale.US)
+        val formatInfo = formatContextLine(inspection)
+
+        val (title, reason) = when {
+            lower.contains("could not open") || lower.contains("loading failed") || lower.contains("no such file") || lower.contains("not found") -> {
+                if (isLocalOffline) {
+                    "File unavailable" to "This media file could not be opened. It may have been moved, deleted, or storage access expired."
+                } else {
+                    "Stream unavailable" to "This media link could not be opened or is no longer reachable."
+                }
+            }
+            lower.contains("permission") || lower.contains("denied") -> {
+                "Access denied" to "Cinetra Player does not have permission to read this file. Re-select it from your device library."
+            }
+            lower.contains("timeout") || lower.contains("timed out") -> {
+                "Connection timed out" to "The media server took too long to respond. Check your connection and try again."
+            }
+            lower.contains("network") || lower.contains("resolve host") || lower.contains("connection") || lower.contains("http error") || lower.contains("403") || lower.contains("404") -> {
+                "Unable to stream media" to "The server rejected or interrupted the stream. Check your network connection or try again later."
+            }
+            lower.contains("drm") || lower.contains("encrypted") -> {
+                "Protected media" to "This file appears to be DRM-protected or encrypted and cannot be played."
+            }
+            lower.contains("unrecognized") || lower.contains("unknown format") || lower.contains("invalid data") || lower.contains("corrupt") || lower.contains("truncated") -> {
+                "Corrupt or unsupported file" to "The container or stream data appears incomplete, damaged, or uses an unsupported format."
+            }
+            lower.contains("codec") || lower.contains("decoder") -> {
+                val note = if (decoderFallbackAttempted) {
+                    "Both hardware and software decoding inside Cinetra Player failed for this stream."
+                } else {
+                    "This video or audio codec could not be decoded on this device."
+                }
+                "Decoder error" to note
+            }
+            else -> {
+                val fallback = if (decoderFallbackAttempted) {
+                    "Playback could not continue after switching to software decoding."
+                } else {
+                    "Cinetra Player could not play this media item."
+                }
+                "Playback error" to fallback
+            }
         }
-        return resolveFallbackEngine(
-            enginePreference = enginePreference,
-            currentEngine = currentEngine,
-            attemptedEngines = attempted,
-            reason = FallbackReason.ENGINE_ERROR,
-            errorCode = errorCode,
-            errorMessage = errorMessage,
-        ) == PlaybackEngineType.LIBVLC
+
+        val detail = buildString {
+            append(reason)
+            if (formatInfo.isNotBlank()) {
+                append("\n\n")
+                append(formatInfo)
+            }
+            if (inspection?.hasHdrMetadata == true) {
+                append("\nNote: HDR/10-bit content may be limited by device GPU drivers.")
+            }
+            if (errorCode < 0 && lower.isNotBlank() && !containsPathLikeText(msg)) {
+                append("\nDetails: ")
+                append(msg.take(140))
+            }
+        }.trim()
+
+        return FriendlyPlaybackError(
+            title = title,
+            detail = detail,
+            isRetryableDecoderError = lower.contains("decoder") || lower.contains("codec"),
+        )
     }
 
-    /**
-     * Formats an honest user-facing error detail when both engines fail to play a file.
-     */
-    fun buildBothEnginesFailedDetail(
-        inspection: MediaFormatInspection?,
-        media3Error: String?,
-        libVlcError: String?,
-    ): String = buildString {
-        if (inspection != null) {
-            val summary = inspection.capabilitySummary.ifBlank { inspection.containerLabel }
-            if (summary.isNotBlank()) {
-                append("Detected Format: $summary\n")
-            }
-            if (inspection.hasHdrMetadata) {
-                append("Note: File includes HDR/10-bit metadata; device hardware may limit decoding.\n")
-            }
-            append("\n")
+    private fun formatContextLine(inspection: MediaFormatInspection?): String {
+        if (inspection == null) return ""
+        val summary = inspection.capabilitySummary.ifBlank { inspection.containerLabel }
+        return if (summary.isNotBlank() && !summary.equals("Unknown", ignoreCase = true)) {
+            "Detected format: $summary"
+        } else {
+            ""
         }
-        media3Error?.takeIf { it.isNotBlank() }?.let { append("Media3 ExoPlayer: $it\n") }
-        libVlcError?.takeIf { it.isNotBlank() }?.let { append("LibVLC: $it\n") }
-        append("\nIf this file is DRM-protected, corrupted, or uses a codec unsupported on this device, it may not play. You can try the other player or go back.")
-    }.trim()
+    }
+
+    private fun sanitizeMessage(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        // Strip file/content URIs and Unix filesystem paths so personal info never reaches UI
+        return trimmed
+            .replace(Regex("(content|file|https?)://\\S+"), "[media]")
+            .replace(Regex("(/storage/|/sdcard/|/data/|/mnt/)\\S+"), "[file]")
+            .replace(Regex("fdclose://\\d+"), "[file]")
+            .trim()
+    }
+
+    private fun containsPathLikeText(text: String): Boolean =
+        text.contains("/storage/", ignoreCase = true) ||
+            text.contains("/sdcard/", ignoreCase = true) ||
+            text.contains("/data/", ignoreCase = true) ||
+            text.contains("content://", ignoreCase = true) ||
+            text.contains("file://", ignoreCase = true)
 }
 
 object MediaCapabilityInspector {
@@ -300,10 +318,7 @@ object MediaCapabilityInspector {
                 containerExtension = identity.extension,
                 detectedMimeType = identity.mimeType,
                 isUnknownOrMisnamed = identity.isUnknown || identity.isMisnamed,
-                capabilitySummary = "Adaptive / Network stream (${identity.label})",
-                exoMediaCodecSupported = true,
-                exoHardwareSupported = true,
-                exoSoftwareSupported = true,
+                capabilitySummary = "Network stream (${identity.label})",
             )
         }
 
@@ -321,7 +336,6 @@ object MediaCapabilityInspector {
         val audioTracks = mutableListOf<TrackCodecInfo>()
         val subtitleMimes = mutableListOf<String>()
         var textCount = 0
-        var primaryVideoFormat: MediaFormat? = null
         var width = 0
         var height = 0
         var durationMs = 0L
@@ -365,8 +379,7 @@ object MediaCapabilityInspector {
                         if (profileLabel.contains("10-bit") || profileLabel.contains("HDR") || profileLabel.contains("Dolby")) {
                             hasHdr = true
                         }
-                        if (primaryVideoFormat == null) {
-                            primaryVideoFormat = fmt
+                        if (width == 0 && height == 0) {
                             width = w
                             height = h
                         }
@@ -402,8 +415,8 @@ object MediaCapabilityInspector {
                 }
             }
         } catch (_: Throwable) {
-            // MediaExtractor cannot demux some containers (AVI, WMV, RMVB, VOB, MXF, FLV, DV, etc.).
-            // Magic-byte sniffing above + MediaMetadataRetriever below preserve enough identity for LibVLC routing.
+            // Android MediaExtractor does not demux all containers (AVI, WMV, RMVB, VOB, MXF, DV, etc.).
+            // Magic-byte sniffing above preserves container identity; libmpv/FFmpeg probes full metadata directly.
         } finally {
             runCatching { extractor.release() }
         }
@@ -433,51 +446,6 @@ object MediaCapabilityInspector {
         val primaryVideo = videoTracks.firstOrNull()
         val primaryMime = primaryVideo?.mimeType.orEmpty()
         val profileLabel = primaryVideo?.profileLabel.orEmpty()
-
-        val videoCaps = if (primaryMime.isNotBlank()) {
-            evaluateCodecSupport(primaryMime, primaryVideoFormat)
-        } else {
-            CodecSupportStatus(
-                hardware = false,
-                software = false,
-                detail = "Container not indexed by Android MediaExtractor",
-            )
-        }
-
-        val audioNeedsLibVlc = audioTracks.any { track ->
-            MediaFormatCatalog.isLibVlcFirstAudioMime(track.mimeType) ||
-                !evaluateCodecSupport(track.mimeType, null).anySupported
-        }
-        val subtitleNeedsLibVlc = subtitleMimes.any { MediaFormatCatalog.isLibVlcFirstSubtitleMime(it) }
-        val legacyVideo = primaryMime.isNotBlank() && MediaFormatCatalog.isLegacyOrUnusualVideoMime(primaryMime)
-
-        val exoSupported = videoCaps.anySupported &&
-            !audioNeedsLibVlc &&
-            !subtitleNeedsLibVlc &&
-            !legacyVideo &&
-            !containerId.isUnknown &&
-            container !in MediaFormatCatalog.LIBVLC_FIRST_CONTAINERS
-
-        val advisoryReason = when {
-            containerId.isMisnamed ->
-                "Misnamed file sniffed as $container; routed to LibVLC"
-            containerId.isUnknown ->
-                "Unknown/extensionless container routed to LibVLC"
-            container in MediaFormatCatalog.LIBVLC_FIRST_CONTAINERS && primaryMime.isBlank() ->
-                "$container container requires LibVLC demuxer"
-            container in MediaFormatCatalog.LIBVLC_FIRST_CONTAINERS ->
-                "$container container prefers LibVLC"
-            !videoCaps.anySupported && primaryMime.isNotBlank() ->
-                "No MediaCodec decoder found for ${friendlyCodecName(primaryMime)}" +
-                    if (profileLabel.isNotBlank()) " ($profileLabel)" else ""
-            legacyVideo ->
-                "Legacy video codec (${friendlyCodecName(primaryMime)}) prefers LibVLC"
-            audioNeedsLibVlc ->
-                "Audio codec (${audioTracks.firstOrNull { MediaFormatCatalog.isLibVlcFirstAudioMime(it.mimeType) }?.codecTag ?: "unsupported"}) prefers LibVLC"
-            subtitleNeedsLibVlc ->
-                "Embedded ASS/PGS/VobSub subtitles prefer LibVLC"
-            else -> null
-        }
 
         val summary = buildString {
             append(container)
@@ -511,11 +479,7 @@ object MediaCapabilityInspector {
             audioTracks = audioTracks,
             embeddedTextTrackCount = textCount,
             embeddedSubtitleMimes = subtitleMimes,
-            exoMediaCodecSupported = exoSupported,
-            exoHardwareSupported = videoCaps.hardware,
-            exoSoftwareSupported = videoCaps.software,
             capabilitySummary = summary,
-            fallbackAdvisoryReason = advisoryReason,
         )
     }
 
@@ -529,52 +493,6 @@ object MediaCapabilityInspector {
             }
         }.getOrDefault(0).coerceAtLeast(0)
         return if (count == buffer.size) buffer else buffer.copyOf(count)
-    }
-
-    private data class CodecSupportStatus(
-        val hardware: Boolean,
-        val software: Boolean,
-        val detail: String = "",
-    ) {
-        val anySupported: Boolean get() = hardware || software
-    }
-
-    private fun evaluateCodecSupport(mime: String, format: MediaFormat?): CodecSupportStatus {
-        var hw = false
-        var sw = false
-        val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }.getOrNull().orEmpty()
-        for (info in infos) {
-            if (info.isEncoder) continue
-            if (!info.supportedTypes.any { it.equals(mime, ignoreCase = true) }) continue
-
-            val caps = runCatching { info.getCapabilitiesForType(mime) }.getOrNull() ?: continue
-            val supportsFmt = if (format != null) {
-                runCatching { caps.isFormatSupported(format) }.getOrElse {
-                    val profile = format.getIntOrDefault(MediaFormat.KEY_PROFILE, -1)
-                    profile <= 0 || caps.profileLevels.any { it.profile == profile }
-                }
-            } else {
-                true
-            }
-            if (!supportsFmt) continue
-
-            val isSw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                info.isSoftwareOnly
-            } else {
-                val n = info.name.lowercase(Locale.US)
-                n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains("sw")
-            }
-            val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                info.isHardwareAccelerated
-            } else {
-                !isSw
-            }
-
-            if (isHw) hw = true
-            if (isSw) sw = true
-            if (!isHw && !isSw) hw = true
-        }
-        return CodecSupportStatus(hardware = hw, software = sw)
     }
 
     private fun friendlyCodecName(mime: String): String = when (mime.lowercase(Locale.US)) {

@@ -49,10 +49,10 @@ import com.example.data.localmedia.LocalMediaRepository
 import com.example.data.localmedia.LocalSafFolderEntity
 import com.example.data.localmedia.LocalVideoEntity
 import com.example.player.DecoderPreference
-import com.example.player.PlaybackEnginePreference
 import com.example.player.PlayerSettingsState
 import com.example.player.PlayerSettingsStore
 import com.example.player.ScreenOrientationPref
+import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
 import com.example.notifications.NotificationDeepLinkTarget
 import com.example.notifications.ReleaseNotificationHelper
@@ -442,8 +442,8 @@ class MainViewModel(
     val playerSettings: StateFlow<PlayerSettingsState> = playerSettingsStore.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PlayerSettingsState())
 
-    val fileEngineMemory: StateFlow<Map<String, com.example.player.PlaybackEngineType>> =
-        playerSettingsStore.fileEngineMemory
+    val perFileSubtitleDelays: StateFlow<Map<String, Long>> =
+        playerSettingsStore.perFileSubtitleDelays
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val initialThemeSnapshot: AppThemeState = themePreferencesStore.readInitialSync()
@@ -1770,15 +1770,7 @@ class MainViewModel(
         }
     }
 
-    fun updatePlayerEngine(pref: PlaybackEnginePreference) {
-        viewModelScope.launch { playerSettingsStore.updateEngine(pref) }
-    }
-
-    fun rememberSuccessfulEngine(fileKey: String, engine: com.example.player.PlaybackEngineType) {
-        viewModelScope.launch { playerSettingsStore.rememberSuccessfulEngine(fileKey, engine) }
-    }
-
-    fun lookupRememberedEngine(item: UniversalPlaybackItem): com.example.player.PlaybackEngineType? {
+    fun lookupPerFileSubtitleDelay(item: UniversalPlaybackItem): Long {
         val key = com.example.player.PlaybackProgressPolicy.buildItemProgressKey(
             mediaType = item.mediaType,
             playbackId = item.playbackId,
@@ -1786,7 +1778,18 @@ class MainViewModel(
             seasonNumber = item.seasonNumber,
             episodeNumber = item.episodeNumber,
         )
-        return fileEngineMemory.value[key]
+        return com.example.player.PerFileSubtitleDelayPolicy.lookup(perFileSubtitleDelays.value, key)
+    }
+
+    fun savePerFileSubtitleDelay(item: UniversalPlaybackItem, delayMs: Long) {
+        val key = com.example.player.PlaybackProgressPolicy.buildItemProgressKey(
+            mediaType = item.mediaType,
+            playbackId = item.playbackId,
+            seriesId = item.seriesId,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber,
+        )
+        viewModelScope.launch { playerSettingsStore.savePerFileSubtitleDelay(key, delayMs) }
     }
 
     fun updatePlayerDecoder(pref: DecoderPreference) {
@@ -1813,8 +1816,12 @@ class MainViewModel(
         viewModelScope.launch { playerSettingsStore.updateOrientation(pref) }
     }
 
-    fun updateSubtitleStyle(sizeSp: Float, colorArgb: Long, bottomFraction: Float) {
-        viewModelScope.launch { playerSettingsStore.updateSubtitleStyle(sizeSp, colorArgb, bottomFraction) }
+    fun updateSubtitleStyle(style: SubtitleStyleSettings) {
+        viewModelScope.launch { playerSettingsStore.updateSubtitleStyle(style) }
+    }
+
+    fun resetSubtitleStyle() {
+        viewModelScope.launch { playerSettingsStore.resetSubtitleStyle() }
     }
 
     fun updateAutoDetectSubtitles(enabled: Boolean) {

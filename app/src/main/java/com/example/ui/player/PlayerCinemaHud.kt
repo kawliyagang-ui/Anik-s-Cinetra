@@ -89,10 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
-import com.example.player.PlaybackEnginePreference
-import com.example.player.PlaybackEngineType
+import com.example.player.CinetraPlayerUiState
 import com.example.player.PlaybackProgressPolicy
-import com.example.player.UnifiedPlayerUiState
 import com.example.player.UniversalPlaybackItem
 import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
@@ -103,10 +101,9 @@ private val GlassBorderSubtle = Color(0x2EFFFFFF)
 @Composable
 internal fun CinemaTopBar(
     item: UniversalPlaybackItem,
-    uiState: UnifiedPlayerUiState,
+    uiState: CinetraPlayerUiState,
     canEnterPip: Boolean,
     onBack: () -> Unit,
-    onEngineBadgeClick: () -> Unit,
     onEnterPip: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -191,42 +188,6 @@ internal fun CinemaTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Tappable Engine Badge (Auto · Media3 / Auto · LibVLC / Media3 / LibVLC)
-                val shortEngine = if (uiState.activeEngine == PlaybackEngineType.LIBVLC) "LibVLC" else "Media3"
-                val badgeLabel = when (uiState.selectedEnginePreference) {
-                    PlaybackEnginePreference.AUTO -> "Auto · $shortEngine"
-                    PlaybackEnginePreference.MEDIA3_EXOPLAYER -> "Media3"
-                    PlaybackEnginePreference.LIBVLC -> "LibVLC"
-                }
-                val isVlc = uiState.activeEngine == PlaybackEngineType.LIBVLC
-                val dotColor = if (isVlc) palette.amber else hudAccent
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(GlassSurfaceDark)
-                        .border(1.dp, dotColor.copy(alpha = 0.50f), RoundedCornerShape(999.dp))
-                        .clickable(onClick = onEngineBadgeClick)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("player_engine_badge"),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +338,7 @@ private fun CinemaPlayPauseButton(
 
     Box(
         modifier = Modifier
-            .size(90.dp)
+            .size(70.dp)
             .scale(scale)
             .clip(CircleShape)
             .background(
@@ -394,7 +355,7 @@ private fun CinemaPlayPauseButton(
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(56.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
@@ -414,7 +375,7 @@ private fun CinemaPlayPauseButton(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color.White,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(30.dp),
             )
         }
     }
@@ -422,7 +383,7 @@ private fun CinemaPlayPauseButton(
 
 @Composable
 internal fun CinemaBottomControlsPanel(
-    uiState: UnifiedPlayerUiState,
+    uiState: CinetraPlayerUiState,
     isScrubbing: Boolean,
     scrubPositionMs: Long,
     bufferedPositionMs: Long,
@@ -440,7 +401,6 @@ internal fun CinemaBottomControlsPanel(
     onSubtitlesClick: () -> Unit,
     onAudioClick: () -> Unit,
     onAspectClick: () -> Unit,
-    onEngineClick: () -> Unit,
     onPipClick: () -> Unit,
     onMoreClick: () -> Unit,
     onNextClick: (UniversalPlaybackItem) -> Unit,
@@ -583,9 +543,9 @@ internal fun CinemaBottomControlsPanel(
                         )
                         CinemaActionChip(
                             icon = Icons.Default.Tune,
-                            label = uiState.selectedEnginePreference.label,
+                            label = "Info",
                             showLabel = true,
-                            onClick = onEngineClick,
+                            onClick = onMoreClick,
                         )
                         if (canEnterPip) {
                             CinemaActionChip(
@@ -951,10 +911,7 @@ internal fun CinemaLockPill(
 internal fun CinemaErrorCard(
     errorTitle: String,
     errorDetail: String,
-    activeEngine: PlaybackEngineType,
-    altEngine: PlaybackEngineType,
-    onTryOtherEngine: () -> Unit,
-    onRetrySameEngine: () -> Unit,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1017,43 +974,29 @@ internal fun CinemaErrorCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 GlassButton(
-                    onClick = onTryOtherEngine,
+                    onClick = onRetry,
                     accentGlow = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .weight(1.4f)
+                        .weight(1.1f)
                         .defaultMinSize(minHeight = 48.dp)
-                        .testTag("player_try_other_engine_button"),
+                        .testTag("player_error_retry_button"),
                 ) {
-                    Text(
-                        text = "Try ${altEngine.displayName}",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Retry", color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
                 GlassButton(
                     onClick = onBack,
                     accentGlow = false,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("player_error_back_button"),
                 ) {
                     Text("Back", color = palette.textPrimary)
                 }
-            }
-            TextButton(
-                onClick = onRetrySameEngine,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Retry ${activeEngine.displayName}", color = palette.textSecondary)
             }
         }
     }

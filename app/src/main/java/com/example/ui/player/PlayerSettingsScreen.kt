@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,19 +28,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -49,15 +49,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.ui.StatusPill
 import com.example.player.DecoderPreference
-import com.example.player.PlaybackEnginePreference
 import com.example.player.PlayerSettingsState
 import com.example.player.ScreenOrientationPref
+import com.example.player.SubtitleFontFamily
+import com.example.player.SubtitleStyleSettings
 import com.example.viewmodel.MainViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,6 +71,7 @@ fun PlayerSettingsScreen(
     BackHandler(onBack = onBack)
     val palette = CinetraTheme.palette
     val settings by viewModel.playerSettings.collectAsStateWithLifecycle()
+    val subStyle = settings.subtitleStyle
 
     LazyColumn(
         modifier = Modifier
@@ -98,51 +102,24 @@ fun PlayerSettingsScreen(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Text("Universal Player Settings", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
-                        Text("Media3 ExoPlayer & LibVLC preferences", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        Text("Cinetra Player Settings", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
+                        Text("Single FFmpeg / libmpv playback core", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     }
                 }
-                StatusPill(label = "ENGINE", color = palette.accent)
+                StatusPill(label = "v1.7.0", color = palette.accent)
             }
         }
 
-        // 1. Playback Engine
+        // 1. Decoder Mode
         item {
             GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Settings, contentDescription = null, tint = palette.accentBright)
-                    Text("Playback Engine", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                PlaybackEnginePreference.entries.forEach { pref ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.updatePlayerEngine(pref) }
-                            .padding(vertical = 6.dp),
-                    ) {
-                        RadioButton(
-                            selected = settings.enginePreference == pref,
-                            onClick = { viewModel.updatePlayerEngine(pref) },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = palette.accent,
-                                unselectedColor = palette.textSecondary,
-                            ),
-                        )
-                        Column {
-                            Text(pref.label, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                            Text(pref.subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Decoder
-        item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Decoder Acceleration", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Auto uses MediaCodec hardware decoding and falls back seamlessly to software decoding inside Cinetra Player if needed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -159,7 +136,7 @@ fun PlayerSettingsScreen(
             }
         }
 
-        // 3. Speed & Long-Press 2x
+        // 2. Speed & Long-Press 2x
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -199,7 +176,7 @@ fun PlayerSettingsScreen(
             }
         }
 
-        // 4. Screen & Resume
+        // 3. Screen & Resume
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Screen & Behavior", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
@@ -209,6 +186,9 @@ fun PlayerSettingsScreen(
                 }
                 SettingToggleRow("Auto Fullscreen", "Enter immersive edge-to-edge playback automatically", settings.autoFullscreen) {
                     viewModel.updateAutoFullscreen(it)
+                }
+                SettingToggleRow("Autoplay Next Episode", "Automatically start the next episode in a playlist", settings.autoplayNext) {
+                    viewModel.updateAutoplayNext(it)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("Screen Orientation", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
@@ -228,14 +208,30 @@ fun PlayerSettingsScreen(
             }
         }
 
-        // 5. Subtitle Preferences
+        // 4. Subtitle Defaults with Live Preview
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = palette.accentBright)
-                    Text("Subtitle Preferences", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Subtitles, contentDescription = null, tint = palette.accentBright)
+                        Text("Subtitle Appearance", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    }
+                    TextButton(
+                        onClick = { viewModel.resetSubtitleStyle() },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Reset", color = palette.accentBright)
+                    }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
+                SubtitleLivePreviewBox(style = subStyle)
+                Spacer(modifier = Modifier.height(10.dp))
                 SettingToggleRow(
                     "Auto-Detect Matching Subtitles",
                     "Load matching .SRT / .ASS / .VTT files from same folder",
@@ -243,46 +239,79 @@ fun PlayerSettingsScreen(
                 ) {
                     viewModel.updateAutoDetectSubtitles(it)
                 }
+                SettingToggleRow(
+                    "ASS/SSA: Respect Original Styling",
+                    "Keep embedded typesetting when playing ASS/SSA tracks",
+                    subStyle.assRespectOriginalStyle,
+                ) {
+                    viewModel.updateSubtitleStyle(subStyle.copy(assRespectOriginalStyle = it))
+                }
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Font Size: ${settings.subtitleSizeSp.toInt()}sp", color = palette.textSecondary)
+                Text("Font Size: ${subStyle.fontSizeSp.roundToInt()}sp", color = palette.textSecondary)
                 Slider(
-                    value = settings.subtitleSizeSp,
-                    onValueChange = { viewModel.updateSubtitleStyle(it, settings.subtitleColorArgb, settings.subtitleBottomFraction) },
-                    valueRange = 12f..32f,
+                    value = subStyle.fontSizeSp,
+                    onValueChange = { viewModel.updateSubtitleStyle(subStyle.copy(fontSizeSp = it)) },
+                    valueRange = SubtitleStyleSettings.MIN_FONT_SIZE_SP..SubtitleStyleSettings.MAX_FONT_SIZE_SP,
                     colors = SliderDefaults.colors(
                         thumbColor = palette.accentBright,
                         activeTrackColor = palette.accent,
                         inactiveTrackColor = palette.trackBackground,
                     ),
                 )
-                Text("Color", color = palette.textSecondary)
+                SettingToggleRow("Bold Subtitles", "Use heavier weight for readability", subStyle.bold) {
+                    viewModel.updateSubtitleStyle(subStyle.copy(bold = it))
+                }
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PlayerSettingsState.SUBTITLE_COLORS.forEach { (label, argb) ->
-                        val selected = settings.subtitleColorArgb == argb
+                Text("Font Family (Bengali fallback included)", color = palette.textSecondary)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SubtitleFontFamily.entries.forEach { family ->
+                        GlassChip(
+                            selected = subStyle.fontFamily == family,
+                            onClick = { viewModel.updateSubtitleStyle(subStyle.copy(fontFamily = family)) },
+                            label = family.label,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Text Color", color = palette.textSecondary)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SubtitleStyleSettings.TEXT_COLOR_PRESETS.forEach { (label, argb) ->
+                        val selected = subStyle.textColorArgb == argb
+                        val swatch = Color(argb.toInt())
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(Color(argb.toInt()))
+                                .background(swatch)
                                 .border(
                                     width = if (selected) 3.dp else 1.dp,
                                     color = if (selected) palette.accentBright else Color.Gray,
                                     shape = CircleShape,
                                 )
-                                .clickable { viewModel.updateSubtitleStyle(settings.subtitleSizeSp, argb, settings.subtitleBottomFraction) },
+                                .clickable { viewModel.updateSubtitleStyle(subStyle.copy(textColorArgb = argb)) },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (selected) {
-                                Icon(Icons.Default.Check, contentDescription = label, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Check, contentDescription = label, tint = CinetraColorMath.contrastingForeground(swatch), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Full background, outline, shadow, placement, and per-file delay controls are also live inside the player.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
             }
         }
 
-        // 6. Audio Preferences
+        // 5. Audio Preferences
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -296,7 +325,7 @@ fun PlayerSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("eng" to "English", "hin" to "Hindi", "jpn" to "Japanese", "spa" to "Spanish", "" to "Default").forEach { (code, name) ->
+                    listOf("eng" to "English", "ben" to "Bengali", "hin" to "Hindi", "jpn" to "Japanese", "spa" to "Spanish", "" to "Default").forEach { (code, name) ->
                         GlassChip(
                             selected = settings.preferredAudioLanguage == code,
                             onClick = { viewModel.updatePreferredAudioLanguage(code) },
@@ -320,7 +349,7 @@ fun PlayerSettingsScreen(
                     ),
                 )
                 Text(
-                    "Note: Real-time Audio Delay & Subtitle Delay sliders are exposed when LibVLC is active.",
+                    "Live audio & subtitle sync delays are available directly in Cinetra Player.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                 )

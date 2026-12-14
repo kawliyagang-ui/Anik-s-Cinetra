@@ -12,7 +12,6 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import android.util.Size
 import androidx.documentfile.provider.DocumentFile
-import com.example.player.ExoPlayerEngineAdapter
 import com.example.player.ExternalSubtitleSpec
 import com.example.player.MediaCapabilityInspector
 import com.example.player.MediaFormatCatalog
@@ -166,7 +165,7 @@ class LocalMediaRepository(
                         specs += ExternalSubtitleSpec(
                             uri = Uri.fromFile(candidate),
                             label = candidate.name,
-                            mimeType = ExoPlayerEngineAdapter.mimeTypeForSubtitleName(candidate.name),
+                            mimeType = MediaFormatCatalog.mimeTypeForSubtitleName(candidate.name),
                         )
                     }
                 }
@@ -203,7 +202,7 @@ class LocalMediaRepository(
                     out += ExternalSubtitleSpec(
                         uri = child.uri,
                         label = name,
-                        mimeType = ExoPlayerEngineAdapter.mimeTypeForSubtitleName(name),
+                        mimeType = MediaFormatCatalog.mimeTypeForSubtitleName(name),
                     )
                 }
             }

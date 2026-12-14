@@ -1,6 +1,5 @@
 package com.example.player
 
-import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -157,303 +156,6 @@ class UniversalFormatAndSeekTest {
     }
 
     // -------------------------------------------------------------------------
-    // Engine-selection matrix
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `auto engine matrix routes Media3-friendly vs LibVLC-first formats accurately`() {
-        val media3First = listOf("MP4", "M4V", "MOV", "WebM", "3GP")
-        for (container in media3First) {
-            val insp = MediaFormatInspection(
-                uriString = "file:///v.$container",
-                containerLabel = container,
-                primaryVideoMime = if (container == "WebM") "video/x-vnd.on2.vp9" else "video/avc",
-                audioTracks = listOf(TrackCodecInfo(mimeType = if (container == "WebM") "audio/opus" else "audio/mp4a-latm")),
-                exoMediaCodecSupported = true,
-                exoHardwareSupported = true,
-            )
-            assertEquals(
-                "Expected Media3 first for $container",
-                PlaybackEngineType.MEDIA3_EXOPLAYER,
-                CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, insp),
-            )
-        }
-
-        val libVlcFirst = listOf("MKV", "AVI", "WMV", "ASF", "FLV", "TS", "M2TS", "RM", "RMVB", "VOB", "MXF", "OGV", "DV", "Unknown")
-        for (container in libVlcFirst) {
-            val insp = MediaFormatInspection(
-                uriString = "file:///v.$container",
-                containerLabel = container,
-                primaryVideoMime = "video/avc",
-                exoMediaCodecSupported = true,
-                exoHardwareSupported = true,
-            )
-            assertEquals(
-                "Expected LibVLC first for $container",
-                PlaybackEngineType.LIBVLC,
-                CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, insp),
-            )
-        }
-
-        // MP4 with special audio codecs (AC-3 / E-AC-3 / DTS / TrueHD / WMA / AMR) -> LibVLC first
-        val specialAudio = listOf("audio/ac3", "audio/eac3", "audio/vnd.dts", "audio/true-hd", "audio/x-ms-wma", "audio/3gpp-amr")
-        for (audioMime in specialAudio) {
-            val insp = MediaFormatInspection(
-                uriString = "file:///v.mp4",
-                containerLabel = "MP4",
-                primaryVideoMime = "video/avc",
-                audioTracks = listOf(TrackCodecInfo(mimeType = audioMime)),
-                exoMediaCodecSupported = true,
-            )
-            assertEquals(
-                "Expected LibVLC first for audio $audioMime",
-                PlaybackEngineType.LIBVLC,
-                CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, insp),
-            )
-        }
-
-        // MP4 with ASS/PGS/VobSub embedded or external subtitles -> LibVLC first
-        val assEmbedded = MediaFormatInspection(
-            uriString = "file:///v.mp4",
-            containerLabel = "MP4",
-            primaryVideoMime = "video/avc",
-            embeddedSubtitleMimes = listOf("text/x-ssa"),
-            exoMediaCodecSupported = true,
-        )
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, assEmbedded),
-        )
-        val pgsEmbedded = assEmbedded.copy(embeddedSubtitleMimes = listOf("application/pgs"))
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, pgsEmbedded),
-        )
-        val vobSubExternal = MediaFormatInspection(
-            uriString = "file:///v.mp4",
-            containerLabel = "MP4",
-            primaryVideoMime = "video/avc",
-            exoMediaCodecSupported = true,
-        )
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(
-                PlaybackEnginePreference.AUTO,
-                DecoderPreference.AUTOMATIC,
-                vobSubExternal,
-                externalSubtitleNames = listOf("movie.sub"),
-            ),
-        )
-
-        // Legacy/unusual video codec inside MP4 -> LibVLC first
-        val divxMp4 = vobSubExternal.copy(primaryVideoMime = "video/x-xvid")
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, divxMp4),
-        )
-
-        // Misnamed file -> LibVLC first
-        val misnamedMp4 = vobSubExternal.copy(isUnknownOrMisnamed = true)
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.AUTOMATIC, misnamedMp4),
-        )
-
-        // Software preference without Exo SW decoder -> LibVLC first
-        val noExoSw = vobSubExternal.copy(exoSoftwareSupported = false)
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(PlaybackEnginePreference.AUTO, DecoderPreference.SOFTWARE, noExoSw),
-        )
-    }
-
-    @Test
-    fun `remembered per-file engine wins in Auto mode but manual pins always override`() {
-        val mp4Insp = MediaFormatInspection(
-            uriString = "file:///movie.mp4",
-            containerLabel = "MP4",
-            primaryVideoMime = "video/avc",
-            exoMediaCodecSupported = true,
-        )
-        // Auto mode honors remembered LibVLC for this file even though MP4 defaults to Media3
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(
-                enginePreference = PlaybackEnginePreference.AUTO,
-                decoderPreference = DecoderPreference.AUTOMATIC,
-                inspection = mp4Insp,
-                rememberedEngineForFile = PlaybackEngineType.LIBVLC,
-            ),
-        )
-        // Manual Media3 pin overrides remembered LibVLC
-        assertEquals(
-            PlaybackEngineType.MEDIA3_EXOPLAYER,
-            CodecFallbackPolicy.chooseInitialEngine(
-                enginePreference = PlaybackEnginePreference.MEDIA3_EXOPLAYER,
-                decoderPreference = DecoderPreference.AUTOMATIC,
-                inspection = mp4Insp,
-                rememberedEngineForFile = PlaybackEngineType.LIBVLC,
-            ),
-        )
-        // Manual LibVLC pin overrides MP4 default
-        assertEquals(
-            PlaybackEngineType.LIBVLC,
-            CodecFallbackPolicy.chooseInitialEngine(
-                enginePreference = PlaybackEnginePreference.LIBVLC,
-                decoderPreference = DecoderPreference.AUTOMATIC,
-                inspection = mp4Insp,
-            ),
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Bidirectional fallback decisions & formatted errors
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `resolveFallbackEngine handles all fallback triggers bidirectionally without loops`() {
-        val triggers = listOf(
-            FallbackReason.DECODER_INIT_ERROR,
-            FallbackReason.UNSUPPORTED_FORMAT,
-            FallbackReason.AUDIO_ONLY_WITH_VIDEO,
-            FallbackReason.NO_FIRST_FRAME_TIMEOUT,
-            FallbackReason.FATAL_BUFFERING,
-        )
-        for (reason in triggers) {
-            // Media3 -> LibVLC
-            assertEquals(
-                PlaybackEngineType.LIBVLC,
-                CodecFallbackPolicy.resolveFallbackEngine(
-                    enginePreference = PlaybackEnginePreference.AUTO,
-                    currentEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
-                    attemptedEngines = setOf(PlaybackEngineType.MEDIA3_EXOPLAYER),
-                    reason = reason,
-                ),
-            )
-            // LibVLC -> Media3 (bidirectional!)
-            assertEquals(
-                PlaybackEngineType.MEDIA3_EXOPLAYER,
-                CodecFallbackPolicy.resolveFallbackEngine(
-                    enginePreference = PlaybackEnginePreference.AUTO,
-                    currentEngine = PlaybackEngineType.LIBVLC,
-                    attemptedEngines = setOf(PlaybackEngineType.LIBVLC),
-                    reason = reason,
-                ),
-            )
-            // Both attempted -> null (no loop)
-            assertNull(
-                CodecFallbackPolicy.resolveFallbackEngine(
-                    enginePreference = PlaybackEnginePreference.AUTO,
-                    currentEngine = PlaybackEngineType.LIBVLC,
-                    attemptedEngines = setOf(PlaybackEngineType.MEDIA3_EXOPLAYER, PlaybackEngineType.LIBVLC),
-                    reason = reason,
-                ),
-            )
-        }
-
-        // Pure I/O errors must not trigger engine switch loop
-        assertNull(
-            CodecFallbackPolicy.resolveFallbackEngine(
-                enginePreference = PlaybackEnginePreference.AUTO,
-                currentEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
-                attemptedEngines = setOf(PlaybackEngineType.MEDIA3_EXOPLAYER),
-                reason = FallbackReason.ENGINE_ERROR,
-                errorCode = PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-                errorMessage = "File not found",
-            ),
-        )
-
-        // Manual pins never auto-fallback
-        assertNull(
-            CodecFallbackPolicy.resolveFallbackEngine(
-                enginePreference = PlaybackEnginePreference.LIBVLC,
-                currentEngine = PlaybackEngineType.LIBVLC,
-                attemptedEngines = setOf(PlaybackEngineType.LIBVLC),
-                reason = FallbackReason.AUDIO_ONLY_WITH_VIDEO,
-            ),
-        )
-    }
-
-    @Test
-    fun `both engines failed detail includes container, video codec, and both error reasons`() {
-        val insp = MediaFormatInspection(
-            uriString = "file:///sample.rmvb",
-            containerLabel = "RMVB",
-            primaryVideoMime = "video/realvideo",
-            videoProfileLabel = "RV40",
-            exoMediaCodecSupported = false,
-        )
-        val detail = CodecFallbackPolicy.buildBothEnginesFailedDetail(
-            inspection = insp,
-            media3Error = "UnrecognizedInputFormatException",
-            libVlcError = "Unsupported RV40 stream",
-        )
-        assertTrue(detail.contains("RMVB"))
-        assertTrue(detail.contains("video/realvideo") || detail.contains("RV40"))
-        assertTrue(detail.contains("Media3"))
-        assertTrue(detail.contains("LibVLC"))
-    }
-
-    // -------------------------------------------------------------------------
-    // State preservation across fallback / manual engine switch
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `engine switch snapshot preserves pending seek, pause, mute, speed, aspect ratio, and tracks`() {
-        val uiState = UnifiedPlayerUiState(
-            activeEngine = PlaybackEngineType.MEDIA3_EXOPLAYER,
-            currentPositionMs = 120_000L, // stale pre-seek pos
-            durationMs = 3_600_000L,
-            normalSpeed = 1.5f,
-            isMuted = true,
-            scaleMode = VideoScaleMode.ZOOM,
-            audioBoostPercent = 25,
-            audioDelayMs = 250L,
-            subtitleDelayMs = -500L,
-            audioTracks = listOf(
-                UnifiedTrackInfo(id = "a1", index = 0, label = "Japanese 5.1", language = "jpn", isSelected = false),
-                UnifiedTrackInfo(id = "a2", index = 1, label = "English AC-3", language = "eng", isSelected = true),
-            ),
-            subtitleTracks = listOf(
-                UnifiedTrackInfo(id = "s1", index = 0, label = "English.srt", language = "eng", isSelected = true, isExternal = true),
-            ),
-        )
-        val seekState = SeekCoordinatorState(pendingTargetMs = 600_000L, requestedAtMs = 1_000L)
-
-        val snap = EngineSwitchPolicy.capture(
-            uiState = uiState,
-            seekState = seekState,
-            playWhenReady = false,
-        )
-        assertEquals(600_000L, snap.positionMs)
-        assertFalse(snap.playWhenReady)
-        assertEquals(1.5f, snap.speed, 0.001f)
-        assertTrue(snap.isMuted)
-        assertEquals(VideoScaleMode.ZOOM, snap.scaleMode)
-        assertEquals(25, snap.audioBoostPercent)
-        assertEquals(250L, snap.audioDelayMs)
-        assertEquals(-500L, snap.subtitleDelayMs)
-        assertEquals("English AC-3", snap.audioTrackLabel)
-        assertEquals("eng", snap.audioTrackLanguage)
-        assertEquals("English.srt", snap.subtitleTrackLabel)
-        assertTrue(snap.subtitleTrackIsExternal)
-        assertFalse(snap.subtitleDisabled)
-        assertTrue(EngineSwitchPolicy.positionWithinTolerance(600_000L, 601_500L))
-        assertFalse(EngineSwitchPolicy.positionWithinTolerance(600_000L, 605_000L))
-
-        // Disabled subtitles explicitly captured when tracks exist but none selected
-        val subOffSnap = EngineSwitchPolicy.capture(
-            uiState = uiState.copy(
-                subtitleTracks = listOf(UnifiedTrackInfo(id = "s1", index = 0, label = "English", isSelected = false)),
-            ),
-            seekState = SeekCoordinatorState(),
-            playWhenReady = true,
-        )
-        assertTrue(subOffSnap.subtitleDisabled)
-        assertNull(subOffSnap.subtitleTrackLabel)
-    }
-
-    // -------------------------------------------------------------------------
     // Pending-seek settling edge cases
     // -------------------------------------------------------------------------
 
@@ -462,7 +164,7 @@ class UniversalFormatAndSeekTest {
         val target = 600_000L // 10:00
         val seekStart = PlaybackProgressPolicy.startSeek(targetMs = target, durationMs = 3_600_000L, nowMs = 10_000L)
 
-        // Engine briefly reports 0 during rebuffer/fallback
+        // Engine briefly reports 0 during seek
         val afterZero = PlaybackProgressPolicy.resolvePositionUpdate(
             reportedPositionMs = 0L,
             isPreparing = false,
@@ -495,32 +197,48 @@ class UniversalFormatAndSeekTest {
         assertFalse(afterSettled.nextSeekState.isSettling)
     }
 
-    // -------------------------------------------------------------------------
-    // Per-file successful-engine memory policy
-    // -------------------------------------------------------------------------
+    @Test
+    fun `pending seek timeout guards against broken zero report wiping target`() {
+        val target = 1_200_000L // 20:00
+        val seekStart = PlaybackProgressPolicy.startSeek(targetMs = target, durationMs = 3_600_000L, nowMs = 1_000L)
+        val timedOutZero = PlaybackProgressPolicy.resolvePositionUpdate(
+            reportedPositionMs = 0L,
+            isPreparing = false,
+            seekState = seekStart,
+            nowMs = 1_000L + PlaybackProgressPolicy.SEEK_SETTLE_TIMEOUT_MS + 100L,
+        )
+        assertEquals(target, timedOutZero.effectivePositionMs)
+        assertFalse(timedOutZero.acceptedEnginePosition)
+        assertFalse(timedOutZero.nextSeekState.isSettling)
+    }
 
     @Test
-    fun `file engine memory records, updates, evicts oldest at max, and round-trips JSON`() {
-        var map = emptyMap<String, PlaybackEngineType>()
-        map = FileEngineMemoryPolicy.record(map, "movie:1", PlaybackEngineType.MEDIA3_EXOPLAYER, maxEntries = 3)
-        map = FileEngineMemoryPolicy.record(map, "movie:2", PlaybackEngineType.LIBVLC, maxEntries = 3)
-        map = FileEngineMemoryPolicy.record(map, "movie:3", PlaybackEngineType.MEDIA3_EXOPLAYER, maxEntries = 3)
-        // Re-record movie:1 -> becomes most recent
-        map = FileEngineMemoryPolicy.record(map, "movie:1", PlaybackEngineType.LIBVLC, maxEntries = 3)
+    fun `per-file subtitle delay policy records, evicts oldest at max, removes zero, and round-trips JSON`() {
+        var map = emptyMap<String, Long>()
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:1", 250L, maxEntries = 3)
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:2", -500L, maxEntries = 3)
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:3", 1200L, maxEntries = 3)
+        // Update movie:1 -> moves to most recent
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:1", -100L, maxEntries = 3)
         // Adding movie:4 evicts movie:2 (eldest)
-        map = FileEngineMemoryPolicy.record(map, "movie:4", PlaybackEngineType.MEDIA3_EXOPLAYER, maxEntries = 3)
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:4", 300L, maxEntries = 3)
 
         assertEquals(3, map.size)
-        assertNull(FileEngineMemoryPolicy.lookup(map, "movie:2"))
-        assertEquals(PlaybackEngineType.LIBVLC, FileEngineMemoryPolicy.lookup(map, "movie:1"))
-        assertEquals(PlaybackEngineType.MEDIA3_EXOPLAYER, FileEngineMemoryPolicy.lookup(map, "movie:4"))
+        assertEquals(0L, PerFileSubtitleDelayPolicy.lookup(map, "movie:2"))
+        assertEquals(-100L, PerFileSubtitleDelayPolicy.lookup(map, "movie:1"))
+        assertEquals(300L, PerFileSubtitleDelayPolicy.lookup(map, "movie:4"))
 
-        val encoded = FileEngineMemoryPolicy.encode(map)
-        val decoded = FileEngineMemoryPolicy.decode(encoded)
+        // Setting delay to 0 removes the entry cleanly
+        map = PerFileSubtitleDelayPolicy.record(map, "movie:1", 0L, maxEntries = 3)
+        assertEquals(2, map.size)
+        assertEquals(0L, PerFileSubtitleDelayPolicy.lookup(map, "movie:1"))
+
+        val encoded = PerFileSubtitleDelayPolicy.encode(map)
+        val decoded = PerFileSubtitleDelayPolicy.decode(encoded)
         assertEquals(map, decoded)
 
-        // Corrupt JSON gracefully returns empty map
-        assertNotNull(FileEngineMemoryPolicy.decode("{broken json"))
-        assertTrue(FileEngineMemoryPolicy.decode("{broken json").isEmpty())
+        // Corrupt JSON returns empty map safely
+        assertNotNull(PerFileSubtitleDelayPolicy.decode("{broken json"))
+        assertTrue(PerFileSubtitleDelayPolicy.decode("{broken json").isEmpty())
     }
 }

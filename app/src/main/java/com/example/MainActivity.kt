@@ -587,22 +587,23 @@ private fun CinetraMainShell(
         return
     }
 
-    // Unified Universal Video Player (Media3 ExoPlayer + LibVLC)
+    // Cinetra Player (single FFmpeg / libmpv core)
     val universalReq = activeUniversalPlayer
     if (universalReq != null) {
         CinetraUniversalPlayerScreen(
             item = universalReq,
             settings = playerSettings,
             isInPipMode = isInPipMode,
+            initialSubtitleDelayMs = viewModel.lookupPerFileSubtitleDelay(universalReq),
             onSaveProgress = viewModel::saveUniversalPlaybackPosition,
             onSelectNextItem = { nextItem ->
                 activeUniversalPlayer = nextItem.copy(playlist = universalReq.playlist)
             },
+            onUpdateDecoder = viewModel::updatePlayerDecoder,
             onUpdateLongPressSpeed = viewModel::updateLongPressSpeed,
             onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
-            rememberedEngineForFile = viewModel.lookupRememberedEngine(universalReq),
-            onUpdateEnginePreference = viewModel::updatePlayerEngine,
-            onRememberSuccessfulEngine = viewModel::rememberSuccessfulEngine,
+            onResetSubtitleStyle = viewModel::resetSubtitleStyle,
+            onSavePerFileSubtitleDelay = viewModel::savePerFileSubtitleDelay,
             onExit = { activeUniversalPlayer = null },
         )
         return

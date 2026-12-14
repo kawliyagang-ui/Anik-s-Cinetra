@@ -284,7 +284,7 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "4",
         title = "Universal Player & Local Media",
-        content = "The integrated Media3 ExoPlayer is engineered to render video files stored locally on your device or streams supplied via direct links. Cinetra does not claim ownership of user-loaded video files.",
+        content = "Cinetra Player is engineered to render video files stored locally on your device or streams supplied via authorised direct links. Cinetra does not claim ownership of user-loaded video files.",
     ),
     LegalSection(
         number = "5",
@@ -306,8 +306,8 @@ private val securitySections = listOf(
     ),
     LegalSection(
         number = "2",
-        title = "Modern Media3 ExoPlayer Architecture",
-        content = "Our universal player leverages Google's Media3 ExoPlayer with direct hardware-accelerated decoders. Video playback occurs in isolated native memory without executing untrusted web scripts or unauthorized browser plugins.",
+        title = "Cinetra Player (libmpv / FFmpeg) Architecture",
+        content = "Cinetra Player uses a single maintained FFmpeg-based core (libmpv) with MediaCodec hardware decoding and automatic software fallback. Video playback occurs locally without executing untrusted web scripts or unauthorized browser plugins.",
     ),
     LegalSection(
         number = "3",

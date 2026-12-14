@@ -159,7 +159,7 @@ fun MyDownloadsScreen(
             item {
                 EmptyStateView(
                     title = "No Offline Downloads Yet",
-                    subtitle = "Tap Download on any movie or episode. Verified video files saved here play offline in Cinetra's Built-in ExoPlayer.",
+                    subtitle = "Tap Download on any movie or episode. Verified video files saved here play offline in Cinetra Player.",
                     icon = Icons.Default.Download,
                 )
             }
