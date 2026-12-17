@@ -35,9 +35,20 @@ import com.example.theme.AppThemeState
 import com.example.theme.ThemePreferencesStore
 import com.example.data.CachedHomeCatalogSnapshot
 import com.example.data.CinetraMainRepository
+import com.example.data.CinetraProfileCodec
 import com.example.data.HomeCatalogCacheStore
+import com.example.data.HomeLayoutPreferences
+import com.example.data.HomeLayoutPreferencesStore
+import com.example.data.Last24HoursPolicy
+import com.example.data.LocalFanProfileState
 import com.example.data.LocalLibraryStore
+import com.example.data.New24HourEntry
+import com.example.data.NonSecuritySyncSettings
 import com.example.data.NotificationPreferences
+import com.example.data.ProfileAndSyncRepository
+import com.example.data.ReviewsRepository
+import com.example.data.ZipArchiveBrowser
+import com.example.data.ZipVideoEntry
 import com.example.data.downloads.CinetraDownloadManager
 import com.example.data.downloads.DownloadRequestSpec
 import com.example.data.downloads.DownloadStartOutcome
@@ -48,12 +59,15 @@ import com.example.data.downloads.SeriesWatchHistoryEntity
 import com.example.data.localmedia.LocalMediaRepository
 import com.example.data.localmedia.LocalSafFolderEntity
 import com.example.data.localmedia.LocalVideoEntity
+import com.example.notifications.FollowedSeriesStore
 import com.example.player.DecoderPreference
+import com.example.player.MediaFormatCatalog
 import com.example.player.PlayerSettingsState
 import com.example.player.PlayerSettingsStore
 import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
+import com.example.player.VideoScaleMode
 import com.example.search.PopularSearchChip
 import com.example.search.SearchDebouncer
 import com.example.search.SearchHistoryItem
@@ -61,9 +75,19 @@ import com.example.search.SearchMediaFilter
 import com.example.search.SearchSortOption
 import com.example.search.SearchSuggestionCache
 import com.example.search.SmartSearchRanker
+import com.example.security.ContentSafetyFilter
+import com.example.security.PinSecurityHelper
+import com.example.security.SecurityPinScope
+import com.example.security.SecurityPreferencesState
+import com.example.security.SecurityPreferencesStore
 import com.example.notifications.NotificationDeepLinkTarget
 import com.example.notifications.ReleaseNotificationHelper
+import com.cinetra.shared.model.FollowedSeriesRecord
+import com.cinetra.shared.model.PosterSizePreference
+import com.cinetra.shared.model.TitleReview
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import java.io.File
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -217,10 +241,31 @@ data class TmdbDiscoveryState(
     val tvCatalogExtra: List<TmdbMediaDto> = emptyList(),
     val isLoadingMoreTv: Boolean = false,
     val tvLoadMoreError: String? = null,
+    val todayReleasedMovies: List<TmdbMediaDto> = emptyList(),
+    val todayReleasedTv: List<TmdbMediaDto> = emptyList(),
     val error: String? = null,
 ) {
     val hasMoreMovies: Boolean get() = moviesPage < moviesTotalPages
     val hasMoreTv: Boolean get() = tvPage < tvTotalPages
+}
+
+sealed interface PinActionResult {
+    data object Success : PinActionResult
+    data class Failed(val message: String, val cooldownSeconds: Int = 0) : PinActionResult
+}
+
+object AppLockTimeoutPolicy {
+    const val BACKGROUND_LOCK_THRESHOLD_MS = 60_000L
+
+    fun shouldLockOnForeground(
+        appLockEnabled: Boolean,
+        lastBackgroundedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!appLockEnabled) return false
+        if (lastBackgroundedAtMs <= 0L) return false
+        return (nowMs - lastBackgroundedAtMs) >= BACKGROUND_LOCK_THRESHOLD_MS
+    }
 }
 
 data class PendingStreamRipResolver(
@@ -272,11 +317,18 @@ class MainViewModel(
     private val tmdbRepository: TmdbRepository,
     private val homeCatalogCacheStore: HomeCatalogCacheStore? = null,
     private val onNewReleaseAlertsSync: (Boolean) -> Unit = {},
+    private val securityStore: SecurityPreferencesStore? = null,
+    private val homeLayoutStore: HomeLayoutPreferencesStore? = null,
+    private val followedSeriesStore: FollowedSeriesStore? = null,
+    private val reviewsRepository: ReviewsRepository? = null,
+    private val profileAndSyncRepository: ProfileAndSyncRepository? = null,
+    private val onFollowedSeriesSync: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
     private companion object {
         const val TAG = "CinetraMainVM"
         const val STOP_TIMEOUT_MS = 5000L
+        const val CLOUD_SYNC_DEBOUNCE_MS = 2000L
     }
 
     val moviesState: StateFlow<UiState<List<Movie>>> =
@@ -520,6 +572,78 @@ class MainViewModel(
         }
     }
 
+    val securityState: StateFlow<SecurityPreferencesState> =
+        securityStore?.stateFlow?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = SecurityPreferencesState(),
+        ) ?: MutableStateFlow(SecurityPreferencesState()).asStateFlow()
+
+    val homeLayout: StateFlow<HomeLayoutPreferences> =
+        homeLayoutStore?.layoutFlow?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = HomeLayoutPreferences(),
+        ) ?: MutableStateFlow(HomeLayoutPreferences()).asStateFlow()
+
+    val followedSeries: StateFlow<List<FollowedSeriesRecord>> =
+        followedSeriesStore?.followedSeries?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList(),
+        ) ?: MutableStateFlow<List<FollowedSeriesRecord>>(emptyList()).asStateFlow()
+
+    val fanProfileState: StateFlow<LocalFanProfileState> =
+        profileAndSyncRepository?.profileStateFlow?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = LocalFanProfileState(),
+        ) ?: MutableStateFlow(LocalFanProfileState()).asStateFlow()
+
+    private val _isAppLocked = MutableStateFlow(false)
+    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+
+    private val _isSyncingCloud = MutableStateFlow(false)
+    val isSyncingCloud: StateFlow<Boolean> = _isSyncingCloud.asStateFlow()
+
+    @Volatile
+    private var isApplyingCloudSync = false
+    private var cloudSyncDebounceJob: Job? = null
+    private var coldStartLockChecked = false
+
+    val newIn24Hours: StateFlow<List<New24HourEntry>> = combine(
+        moviesState,
+        tvSeriesState,
+        _tmdbState,
+        securityState,
+    ) { mState, tState, tmdbSnapshot, sec ->
+        val fsMovies = (mState as? UiState.Success)?.data.orEmpty()
+        val fsTv = (tState as? UiState.Success)?.data.orEmpty()
+        val genreMap = tmdbSnapshot.genres.associate { it.id to it.name }
+        val todayMovies = tmdbSnapshot.todayReleasedMovies.map { tmdbDtoToMovie(it, genreMap) }
+        val todayTv = tmdbSnapshot.todayReleasedTv.map { tmdbDtoToTv(it, genreMap) }
+        val combined = Last24HoursPolicy.collectRecentEntries(
+            firestoreMovies = fsMovies,
+            firestoreTv = fsTv,
+            tmdbTodayMovies = todayMovies,
+            tmdbTodayTv = todayTv,
+        )
+        combined.filter { entry ->
+            when (entry) {
+                is New24HourEntry.MovieItem -> ContentSafetyFilter.shouldShowMovie(
+                    entry.movie,
+                    kidsProfileEnabled = sec.kidsProfileEnabled,
+                    restrictAdultEnabled = sec.restrictAdultEnabled,
+                )
+                is New24HourEntry.TvItem -> ContentSafetyFilter.shouldShowTv(
+                    entry.series,
+                    kidsProfileEnabled = sec.kidsProfileEnabled,
+                    restrictAdultEnabled = sec.restrictAdultEnabled,
+                )
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -534,6 +658,37 @@ class MainViewModel(
             }.getOrDefault(true)
             ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
             onNewReleaseAlertsSync(alertsEnabled)
+        }
+        viewModelScope.launch {
+            val sec = securityStore?.stateFlow?.first()
+            if (sec != null && !coldStartLockChecked) {
+                coldStartLockChecked = true
+                if (sec.appLockEnabled && sec.hasAppLockPin) {
+                    _isAppLocked.value = true
+                }
+            }
+        }
+        viewModelScope.launch {
+            val followed = followedSeriesStore?.getSnapshot().orEmpty()
+            onFollowedSeriesSync(followed.isNotEmpty())
+        }
+        // Debounced (~2s) automatic Google Cinetra Sync whenever local library or non-PIN settings change
+        if (profileAndSyncRepository != null) {
+            viewModelScope.launch {
+                combine(
+                    watchlist,
+                    recentlyViewed,
+                    followedSeries,
+                    homeLayout,
+                    themeState,
+                ) { _, _, _, _, _ -> Unit }
+                    .drop(1)
+                    .collect {
+                        if (!isApplyingCloudSync && !fanProfileState.value.googleUid.isNullOrBlank()) {
+                            scheduleCloudSync()
+                        }
+                    }
+            }
         }
     }
 
@@ -608,6 +763,8 @@ class MainViewModel(
                         moviesTotalPages = cached.moviesTotalPages.coerceAtLeast(1),
                         tvPage = 1,
                         tvTotalPages = cached.tvTotalPages.coerceAtLeast(1),
+                        todayReleasedMovies = cached.todayReleasedMovies,
+                        todayReleasedTv = cached.todayReleasedTv,
                     )
                     if (_languageMoviesState.value.isEmpty() && _languageTvState.value.isEmpty()) {
                         setLanguageFilter(_selectedLanguageFilter.value)
@@ -648,6 +805,8 @@ class MainViewModel(
                     val topTvDeferred = async { tmdbRepository.fetchTopRatedTv().getOrElse { emptyList() } }
                     val upMoviesDeferred = async { tmdbRepository.fetchUpcomingMovies().getOrElse { emptyList() } }
                     val upTvDeferred = async { tmdbRepository.fetchUpcomingTv().getOrElse { emptyList() } }
+                    val todayMoviesDeferred = async { tmdbRepository.fetchTodayReleasedMovies(today).getOrElse { emptyList() } }
+                    val todayTvDeferred = async { tmdbRepository.fetchTodayReleasedTv(today).getOrElse { emptyList() } }
                     val genresDeferred = async { tmdbRepository.fetchAllGenres().getOrElse { emptyList() } }
 
                     val ottDeferred = OttPlatform.all.map { platform ->
@@ -675,6 +834,8 @@ class MainViewModel(
                     val topTv = topTvDeferred.await()
                     val upMovies = upMoviesDeferred.await()
                     val upTv = upTvDeferred.await()
+                    val todayMovies = todayMoviesDeferred.await()
+                    val todayTv = todayTvDeferred.await()
                     val genres = genresDeferred.await()
                     val ottResults = ottDeferred.awaitAll()
 
@@ -719,6 +880,8 @@ class MainViewModel(
                                 genres = genres,
                                 moviesTotalPages = popularMoviesPage.totalPages,
                                 tvTotalPages = popularTvPage.totalPages,
+                                todayReleasedMovies = todayMovies,
+                                todayReleasedTv = todayTv,
                             )
                         )
                     }
@@ -751,6 +914,8 @@ class MainViewModel(
                         tvPage = popularTvPage.page,
                         tvTotalPages = popularTvPage.totalPages,
                         tvCatalogExtra = emptyList(),
+                        todayReleasedMovies = todayMovies,
+                        todayReleasedTv = todayTv,
                     )
                 }
                 setLanguageFilter(_selectedLanguageFilter.value)
@@ -784,6 +949,8 @@ class MainViewModel(
                             upcomingMovies = diskFallback.upcomingMovies,
                             upcomingTv = diskFallback.upcomingTv,
                             genres = diskFallback.genres,
+                            todayReleasedMovies = diskFallback.todayReleasedMovies,
+                            todayReleasedTv = diskFallback.todayReleasedTv,
                             error = null,
                         )
                     } else {
@@ -1751,6 +1918,7 @@ class MainViewModel(
                 genres = detail.genres.map { it.name },
                 seasonCount = detail.numberOfSeasons,
                 published = true,
+                adult = detail.adult,
             )
         } else {
             val fromFirestore = (moviesState.value as? UiState.Success)?.data
@@ -1784,6 +1952,7 @@ class MainViewModel(
                 runtimeMinutes = detail.runtime ?: 0,
                 genres = detail.genres.map { it.name },
                 published = true,
+                adult = detail.adult,
             ) to null
         }
     }
@@ -2290,6 +2459,507 @@ class MainViewModel(
         }
     }
 
+    fun updateDefaultScaleMode(mode: VideoScaleMode) {
+        viewModelScope.launch { playerSettingsStore.updateDefaultScaleMode(mode) }
+    }
+
+    fun updateDataSaverEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateDataSaverEnabled(enabled) }
+    }
+
+    // ---- Parental Control, Kids Profile, 18+ Restriction & App Lock ----
+
+    fun filterMoviesForSafety(list: List<Movie>): List<Movie> {
+        val sec = securityState.value
+        return list.filter { ContentSafetyFilter.shouldShowMovie(it, sec.kidsProfileEnabled, sec.restrictAdultEnabled) }
+    }
+
+    fun filterTvForSafety(list: List<TvSeries>): List<TvSeries> {
+        val sec = securityState.value
+        return list.filter { ContentSafetyFilter.shouldShowTv(it, sec.kidsProfileEnabled, sec.restrictAdultEnabled) }
+    }
+
+    fun filterDtosForSafety(list: List<TmdbMediaDto>): List<TmdbMediaDto> {
+        val sec = securityState.value
+        return list.filter { ContentSafetyFilter.shouldShowDto(it, sec.kidsProfileEnabled, sec.restrictAdultEnabled) }
+    }
+
+    fun shouldShowAdultBadge(isAdultTitle: Boolean): Boolean {
+        val sec = securityState.value
+        return ContentSafetyFilter.shouldShowAdultBadge(isAdultTitle, sec.kidsProfileEnabled, sec.restrictAdultEnabled)
+    }
+
+    suspend fun enableKidsProfile(newPin: String? = null): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (newPin != null) {
+            if (!PinSecurityHelper.isValidFourDigitPin(newPin)) {
+                return PinActionResult.Failed("Enter a 4-digit PIN.")
+            }
+            store.setKidsPin(newPin)
+        }
+        store.setKidsProfileEnabled(true)
+        _actionMessage.value = "Kids Profile enabled"
+        return PinActionResult.Success
+    }
+
+    suspend fun exitKidsProfileWithPin(candidatePin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        val current = securityState.value
+        val cooldown = current.kidsPinAttempts.remainingCooldownSeconds()
+        if (cooldown > 0) {
+            return PinActionResult.Failed("Too many wrong attempts. Try again in ${cooldown}s.", cooldown)
+        }
+        val ok = store.verifyScopedPin(SecurityPinScope.KIDS_PROFILE, candidatePin)
+        return if (ok) {
+            store.setKidsProfileEnabled(false)
+            _actionMessage.value = "Kids Profile turned off"
+            PinActionResult.Success
+        } else {
+            val updated = securityStore.stateFlow.first()
+            val nextCooldown = updated.kidsPinAttempts.remainingCooldownSeconds()
+            PinActionResult.Failed(
+                if (nextCooldown > 0) "Too many wrong PINs. Wait ${nextCooldown}s." else "Incorrect Kids Profile PIN.",
+                nextCooldown,
+            )
+        }
+    }
+
+    suspend fun changeKidsPin(currentPin: String, newPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!PinSecurityHelper.isValidFourDigitPin(newPin)) return PinActionResult.Failed("New PIN must be 4 digits.")
+        if (!store.verifyScopedPin(SecurityPinScope.KIDS_PROFILE, currentPin)) {
+            return PinActionResult.Failed("Current Kids PIN is incorrect.")
+        }
+        store.setKidsPin(newPin)
+        _actionMessage.value = "Kids Profile PIN updated"
+        return PinActionResult.Success
+    }
+
+    suspend fun removeKidsPin(currentPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!store.verifyScopedPin(SecurityPinScope.KIDS_PROFILE, currentPin)) {
+            return PinActionResult.Failed("Incorrect Kids PIN.")
+        }
+        store.removeKidsPin()
+        _actionMessage.value = "Kids Profile PIN removed"
+        return PinActionResult.Success
+    }
+
+    suspend fun setupAdultRestrictionPin(newPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!PinSecurityHelper.isValidFourDigitPin(newPin)) return PinActionResult.Failed("Enter a 4-digit PIN.")
+        store.setAdultRestrictionPin(newPin)
+        _actionMessage.value = "18+ restriction PIN saved"
+        return PinActionResult.Success
+    }
+
+    suspend fun setAdultRestrictionWithPin(candidatePin: String?, enabled: Boolean): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        val current = securityState.value
+        if (current.hasAdultRestrictionPin) {
+            val cooldown = current.adultPinAttempts.remainingCooldownSeconds()
+            if (cooldown > 0) {
+                return PinActionResult.Failed("Too many attempts. Wait ${cooldown}s.", cooldown)
+            }
+            if (candidatePin.isNullOrBlank() || !store.verifyScopedPin(SecurityPinScope.ADULT_RESTRICTION, candidatePin)) {
+                val updated = store.stateFlow.first()
+                val nextCooldown = updated.adultPinAttempts.remainingCooldownSeconds()
+                return PinActionResult.Failed(
+                    if (nextCooldown > 0) "Too many wrong PINs. Wait ${nextCooldown}s." else "Incorrect 18+ restriction PIN.",
+                    nextCooldown,
+                )
+            }
+        }
+        store.setRestrictAdultEnabled(enabled)
+        _actionMessage.value = if (enabled) "18+ restriction enabled" else "18+ titles allowed (badged 18+)"
+        return PinActionResult.Success
+    }
+
+    suspend fun setupAppLock(newPin: String): Result<String> {
+        val store = securityStore ?: return Result.failure(IllegalStateException("Security unavailable."))
+        if (!PinSecurityHelper.isValidFourDigitPin(newPin)) {
+            return Result.failure(IllegalArgumentException("PIN must be 4 digits."))
+        }
+        val recoveryCode = store.setAppLockPin(newPin, enableImmediately = true)
+            ?: return Result.failure(IllegalStateException("Failed to save PIN."))
+        _actionMessage.value = "App Lock enabled"
+        return Result.success(recoveryCode)
+    }
+
+    suspend fun disableAppLockWithPin(candidatePin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!store.verifyScopedPin(SecurityPinScope.APP_LOCK, candidatePin)) {
+            val updated = store.stateFlow.first()
+            val cd = updated.appLockAttempts.remainingCooldownSeconds()
+            return PinActionResult.Failed(
+                if (cd > 0) "Too many attempts. Wait ${cd}s." else "Incorrect App Lock PIN.",
+                cd,
+            )
+        }
+        store.removeAppLock()
+        _isAppLocked.value = false
+        _actionMessage.value = "App Lock disabled"
+        return PinActionResult.Success
+    }
+
+    suspend fun unlockAppWithPin(candidatePin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        val current = securityState.value
+        val cd = current.appLockAttempts.remainingCooldownSeconds()
+        if (cd > 0) {
+            return PinActionResult.Failed("Cooldown active. Try again in ${cd}s.", cd)
+        }
+        val ok = store.verifyScopedPin(SecurityPinScope.APP_LOCK, candidatePin)
+        return if (ok) {
+            _isAppLocked.value = false
+            PinActionResult.Success
+        } else {
+            val updated = store.stateFlow.first()
+            val nextCd = updated.appLockAttempts.remainingCooldownSeconds()
+            PinActionResult.Failed(
+                if (nextCd > 0) "Too many wrong PINs. Wait ${nextCd}s." else "Incorrect PIN.",
+                nextCd,
+            )
+        }
+    }
+
+    fun unlockAppWithBiometric() {
+        _isAppLocked.value = false
+    }
+
+    fun setBiometricUnlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStore?.setAppLockBiometricEnabled(enabled)
+        }
+    }
+
+    suspend fun recoverAppLockWithCode(code: String): Boolean {
+        val store = securityStore ?: return false
+        val ok = store.verifyAppLockRecoveryCode(code)
+        if (ok) {
+            _isAppLocked.value = false
+            _actionMessage.value = "App Lock reset with recovery code"
+        }
+        return ok
+    }
+
+    fun emergencyResetLocksSafely() {
+        viewModelScope.launch {
+            securityStore?.resetAllSecurityLocksSafely()
+            _isAppLocked.value = false
+            _actionMessage.value = "Security PIN locks reset safely"
+        }
+    }
+
+    fun recordAppBackgrounded() {
+        viewModelScope.launch {
+            securityStore?.recordBackgroundedAt(System.currentTimeMillis())
+        }
+    }
+
+    fun checkAppLockOnForeground() {
+        viewModelScope.launch {
+            val sec = securityStore?.stateFlow?.first() ?: return@launch
+            if (sec.hasAppLockPin && AppLockTimeoutPolicy.shouldLockOnForeground(
+                    appLockEnabled = sec.appLockEnabled,
+                    lastBackgroundedAtMs = sec.lastBackgroundedAtMs,
+                )
+            ) {
+                _isAppLocked.value = true
+            }
+        }
+    }
+
+    // ---- Home Layout Customize ----
+
+    fun moveHomeSection(sectionKey: String, direction: Int) {
+        val store = homeLayoutStore ?: return
+        viewModelScope.launch {
+            val order = homeLayout.value.sectionOrder.toMutableList()
+            val idx = order.indexOf(sectionKey)
+            val targetIdx = idx + direction
+            if (idx in order.indices && targetIdx in order.indices) {
+                val item = order.removeAt(idx)
+                order.add(targetIdx, item)
+                store.saveSectionOrder(order)
+            }
+        }
+    }
+
+    fun setHomeSectionVisibility(sectionKey: String, visible: Boolean) {
+        val store = homeLayoutStore ?: return
+        viewModelScope.launch {
+            store.setSectionVisibility(sectionKey, visible)
+        }
+    }
+
+    fun setPosterSizePreference(size: PosterSizePreference) {
+        val store = homeLayoutStore ?: return
+        viewModelScope.launch {
+            store.setPosterSize(size)
+        }
+    }
+
+    fun resetHomeLayoutToDefault() {
+        val store = homeLayoutStore ?: return
+        viewModelScope.launch {
+            store.resetToDefault()
+            _actionMessage.value = "Home layout reset to default"
+        }
+    }
+
+    // ---- Follow TV Series ----
+
+    fun toggleFollowSeries(
+        series: TvSeries,
+        lastSeasonNumber: Int = 0,
+        lastEpisodeNumber: Int = 0,
+        lastEpisodeTitle: String = "",
+    ) {
+        val store = followedSeriesStore ?: return
+        val tmdbId = ProviderUrlBuilder.resolveTmdbId(series.tmdbId, series.id) ?: 0L
+        val seriesKey = if (tmdbId > 0L) "tv_$tmdbId" else series.id
+        viewModelScope.launch {
+            val existing = followedSeries.value.any { it.seriesKey == seriesKey || (tmdbId > 0L && it.tmdbId == tmdbId) }
+            if (existing) {
+                store.unfollow(seriesKey, tmdbId)
+                _actionMessage.value = "Unfollowed ${series.title}"
+            } else {
+                store.followOrUpdate(
+                    FollowedSeriesRecord(
+                        seriesKey = seriesKey,
+                        tmdbId = tmdbId,
+                        firestoreId = series.id,
+                        title = series.title,
+                        posterUrl = series.posterUrl,
+                        followedAtMs = System.currentTimeMillis(),
+                        lastKnownSeason = lastSeasonNumber.coerceAtLeast(1),
+                        lastKnownEpisode = lastEpisodeNumber.coerceAtLeast(0),
+                        lastKnownEpisodeTitle = lastEpisodeTitle,
+                        lastCheckedMs = System.currentTimeMillis(),
+                    )
+                )
+                _actionMessage.value = "Following ${series.title} for new episodes"
+            }
+            val updated = store.getSnapshot()
+            onFollowedSeriesSync(updated.isNotEmpty())
+        }
+    }
+
+    fun unfollowSeries(record: FollowedSeriesRecord) {
+        val store = followedSeriesStore ?: return
+        viewModelScope.launch {
+            store.unfollow(record.seriesKey, record.tmdbId)
+            val updated = store.getSnapshot()
+            onFollowedSeriesSync(updated.isNotEmpty())
+            _actionMessage.value = "Unfollowed ${record.title}"
+        }
+    }
+
+    // ---- Reviews & Ratings ----
+
+    fun currentReviewAuthorKey(): String {
+        val profile = fanProfileState.value
+        val uid = profile.googleUid?.takeIf { it.isNotBlank() }
+        if (uid != null) return "g_$uid"
+        val pid = profile.profileId.takeIf { it.isNotBlank() }
+        return pid ?: "device_guest"
+    }
+
+    fun observeReviews(tmdbIdKey: String): Flow<List<TitleReview>> =
+        reviewsRepository?.observeReviews(tmdbIdKey) ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun submitReview(
+        tmdbIdKey: String,
+        mediaType: String,
+        displayName: String,
+        rating: Int,
+        text: String,
+    ): Result<Unit> {
+        val repo = reviewsRepository ?: return Result.failure(IllegalStateException("Reviews unavailable."))
+        return repo.upsertReview(
+            tmdbIdKey = tmdbIdKey,
+            mediaType = mediaType,
+            authorKey = currentReviewAuthorKey(),
+            displayName = displayName,
+            rating = rating,
+            text = text,
+        )
+    }
+
+    suspend fun deleteOwnReview(tmdbIdKey: String): Result<Unit> {
+        val repo = reviewsRepository ?: return Result.failure(IllegalStateException("Reviews unavailable."))
+        return repo.deleteOwnReview(
+            tmdbIdKey = tmdbIdKey,
+            authorKey = currentReviewAuthorKey(),
+        )
+    }
+
+    // ---- Auto Fan Profile & Google Cinetra Sync ----
+
+    fun ensureAutoFanProfile() {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.ensureAutoCreatedProfile(
+                watchlistCount = watchlist.value.size,
+                historyCount = recentlyViewed.value.size,
+                followedCount = followedSeries.value.size,
+            )
+        }
+    }
+
+    fun acknowledgeFirstFanCard() {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch { repo.acknowledgeFirstFanCardReveal() }
+    }
+
+    suspend fun updateFanDisplayName(newName: String): Result<Unit> =
+        profileAndSyncRepository?.updateDisplayName(newName)
+            ?: Result.failure(IllegalStateException("Profile unavailable."))
+
+    suspend fun regenerateFanPin(): Result<String> =
+        profileAndSyncRepository?.regenerateProfilePin()
+            ?: Result.failure(IllegalStateException("Profile unavailable."))
+
+    suspend fun changeFanPin(currentPin: String, newPin: String): Result<Unit> =
+        profileAndSyncRepository?.changeProfilePin(currentPin, newPin)
+            ?: Result.failure(IllegalStateException("Profile unavailable."))
+
+    suspend fun restoreFanProfile(rawId: String, pin: String): Result<LocalFanProfileState> =
+        profileAndSyncRepository?.restoreProfileByIdAndPin(rawId, pin)
+            ?: Result.failure(IllegalStateException("Profile unavailable."))
+
+    fun refreshFanDevices() {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch { repo.refreshRemoteDevices() }
+    }
+
+    fun removeFanDevice(deviceId: String) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.removeDevice(deviceId)
+            _actionMessage.value = "Device removed from Fan Card"
+        }
+    }
+
+    fun signInWithGoogle(activityContext: android.content.Context, webClientId: String) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            _isSyncingCloud.value = true
+            try {
+                val res = repo.signInWithGoogle(activityContext, webClientId)
+                res.onSuccess { label ->
+                    _actionMessage.value = "Signed in as $label"
+                    syncCloudNowInternal(silent = false)
+                }.onFailure { err ->
+                    _actionMessage.value = err.message ?: "Google Sign-In failed."
+                }
+            } finally {
+                _isSyncingCloud.value = false
+            }
+        }
+    }
+
+    fun signOutGoogle(activityContext: android.content.Context) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            cloudSyncDebounceJob?.cancel()
+            repo.signOutGoogle(activityContext)
+            _actionMessage.value = "Signed out of Cinetra Sync"
+        }
+    }
+
+    fun syncCloudNow() {
+        viewModelScope.launch { syncCloudNowInternal(silent = false) }
+    }
+
+    private fun scheduleCloudSync() {
+        cloudSyncDebounceJob?.cancel()
+        cloudSyncDebounceJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(CLOUD_SYNC_DEBOUNCE_MS)
+            syncCloudNowInternal(silent = true)
+        }
+    }
+
+    private suspend fun syncCloudNowInternal(silent: Boolean) {
+        val repo = profileAndSyncRepository ?: return
+        if (_isSyncingCloud.value && !silent) return
+        _isSyncingCloud.value = true
+        try {
+            val layout = homeLayout.value
+            val currentTheme = themeState.value
+            val localSettings = NonSecuritySyncSettings(
+                themeModeName = currentTheme.themeMode.name,
+                posterSizeName = layout.posterSize.name,
+                hiddenSections = layout.hiddenSections,
+                sectionOrder = layout.sectionOrder,
+                updatedAtMs = layout.updatedAtMs,
+            )
+            val result = repo.syncLibraryWithCloud(
+                localWatchlist = watchlist.value,
+                localHistory = recentlyViewed.value,
+                localFollowed = followedSeries.value,
+                localSettings = localSettings,
+            )
+            result.onSuccess { (mergedWatchlist, historyAndFollowed, mergedSettings) ->
+                isApplyingCloudSync = true
+                try {
+                    localLibrary.replaceWatchlist(mergedWatchlist)
+                    localLibrary.replaceRecentlyViewed(historyAndFollowed.first)
+                    followedSeriesStore?.replaceAll(historyAndFollowed.second)
+                    if (mergedSettings.updatedAtMs > layout.updatedAtMs) {
+                        homeLayoutStore?.applyCloudSettings(
+                            order = mergedSettings.sectionOrder,
+                            hiddenSections = mergedSettings.hiddenSections,
+                            posterSizeName = mergedSettings.posterSizeName,
+                            updatedAtMs = mergedSettings.updatedAtMs,
+                        )
+                        runCatching { CinetraThemeMode.valueOf(mergedSettings.themeModeName) }
+                            .getOrNull()
+                            ?.let { themePreferencesStore.updateThemeMode(it) }
+                    }
+                    repo.updateRemoteSummaryCounts(
+                        watchlistCount = mergedWatchlist.size,
+                        historyCount = historyAndFollowed.first.size,
+                        followedCount = historyAndFollowed.second.size,
+                    )
+                } finally {
+                    isApplyingCloudSync = false
+                }
+                if (!silent) {
+                    _actionMessage.value = "Cinetra Cloud Sync complete"
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _actionMessage.value = err.message ?: "Cloud sync failed."
+                }
+            }
+        } finally {
+            _isSyncingCloud.value = false
+        }
+    }
+
+    // ---- Local ZIP Browser ----
+
+    suspend fun extractZipEntryForPlayback(
+        context: android.content.Context,
+        zipUri: Uri,
+        entry: ZipVideoEntry,
+    ): Result<UniversalPlaybackItem> {
+        return ZipArchiveBrowser.extractEntryToPlayableCache(context, zipUri, entry.entryName).map { file ->
+            UniversalPlaybackItem(
+                playbackId = "zip_${file.absolutePath}",
+                uri = Uri.fromFile(file),
+                title = entry.displayName.substringBeforeLast('.'),
+                subtitle = "Extracted from ZIP Archive",
+                isLocalOffline = true,
+                mediaType = "local",
+                contentId = file.absolutePath,
+                knownMimeType = entry.extension.takeIf { it.isNotBlank() }?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+            )
+        }
+    }
+
     fun tmdbDtoToMovie(dto: TmdbMediaDto, genreMap: Map<Int, String>): Movie = Movie(
         id = "tmdb_${dto.id}",
         tmdbId = dto.id,
@@ -2301,6 +2971,7 @@ class MainViewModel(
         releaseDate = dto.displayDate,
         genres = dto.genreIds.mapNotNull { genreMap[it] },
         published = true,
+        adult = dto.adult,
     )
 
     fun tmdbDtoToTv(dto: TmdbMediaDto, genreMap: Map<Int, String>): TvSeries = TvSeries(
@@ -2314,6 +2985,7 @@ class MainViewModel(
         firstAirDate = dto.displayDate,
         genres = dto.genreIds.mapNotNull { genreMap[it] },
         published = true,
+        adult = dto.adult,
     )
 
     private fun <T> Flow<List<T>>.toUiStateFlow(label: String): StateFlow<UiState<List<T>>> =

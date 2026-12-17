@@ -289,6 +289,18 @@ class LocalLibraryStore(private val context: Context) {
         }
     }
 
+    suspend fun replaceWatchlist(items: List<UserMediaEntry>) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.WATCHLIST_JSON] = encodeMediaEntries(items.take(500))
+        }
+    }
+
+    suspend fun replaceRecentlyViewed(items: List<RecentlyViewedEntry>) {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.RECENTLY_VIEWED_JSON] = encodeRecentlyViewed(items.take(100))
+        }
+    }
+
     private fun encodeMediaEntries(list: List<UserMediaEntry>): String {
         val arr = JSONArray()
         list.forEach { item ->

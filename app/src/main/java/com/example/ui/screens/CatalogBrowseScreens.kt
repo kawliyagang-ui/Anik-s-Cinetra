@@ -83,6 +83,7 @@ import com.cinetra.shared.util.UiState
 import com.example.search.SearchMediaFilter
 import com.example.search.SearchRankableItem
 import com.example.search.SmartSearchRanker
+import com.example.security.ContentSafetyFilter
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
@@ -153,6 +154,8 @@ fun CatalogBrowseScreen(
     val rawLangMovies by viewModel.languageMoviesState.collectAsStateWithLifecycle()
     val rawLangTv by viewModel.languageTvState.collectAsStateWithLifecycle()
     val selectedLang by viewModel.selectedLanguageFilter.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
 
     LaunchedEffect(destination.feedKey) {
         viewModel.ensureBrowseFeedLoaded(destination)
@@ -186,8 +189,9 @@ fun CatalogBrowseScreen(
         selectedLang,
         genreMap,
         today,
+        securityState,
     ) {
-        when (destination) {
+        val rawEntries: List<BrowseGridEntry> = when (destination) {
             is BrowseDestination.Section -> when (destination.kind) {
                 HomeSectionKind.LATEST_MOVIES -> {
                     val page1 = (firestoreMovies.filter { it.latest && ReleaseEligibilityGate.isReleased(it.releaseDate, today) } +
@@ -424,6 +428,20 @@ fun CatalogBrowseScreen(
                 interleaveEntries(movies, tvList)
             }
         }
+        rawEntries.filter { entry ->
+            when (entry) {
+                is BrowseGridEntry.MovieEntry -> ContentSafetyFilter.shouldShowMovie(
+                    movie = entry.movie,
+                    kidsProfileEnabled = securityState.kidsProfileEnabled,
+                    restrictAdultEnabled = securityState.restrictAdultEnabled,
+                )
+                is BrowseGridEntry.TvEntry -> ContentSafetyFilter.shouldShowTv(
+                    series = entry.series,
+                    kidsProfileEnabled = securityState.kidsProfileEnabled,
+                    restrictAdultEnabled = securityState.restrictAdultEnabled,
+                )
+            }
+        }
     }
 
     val hasMoreForFilter = when (activeFilter) {
@@ -548,7 +566,7 @@ fun CatalogBrowseScreen(
             else -> {
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 124.dp),
+                    columns = GridCells.Adaptive(minSize = homeLayout.posterSize.gridMinDp.dp),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -566,6 +584,7 @@ fun CatalogBrowseScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                     onClick = { onOpenMovie(entry.movie) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -578,6 +597,7 @@ fun CatalogBrowseScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                     onClick = { onOpenTv(entry.series) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -754,6 +774,7 @@ fun StandaloneSearchScreen(
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         // Keep ViewModel mediaFilter aligned with remembered parent tab state, then auto-focus input.
@@ -775,23 +796,25 @@ fun StandaloneSearchScreen(
         firestoreMovies,
         genreMap,
         today,
+        securityState,
     ) {
-        val trendingMovies = tmdb.trending
-            .filter { it.resolvedMediaType == "movie" && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
-            .map { BrowseGridEntry.MovieEntry(viewModel.tmdbDtoToMovie(it, genreMap), badgeLabel = "MOVIE") }
-        val trendingTv = tmdb.trending
-            .filter { it.resolvedMediaType == "tv" && ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
-            .map { BrowseGridEntry.TvEntry(viewModel.tmdbDtoToTv(it, genreMap), badgeLabel = "TV") }
-        val fallbackMovies = (firestoreMovies + tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) })
-            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
-            .map { BrowseGridEntry.MovieEntry(it, badgeLabel = "MOVIE") }
+        val trendingMovies = viewModel.filterDtosForSafety(
+            tmdb.trending.filter { it.resolvedMediaType == "movie" && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+        ).map { BrowseGridEntry.MovieEntry(viewModel.tmdbDtoToMovie(it, genreMap), badgeLabel = "MOVIE") }
+        val trendingTv = viewModel.filterDtosForSafety(
+            tmdb.trending.filter { it.resolvedMediaType == "tv" && ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+        ).map { BrowseGridEntry.TvEntry(viewModel.tmdbDtoToTv(it, genreMap), badgeLabel = "TV") }
+        val fallbackMovies = viewModel.filterMoviesForSafety(
+            (firestoreMovies + tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) })
+                .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+        ).map { BrowseGridEntry.MovieEntry(it, badgeLabel = "MOVIE") }
         (interleaveEntries(trendingMovies, trendingTv) + fallbackMovies)
             .distinctBy { it.key }
             .take(12)
     }
 
-    val trendingQueryTitles: List<String> = remember(tmdb.trending, tmdb.popularMovies) {
-        (tmdb.trending + tmdb.popularMovies)
+    val trendingQueryTitles: List<String> = remember(tmdb.trending, tmdb.popularMovies, securityState) {
+        viewModel.filterDtosForSafety(tmdb.trending + tmdb.popularMovies)
             .map { it.displayTitle }
             .filter { it.isNotBlank() }
             .distinct()
@@ -810,34 +833,37 @@ fun StandaloneSearchScreen(
         genreFilter,
         searchState.yearFilter,
         searchState.sortOption,
+        securityState,
     ) {
         if (trimmedQuery.isBlank() && searchState.activeChip == null) return@remember emptyList()
         val currentChip = searchState.activeChip
 
         val byKey = LinkedHashMap<String, Pair<SearchRankableItem, BrowseGridEntry>>()
 
-        val localMovieMatches = if (currentChip != null) {
-            firestoreMovies.filter { m ->
-                currentChip.label.equals("Bangla", true) ||
-                    m.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+        val localMovieMatches = viewModel.filterMoviesForSafety(
+            if (currentChip != null) {
+                firestoreMovies.filter { m ->
+                    currentChip.label.equals("Bangla", true) ||
+                        m.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+                }
+            } else {
+                firestoreMovies.filter { m ->
+                    SmartSearchRanker.scoreCandidate(
+                        SearchRankableItem(
+                            id = m.id,
+                            tmdbId = m.tmdbId,
+                            mediaType = "movie",
+                            title = m.title,
+                            year = m.releaseDate.take(4).toIntOrNull(),
+                            rating = m.rating,
+                            genres = m.genres,
+                            hasImage = m.posterUrl.isNotBlank(),
+                        ),
+                        parsedQuery,
+                    ) >= 200.0 || m.title.contains(parsedQuery.textQuery, ignoreCase = true)
+                }
             }
-        } else {
-            firestoreMovies.filter { m ->
-                SmartSearchRanker.scoreCandidate(
-                    SearchRankableItem(
-                        id = m.id,
-                        tmdbId = m.tmdbId,
-                        mediaType = "movie",
-                        title = m.title,
-                        year = m.releaseDate.take(4).toIntOrNull(),
-                        rating = m.rating,
-                        genres = m.genres,
-                        hasImage = m.posterUrl.isNotBlank(),
-                    ),
-                    parsedQuery,
-                ) >= 200.0 || m.title.contains(parsedQuery.textQuery, ignoreCase = true)
-            }
-        }
+        )
         localMovieMatches.forEach { movie ->
             val rankItem = SearchRankableItem(
                 id = movie.id,
@@ -853,28 +879,30 @@ fun StandaloneSearchScreen(
             byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.MovieEntry(movie, badgeLabel = "MOVIE"))
         }
 
-        val localTvMatches = if (currentChip != null) {
-            firestoreTv.filter { s ->
-                currentChip.label.equals("Bangla", true) ||
-                    s.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+        val localTvMatches = viewModel.filterTvForSafety(
+            if (currentChip != null) {
+                firestoreTv.filter { s ->
+                    currentChip.label.equals("Bangla", true) ||
+                        s.genres.any { it.equals(currentChip.label, ignoreCase = true) }
+                }
+            } else {
+                firestoreTv.filter { s ->
+                    SmartSearchRanker.scoreCandidate(
+                        SearchRankableItem(
+                            id = s.id,
+                            tmdbId = s.tmdbId,
+                            mediaType = "tv",
+                            title = s.title,
+                            year = s.firstAirDate.take(4).toIntOrNull(),
+                            rating = s.rating,
+                            genres = s.genres,
+                            hasImage = s.posterUrl.isNotBlank(),
+                        ),
+                        parsedQuery,
+                    ) >= 200.0 || s.title.contains(parsedQuery.textQuery, ignoreCase = true)
+                }
             }
-        } else {
-            firestoreTv.filter { s ->
-                SmartSearchRanker.scoreCandidate(
-                    SearchRankableItem(
-                        id = s.id,
-                        tmdbId = s.tmdbId,
-                        mediaType = "tv",
-                        title = s.title,
-                        year = s.firstAirDate.take(4).toIntOrNull(),
-                        rating = s.rating,
-                        genres = s.genres,
-                        hasImage = s.posterUrl.isNotBlank(),
-                    ),
-                    parsedQuery,
-                ) >= 200.0 || s.title.contains(parsedQuery.textQuery, ignoreCase = true)
-            }
-        }
+        )
         localTvMatches.forEach { tv ->
             val rankItem = SearchRankableItem(
                 id = tv.id,
@@ -890,7 +918,7 @@ fun StandaloneSearchScreen(
             byKey.putIfAbsent(rankItem.dedupeKey, rankItem to BrowseGridEntry.TvEntry(tv, badgeLabel = "TV"))
         }
 
-        searchState.results.forEach { dto ->
+        viewModel.filterDtosForSafety(searchState.results).forEach { dto ->
             when (dto.resolvedMediaType) {
                 "movie" -> {
                     val movie = viewModel.tmdbDtoToMovie(dto, genreMap)
@@ -951,11 +979,11 @@ fun StandaloneSearchScreen(
     }
 
     // Show instant suggestions panel while typing a non-chip query
-    val instantSuggestions = remember(searchState.suggestions, mediaFilter, trimmedQuery) {
+    val instantSuggestions = remember(searchState.suggestions, mediaFilter, trimmedQuery, securityState) {
         if (trimmedQuery.isBlank() || searchState.activeChip != null) {
             emptyList()
         } else {
-            searchState.suggestions
+            viewModel.filterDtosForSafety(searchState.suggestions)
                 .filter { dto ->
                     when (mediaFilter) {
                         SearchMediaFilter.ALL -> dto.resolvedMediaType in setOf("movie", "tv", "person")
@@ -1140,6 +1168,7 @@ fun StandaloneSearchScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                     onClick = { onOpenMovie(entry.movie) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -1150,6 +1179,7 @@ fun StandaloneSearchScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                     onClick = { onOpenTv(entry.series) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -1453,6 +1483,7 @@ fun StandaloneSearchScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                     onClick = {
                                         focusManager.clearFocus()
                                         viewModel.recordSearchHistory(
@@ -1472,6 +1503,7 @@ fun StandaloneSearchScreen(
                                     rating = entry.rating,
                                     badgeLabel = entry.badgeLabel,
                                     year = entry.year,
+                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                     onClick = {
                                         focusManager.clearFocus()
                                         viewModel.recordSearchHistory(

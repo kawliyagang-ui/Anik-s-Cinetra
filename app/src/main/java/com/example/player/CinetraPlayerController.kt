@@ -38,6 +38,7 @@ class CinetraPlayerController(
     private val settingsProvider: () -> PlayerSettingsState,
     private val onProgressUpdate: (item: UniversalPlaybackItem, positionMs: Long, durationMs: Long, explicitSeekToStart: Boolean, completedEvent: Boolean, allowNaturalCompletion: Boolean) -> Unit,
     private val onPlaybackCompleted: (item: UniversalPlaybackItem) -> Unit,
+    private val onScaleModePersisted: (VideoScaleMode) -> Unit = {},
 ) : CinetraEngineSink {
 
     companion object {
@@ -152,6 +153,13 @@ class CinetraPlayerController(
             SeekCoordinatorState()
         }
 
+        val metered = DataSaverQualityPolicy.isMeteredNetwork(appContext)
+        val capActive = DataSaverQualityPolicy.shouldApplyDataSaverCap(
+            dataSaverEnabled = settings.dataSaverEnabled,
+            isMeteredConnection = metered,
+            isLocalOffline = item.isLocalOffline,
+        )
+
         _uiState.value = CinetraPlayerUiState(
             playbackState = CinetraPlayerStateMachine.onPrepareStarted(),
             decoderPreference = settings.decoderPreference,
@@ -169,9 +177,15 @@ class CinetraPlayerController(
             durationMs = item.durationMs.coerceAtLeast(0L),
             normalSpeed = settings.defaultPlaybackSpeed,
             activeSpeed = settings.defaultPlaybackSpeed,
+            scaleMode = settings.defaultScaleMode,
             externalSubtitles = item.externalSubtitles,
             subtitleDelayMs = currentSubtitleDelayMs,
             audioBoostPercent = settings.safeAudioBoostPercent.coerceIn(0, 50),
+            serverOptions = item.serverOptions,
+            activeServerIndex = item.activeServerIndex.coerceIn(0, (item.serverOptions.size - 1).coerceAtLeast(0)),
+            isDataSaverActive = capActive,
+            isMeteredConnection = metered,
+            infoBannerMessage = if (capActive) "Data Saver: 720p cap on mobile network" else null,
         )
 
         val mpvEngine = engine ?: CinetraMpvEngine(appContext, this).also { engine = it }
@@ -196,6 +210,8 @@ class CinetraPlayerController(
             if (surf.isValid) mpvEngine.attachSurface(surf, w, h)
         }
 
+        mpvEngine.setScaleMode(settings.defaultScaleMode)
+        mpvEngine.setHlsMaxBitrate(if (capActive) DataSaverQualityPolicy.DATA_SAVER_MAX_HLS_BITRATE_BPS else null)
         mpvEngine.setSafeBoost(settings.safeAudioBoostPercent)
         if (autoPlay) {
             audioFocusHelper.requestFocus()
@@ -362,12 +378,59 @@ class CinetraPlayerController(
     fun setScaleMode(mode: VideoScaleMode) {
         _uiState.update { it.copy(scaleMode = mode) }
         engine?.setScaleMode(mode)
+        onScaleModePersisted(mode)
     }
 
     fun cycleScaleMode() {
         val modes = VideoScaleMode.entries
         val next = modes[(modes.indexOf(_uiState.value.scaleMode) + 1) % modes.size]
         setScaleMode(next)
+    }
+
+    fun setDataSaverActiveOverride(enabled: Boolean) {
+        val item = currentItem
+        val metered = DataSaverQualityPolicy.isMeteredNetwork(appContext)
+        val active = DataSaverQualityPolicy.shouldApplyDataSaverCap(
+            dataSaverEnabled = enabled,
+            isMeteredConnection = metered,
+            isLocalOffline = item?.isLocalOffline ?: true,
+        )
+        engine?.setHlsMaxBitrate(if (active) DataSaverQualityPolicy.DATA_SAVER_MAX_HLS_BITRATE_BPS else null)
+        _uiState.update {
+            it.copy(
+                isDataSaverActive = active,
+                infoBannerMessage = if (active) "Data Saver enabled (720p max)" else "Data Saver cap lifted",
+            )
+        }
+        if (active) {
+            val cappedTrack = DataSaverQualityPolicy.chooseDataSaverVideoTrack(_uiState.value.videoTracks)
+            if (cappedTrack != null && !cappedTrack.isSelected) {
+                selectVideoTrack(cappedTrack.index)
+            }
+        }
+    }
+
+    fun switchServer(index: Int): Boolean {
+        val item = currentItem ?: return false
+        val servers = item.serverOptions
+        val option = servers.getOrNull(index) ?: return false
+        if (option.embedMode) return false
+        val resumePos = (seekState.pendingTargetMs ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+        val nextItem = item.copy(
+            uri = Uri.parse(option.url),
+            initialPositionMs = resumePos,
+            activeServerIndex = index,
+        )
+        prepare(
+            item = nextItem,
+            initialSubtitleDelayMs = currentSubtitleDelayMs,
+            initialSubtitleStyle = currentSubtitleStyle,
+            autoPlay = true,
+        )
+        _uiState.update {
+            it.copy(infoBannerMessage = "Switched to ${option.label} (${option.quality})")
+        }
+        return true
     }
 
     fun getCurrentVolumeRatio(): Float = audioFocusHelper.getCurrentVolumeRatio()
@@ -722,7 +785,17 @@ class CinetraPlayerController(
                 ) {
                     triggerSoftwareDecodeFallback(generationId, "end-file-decoder-error")
                 } else {
-                    handleFatalError(generationId, errorCode, errorMessage)
+                    val servers = currentItem?.serverOptions.orEmpty()
+                    val currentIdx = _uiState.value.activeServerIndex
+                    val nextDirectIdx = ((currentIdx + 1) until servers.size)
+                        .firstOrNull { !servers[it].embedMode }
+                    if (nextDirectIdx != null) {
+                        val nextOption = servers[nextDirectIdx]
+                        Log.w(TAG, "Server ${currentIdx + 1} failed; auto-switching to ${nextOption.label}")
+                        switchServer(nextDirectIdx)
+                    } else {
+                        handleFatalError(generationId, errorCode, errorMessage)
+                    }
                 }
             }
             else -> {
@@ -864,11 +937,26 @@ class CinetraPlayerController(
             activeTrackCodec = activeSubCodec,
         )
 
+        val item = currentItem
+        val metered = DataSaverQualityPolicy.isMeteredNetwork(appContext)
+        val capActive = DataSaverQualityPolicy.shouldApplyDataSaverCap(
+            dataSaverEnabled = settings.dataSaverEnabled,
+            isMeteredConnection = metered,
+            isLocalOffline = item?.isLocalOffline ?: true,
+        )
+        if (capActive && videoTracks.size > 1) {
+            val capped = DataSaverQualityPolicy.chooseDataSaverVideoTrack(videoTracks)
+            if (capped != null && !capped.isSelected) {
+                engine?.selectVideoTrack(capped.index)
+            }
+        }
+
         _uiState.update {
             it.copy(
                 videoTracks = videoTracks,
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
+                isDataSaverActive = capActive,
             )
         }
     }

@@ -43,8 +43,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
@@ -112,6 +115,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -129,6 +133,8 @@ import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.UiState
+import com.example.data.New24HourEntry
+import com.example.security.ContentSafetyFilter
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
@@ -168,6 +174,8 @@ fun HomeScreen(
     onOpenGenre: (Int, String) -> Unit,
     onOpenSearchTab: () -> Unit,
     onHeroWatchClick: (Movie) -> Unit = onOpenMovie,
+    onOpenNew24Hours: () -> Unit = {},
+    onOpenHomeLayoutCustomize: () -> Unit = {},
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.ensureHomeFreshness()
@@ -182,6 +190,10 @@ fun HomeScreen(
     val settings by viewModel.appSettings.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenreFilter.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
+    val newIn24Hours by viewModel.newIn24Hours.collectAsStateWithLifecycle()
+    val posterWidth = homeLayout.posterSize.widthDp.dp
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
     val firestoreTv = (tvState as? UiState.Success)?.data.orEmpty()
@@ -244,11 +256,27 @@ fun HomeScreen(
             .map { viewModel.tmdbDtoToTv(it, genreMap) }
     }
 
-    fun filterMovies(list: List<Movie>): List<Movie> =
-        if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
+    fun filterMovies(list: List<Movie>): List<Movie> {
+        val safe = list.filter {
+            ContentSafetyFilter.shouldShowMovie(
+                movie = it,
+                kidsProfileEnabled = securityState.kidsProfileEnabled,
+                restrictAdultEnabled = securityState.restrictAdultEnabled,
+            )
+        }
+        return if (selectedGenre == null) safe else safe.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
+    }
 
-    fun filterTv(list: List<TvSeries>): List<TvSeries> =
-        if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
+    fun filterTv(list: List<TvSeries>): List<TvSeries> {
+        val safe = list.filter {
+            ContentSafetyFilter.shouldShowTv(
+                series = it,
+                kidsProfileEnabled = securityState.kidsProfileEnabled,
+                restrictAdultEnabled = securityState.restrictAdultEnabled,
+            )
+        }
+        return if (selectedGenre == null) safe else safe.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
+    }
 
     var selectedOttPlatform by remember { mutableStateOf("netflix") }
     val selectedLanguage by viewModel.selectedLanguageFilter.collectAsStateWithLifecycle()
@@ -358,37 +386,37 @@ fun HomeScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    val visitWebsite = {
-                        try {
-                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.cinetra.site/"))
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            android.widget.Toast.makeText(context, "No browser found to open cinetra.site", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                        Unit
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = visitWebsite,
+                        onClick = onOpenNew24Hours,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(pillBrush)
                             .border(1.dp, palette.glassBorder, CircleShape)
-                            .testTag("home_visit_website_button"),
+                            .testTag("home_24h_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = "Visit Website cinetra.site",
-                            tint = palette.accentBright,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (newIn24Hours.isNotEmpty()) {
+                                    Badge(containerColor = palette.accent) {
+                                        Text(newIn24Hours.size.coerceAtMost(99).toString(), color = palette.onAccent)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = "New in 24 Hours",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onOpenLocalLibrary,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(pillBrush)
                             .border(1.dp, palette.glassBorder, CircleShape)
@@ -404,7 +432,7 @@ fun HomeScreen(
                     IconButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(pillBrush)
                             .border(1.dp, palette.glassBorder, CircleShape)
@@ -414,7 +442,7 @@ fun HomeScreen(
                             badge = {
                                 if (notificationCount > 0) {
                                     Badge(containerColor = palette.accent) {
-                                        Text(notificationCount.coerceAtMost(99).toString(), color = Color.White)
+                                        Text(notificationCount.coerceAtMost(99).toString(), color = palette.onAccent)
                                     }
                                 }
                             }
@@ -431,9 +459,65 @@ fun HomeScreen(
             }
         }
 
-        // Ordered Sections: 1. Hero, 2. Categories/Genres, 3. Latest, 4. Popular, 5. OTT, 6. Top 10 Movies, 7. Top 10 Series, 8. Language, 9. Upcoming
+        item(key = "home_quick_controls_bar") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val visitWebsite = {
+                try {
+                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.cinetra.site/"))
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(context, "No browser found to open cinetra.site", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                Unit
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (securityState.kidsProfileEnabled) {
+                    item(key = "chip_kids_active") {
+                        StatusPill(label = "KIDS PROFILE ON", color = palette.emerald)
+                    }
+                } else if (securityState.restrictAdultEnabled) {
+                    item(key = "chip_adult_restricted") {
+                        StatusPill(label = "18+ HIDDEN", color = palette.amber)
+                    }
+                }
+                item(key = "chip_new_24h") {
+                    GlassChip(
+                        selected = false,
+                        onClick = onOpenNew24Hours,
+                        leadingIcon = Icons.Default.Schedule,
+                        label = if (newIn24Hours.isNotEmpty()) "24H Updates (${newIn24Hours.size})" else "24H Updates",
+                        testTag = "home_24h_chip",
+                    )
+                }
+                item(key = "chip_customize_home") {
+                    GlassChip(
+                        selected = false,
+                        onClick = onOpenHomeLayoutCustomize,
+                        leadingIcon = Icons.Default.Tune,
+                        label = "Customize Home",
+                        testTag = "home_customize_layout_button",
+                    )
+                }
+                item(key = "chip_website") {
+                    GlassChip(
+                        selected = false,
+                        onClick = visitWebsite,
+                        leadingIcon = Icons.Default.Public,
+                        label = "cinetra.site",
+                        testTag = "home_visit_website_button",
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        // Ordered Sections customized by user (with Admin visibility flags respected)
         val effectiveSettings = settings.normalized()
-        val sectionKeys = effectiveSettings.sectionOrder
+        val sectionKeys = homeLayout.sectionOrder.filter { it !in homeLayout.hiddenSections }
 
         sectionKeys.forEach { sectionKey ->
             when (sectionKey) {
@@ -445,11 +529,14 @@ fun HomeScreen(
                             tmdbTrendingMovies,
                             unreleasedUpcomingTmdbIds,
                             today,
+                            securityState,
                         ) {
-                            val adminFeatured = firestoreMovies
+                            val safeAdmin = filterMovies(firestoreMovies)
+                            val safeTrending = filterMovies(tmdbTrendingMovies)
+                            val adminFeatured = safeAdmin
                                 .filter { it.featured && ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
                                 .filter { it.backdropUrl.isNotBlank() }
-                            val tmdbTop10Trending = tmdbTrendingMovies
+                            val tmdbTop10Trending = safeTrending
                                 .filter { ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
                                 .filter { it.backdropUrl.isNotBlank() }
                                 .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
@@ -460,7 +547,7 @@ fun HomeScreen(
                                 salt = "hero",
                             ).take(5)
                             val adminFallback = if (adminFeatured.isEmpty() && dailyRotatedTrending.isEmpty()) {
-                                firestoreMovies
+                                safeAdmin
                                     .filter { ReleaseEligibilityGate.isHeroEligible(it, unreleasedUpcomingTmdbIds, today) }
                                     .filter { it.backdropUrl.isNotBlank() }
                             } else {
@@ -512,6 +599,50 @@ fun HomeScreen(
                     }
                 }
 
+                "last_24h" -> if (newIn24Hours.isNotEmpty()) {
+                    item(key = "sec_last_24h") {
+                        Column(modifier = Modifier.padding(top = 22.dp)) {
+                            HomeSectionHeader(
+                                title = "New in 24 Hours",
+                                subtitle = "Fresh additions & releases dated today",
+                                onSeeAll = onOpenNew24Hours,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(newIn24Hours.take(20), key = { "h24_${it.uniqueKey}" }) { entry ->
+                                    when (entry) {
+                                        is New24HourEntry.MovieItem -> PosterCard(
+                                            title = entry.movie.title,
+                                            posterUrl = entry.movie.posterUrl,
+                                            backdropUrl = entry.movie.backdropUrl,
+                                            rating = entry.movie.rating,
+                                            badgeLabel = "24H",
+                                            year = entry.movie.releaseDate.take(4).ifBlank { null },
+                                            width = posterWidth,
+                                            showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
+                                            onClick = { onOpenMovie(entry.movie) },
+                                        )
+                                        is New24HourEntry.TvItem -> PosterCard(
+                                            title = entry.series.title,
+                                            posterUrl = entry.series.posterUrl,
+                                            backdropUrl = entry.series.backdropUrl,
+                                            rating = entry.series.rating,
+                                            badgeLabel = "24H TV",
+                                            year = entry.series.firstAirDate.take(4).ifBlank { null },
+                                            width = posterWidth,
+                                            showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
+                                            onClick = { onOpenTv(entry.series) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Section 3: Latest Releases (rolling date window, newest first, NOT shuffled)
                 "latest" -> if (effectiveSettings.latestEnabled) {
                     val latestReleasedMovies = filterMovies(
@@ -530,6 +661,8 @@ fun HomeScreen(
                                 title = "Latest Releases",
                                 movies = latestReleasedMovies,
                                 badgeLabel = "NEW",
+                                posterWidth = posterWidth,
+                                showAdultBadge = { viewModel.shouldShowAdultBadge(it.adult) },
                                 onSeeAll = {
                                     onOpenSection(
                                         BrowseDestination.Section(
@@ -548,6 +681,8 @@ fun HomeScreen(
                             TvRowSection(
                                 title = "Latest TV Series",
                                 seriesList = latestReleasedTv,
+                                posterWidth = posterWidth,
+                                showAdultBadge = { viewModel.shouldShowAdultBadge(it.adult) },
                                 onSeeAll = {
                                     onOpenSection(
                                         BrowseDestination.Section(
@@ -592,6 +727,8 @@ fun HomeScreen(
                                 title = "Popular Movies",
                                 movies = popularMovies,
                                 badgeLabel = "HOT",
+                                posterWidth = posterWidth,
+                                showAdultBadge = { viewModel.shouldShowAdultBadge(it.adult) },
                                 onSeeAll = {
                                     onOpenSection(
                                         BrowseDestination.Section(
@@ -610,6 +747,8 @@ fun HomeScreen(
                             TvRowSection(
                                 title = "Popular TV Series",
                                 seriesList = popularTv,
+                                posterWidth = posterWidth,
+                                showAdultBadge = { viewModel.shouldShowAdultBadge(it.adult) },
                                 onSeeAll = {
                                     onOpenSection(
                                         BrowseDestination.Section(
@@ -717,6 +856,8 @@ fun HomeScreen(
                                                     rating = entry.movie.rating,
                                                     badgeLabel = activePlatform.badgeLabel,
                                                     year = entry.movie.releaseDate.take(4).ifBlank { null },
+                                                    width = posterWidth,
+                                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                                     onClick = { onOpenMovie(entry.movie) },
                                                 )
                                             }
@@ -728,6 +869,8 @@ fun HomeScreen(
                                                     rating = entry.series.rating,
                                                     badgeLabel = activePlatform.badgeLabel,
                                                     year = entry.series.firstAirDate.take(4).ifBlank { null },
+                                                    width = posterWidth,
+                                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                                     onClick = { onOpenTv(entry.series) },
                                                 )
                                             }
@@ -748,8 +891,8 @@ fun HomeScreen(
 
                 // Section 6: Top 10 Movies (numbered 1–10, oversized ranking numbers, admin-curated taking precedence)
                 "top_10_movies", "top_rated" -> if (effectiveSettings.top10MoviesEnabled) {
-                    val adminTop10 = firestoreMovies.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.sortedBy { it.top10Rank }
-                    val sourceFallback = (tmdbTopRatedMovies + tmdbTrendingMovies).filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.distinctBy { it.id }
+                    val adminTop10 = filterMovies(firestoreMovies.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.releaseDate, today) }).sortedBy { it.top10Rank }
+                    val sourceFallback = filterMovies((tmdbTopRatedMovies + tmdbTrendingMovies).filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }).distinctBy { it.id }
                     val top10Items = (adminTop10 + sourceFallback).distinctBy { it.id }.take(10)
                     if (top10Items.isNotEmpty()) {
                         item(key = "sec_top_10_movies") {
@@ -774,8 +917,8 @@ fun HomeScreen(
 
                 // Section 7: Top 10 Series (numbered 1–10, oversized ranking numbers)
                 "top_10_series", "recommended" -> if (effectiveSettings.top10TvEnabled) {
-                    val adminTop10Tv = firestoreTv.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.sortedBy { it.top10Rank }
-                    val sourceFallback = (tmdb.topRatedTv.map { viewModel.tmdbDtoToTv(it, genreMap) } + tmdbPopularTv).filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.distinctBy { it.id }
+                    val adminTop10Tv = filterTv(firestoreTv.filter { it.top10Rank in 1..10 && ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }).sortedBy { it.top10Rank }
+                    val sourceFallback = filterTv((tmdb.topRatedTv.map { viewModel.tmdbDtoToTv(it, genreMap) } + tmdbPopularTv).filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }).distinctBy { it.id }
                     val top10TvItems = (adminTop10Tv + sourceFallback).distinctBy { it.id }.take(10)
                     if (top10TvItems.isNotEmpty()) {
                         item(key = "sec_top_10_series") {
@@ -800,8 +943,8 @@ fun HomeScreen(
 
                 // Section 8: Browse by Language (Bengali, Hindi, English, Tamil, Telugu, Malayalam, Kannada, Korean, Japanese, Spanish, French, Chinese, Arabic)
                 "browse_language" -> if (effectiveSettings.languageBrowseEnabled) {
-                    val langMovies = rawLangMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-                    val langTv = rawLangTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    val langMovies = filterMovies(rawLangMovies.filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }.map { viewModel.tmdbDtoToMovie(it, genreMap) })
+                    val langTv = filterTv(rawLangTv.filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }.map { viewModel.tmdbDtoToTv(it, genreMap) })
                     val combinedLangItems = (langMovies + langTv.map { tv ->
                         Movie(
                             id = tv.id,
@@ -814,6 +957,7 @@ fun HomeScreen(
                             releaseDate = tv.firstAirDate,
                             genres = tv.genres,
                             published = true,
+                            adult = tv.adult,
                         )
                     }).distinctBy { it.title }
 
@@ -864,6 +1008,8 @@ fun HomeScreen(
                                             rating = movie.rating,
                                             badgeLabel = selectedLanguage.uppercase(),
                                             year = movie.releaseDate.take(4).ifBlank { null },
+                                            width = posterWidth,
+                                            showAdultBadge = viewModel.shouldShowAdultBadge(movie.adult),
                                             onClick = { onOpenMovie(movie) },
                                         )
                                     }
@@ -875,10 +1021,10 @@ fun HomeScreen(
 
                 // Section 9: Upcoming Movies & Series (chronological, release dates shown; includes Admin unreleased titles)
                 "upcoming" -> if (effectiveSettings.upcomingEnabled) {
-                    val adminUpcomingMovies = firestoreMovies.filter { ReleaseEligibilityGate.isUpcoming(it.releaseDate, today) }
-                    val adminUpcomingTv = firestoreTv.filter { ReleaseEligibilityGate.isUpcoming(it.firstAirDate, today) }
-                    val upM = tmdb.upcomingMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-                    val upT = tmdb.upcomingTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
+                    val adminUpcomingMovies = filterMovies(firestoreMovies.filter { ReleaseEligibilityGate.isUpcoming(it.releaseDate, today) })
+                    val adminUpcomingTv = filterTv(firestoreTv.filter { ReleaseEligibilityGate.isUpcoming(it.firstAirDate, today) })
+                    val upM = filterMovies(tmdb.upcomingMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) })
+                    val upT = filterTv(tmdb.upcomingTv.map { viewModel.tmdbDtoToTv(it, genreMap) })
                     val upcomingEntries = (
                         (adminUpcomingMovies + upM).filter { ReleaseEligibilityGate.isUpcoming(it.releaseDate, today) }
                             .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: m.id }
@@ -925,6 +1071,8 @@ fun HomeScreen(
                                                     rating = entry.movie.rating,
                                                     badgeLabel = displayBadge,
                                                     year = entry.movie.releaseDate.take(4).ifBlank { null },
+                                                    width = posterWidth,
+                                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                                     onClick = { onOpenMovie(entry.movie) },
                                                 )
                                             }
@@ -937,6 +1085,8 @@ fun HomeScreen(
                                                     rating = entry.series.rating,
                                                     badgeLabel = displayBadge,
                                                     year = entry.series.firstAirDate.take(4).ifBlank { null },
+                                                    width = posterWidth,
+                                                    showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                                     onClick = { onOpenTv(entry.series) },
                                                 )
                                             }
@@ -1894,6 +2044,8 @@ private fun MovieRowSection(
     title: String,
     movies: List<Movie>,
     badgeLabel: String?,
+    posterWidth: Dp = 136.dp,
+    showAdultBadge: (Movie) -> Boolean = { false },
     onSeeAll: () -> Unit,
     onOpenMovie: (Movie) -> Unit,
 ) {
@@ -1912,6 +2064,8 @@ private fun MovieRowSection(
                     rating = movie.rating,
                     badgeLabel = badgeLabel,
                     year = movie.releaseDate.take(4).ifBlank { null },
+                    width = posterWidth,
+                    showAdultBadge = showAdultBadge(movie),
                     onClick = { onOpenMovie(movie) },
                 )
             }
@@ -1923,6 +2077,8 @@ private fun MovieRowSection(
 private fun TvRowSection(
     title: String,
     seriesList: List<TvSeries>,
+    posterWidth: Dp = 136.dp,
+    showAdultBadge: (TvSeries) -> Boolean = { false },
     onSeeAll: () -> Unit,
     onOpenTv: (TvSeries) -> Unit,
 ) {
@@ -1941,6 +2097,8 @@ private fun TvRowSection(
                     rating = series.rating,
                     badgeLabel = "TV",
                     year = series.firstAirDate.take(4).ifBlank { null },
+                    width = posterWidth,
+                    showAdultBadge = showAdultBadge(series),
                     onClick = { onOpenTv(series) },
                 )
             }
@@ -2109,6 +2267,8 @@ fun MoviesScreen(
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenreFilter.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
@@ -2121,14 +2281,17 @@ fun MoviesScreen(
         genreMap,
         selectedGenre,
         today,
+        securityState,
     ) {
-        val list = (firestoreMovies +
-            tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
-            tmdb.topRatedMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
-            tmdb.moviesCatalogExtra.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+        val list = viewModel.filterMoviesForSafety(
+            (firestoreMovies +
+                tmdb.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
+                tmdb.topRatedMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) } +
+                tmdb.moviesCatalogExtra.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+            )
+                .filter { m -> ReleaseEligibilityGate.isReleased(m.releaseDate, today) }
+                .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
         )
-            .filter { m -> ReleaseEligibilityGate.isReleased(m.releaseDate, today) }
-            .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
         if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
     }
 
@@ -2167,7 +2330,7 @@ fun MoviesScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 124.dp),
+                columns = GridCells.Adaptive(minSize = homeLayout.posterSize.gridMinDp.dp),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -2182,6 +2345,7 @@ fun MoviesScreen(
                         backdropUrl = movie.backdropUrl,
                         rating = movie.rating,
                         year = movie.releaseDate.take(4).ifBlank { null },
+                        showAdultBadge = viewModel.shouldShowAdultBadge(movie.adult),
                         onClick = { onOpenMovie(movie) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -2212,6 +2376,8 @@ fun TvShowsScreen(
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenreFilter.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
 
     val firestoreTv = (tvState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
@@ -2223,13 +2389,16 @@ fun TvShowsScreen(
         genreMap,
         selectedGenre,
         today,
+        securityState,
     ) {
-        val list = (firestoreTv +
-            tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) } +
-            tmdb.tvCatalogExtra.map { viewModel.tmdbDtoToTv(it, genreMap) }
+        val list = viewModel.filterTvForSafety(
+            (firestoreTv +
+                tmdb.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) } +
+                tmdb.tvCatalogExtra.map { viewModel.tmdbDtoToTv(it, genreMap) }
+            )
+                .filter { tv -> ReleaseEligibilityGate.isReleased(tv.firstAirDate, today) }
+                .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
         )
-            .filter { tv -> ReleaseEligibilityGate.isReleased(tv.firstAirDate, today) }
-            .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
         if (selectedGenre == null) list else list.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
     }
 
@@ -2268,7 +2437,7 @@ fun TvShowsScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 124.dp),
+                columns = GridCells.Adaptive(minSize = homeLayout.posterSize.gridMinDp.dp),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -2284,6 +2453,7 @@ fun TvShowsScreen(
                         rating = series.rating,
                         badgeLabel = "TV",
                         year = series.firstAirDate.take(4).ifBlank { null },
+                        showAdultBadge = viewModel.shouldShowAdultBadge(series.adult),
                         onClick = { onOpenTv(series) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -2399,6 +2569,7 @@ fun SearchScreen(
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
     var filterType by remember { mutableStateOf("All") }
     var genreFilter by remember { mutableStateOf<String?>(null) }
 
@@ -2406,7 +2577,7 @@ fun SearchScreen(
     val firestoreTv = (tvState as? UiState.Success)?.data.orEmpty()
     val genreMap = remember(tmdb.genres) { tmdb.genres.associate { it.id to it.name } }
 
-    val matchingMovies = remember(query, firestoreMovies, tmdbResults, genreMap, filterType, genreFilter) {
+    val matchingMovies = remember(query, firestoreMovies, tmdbResults, genreMap, filterType, genreFilter, securityState) {
         if (filterType == "TV Shows") emptyList()
         else {
             val local = firestoreMovies.filter {
@@ -2414,13 +2585,13 @@ fun SearchScreen(
             }
             val remote = tmdbResults.filter { it.resolvedMediaType == "movie" }
                 .map { viewModel.tmdbDtoToMovie(it, genreMap) }
-            (local + remote).distinctBy { it.title }.filter { m ->
+            viewModel.filterMoviesForSafety((local + remote).distinctBy { it.title }).filter { m ->
                 genreFilter == null || m.genres.any { it.equals(genreFilter, true) }
             }
         }
     }
 
-    val matchingTv = remember(query, firestoreTv, tmdbResults, genreMap, filterType, genreFilter) {
+    val matchingTv = remember(query, firestoreTv, tmdbResults, genreMap, filterType, genreFilter, securityState) {
         if (filterType == "Movies") emptyList()
         else {
             val local = firestoreTv.filter {
@@ -2428,7 +2599,7 @@ fun SearchScreen(
             }
             val remote = tmdbResults.filter { it.resolvedMediaType == "tv" }
                 .map { viewModel.tmdbDtoToTv(it, genreMap) }
-            (local + remote).distinctBy { it.title }.filter { s ->
+            viewModel.filterTvForSafety((local + remote).distinctBy { it.title }).filter { s ->
                 genreFilter == null || s.genres.any { it.equals(genreFilter, true) }
             }
         }
@@ -2458,7 +2629,7 @@ fun SearchScreen(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(palette.glassSurface)
                         .border(1.dp, palette.glassBorder, CircleShape),
@@ -2520,6 +2691,7 @@ fun SearchScreen(
                         backdropUrl = movie.backdropUrl,
                         rating = movie.rating,
                         year = movie.releaseDate.take(4).ifBlank { null },
+                        showAdultBadge = viewModel.shouldShowAdultBadge(movie.adult),
                         onClick = { onOpenMovie(movie) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -2532,6 +2704,7 @@ fun SearchScreen(
                         rating = tv.rating,
                         badgeLabel = "TV",
                         year = tv.firstAirDate.take(4).ifBlank { null },
+                        showAdultBadge = viewModel.shouldShowAdultBadge(tv.adult),
                         onClick = { onOpenTv(tv) },
                         modifier = Modifier.fillMaxWidth(),
                     )

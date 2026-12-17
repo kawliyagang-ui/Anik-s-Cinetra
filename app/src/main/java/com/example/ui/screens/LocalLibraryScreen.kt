@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -76,6 +77,7 @@ import com.cinetra.shared.ui.StatusPill
 import com.example.data.localmedia.LocalVideoEntity
 import com.example.data.localmedia.LocalVideoThumbnailLoader
 import com.example.player.PlaybackProgressPolicy
+import com.example.player.UniversalPlaybackItem
 import com.example.ui.player.formatDurationMs
 import com.example.viewmodel.MainViewModel
 
@@ -101,6 +103,7 @@ fun LocalLibraryScreen(
     onPlayLocalVideo: (LocalVideoEntity, List<LocalVideoEntity>) -> Unit,
     onOpenPlayerSettings: () -> Unit,
     onBack: () -> Unit,
+    onOpenZipPlayback: (UniversalPlaybackItem) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val palette = CinetraTheme.palette
@@ -112,6 +115,7 @@ fun LocalLibraryScreen(
     var sortMode by remember { mutableStateOf(LocalSortMode.DATE_ADDED) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFolderFilter by remember { mutableStateOf<String?>(null) }
+    var showZipBrowser by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshLocalLibrary(silent = true)
@@ -233,6 +237,16 @@ fun LocalLibraryScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Add Folder", color = palette.textPrimary)
                 }
+                GlassButton(
+                    onClick = { showZipBrowser = true },
+                    accentGlow = false,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(48.dp).testTag("local_browse_zip_button"),
+                ) {
+                    Icon(Icons.Default.FolderZip, contentDescription = null, tint = palette.accentBright)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("ZIP", color = palette.textPrimary)
+                }
             }
         }
 
@@ -345,6 +359,17 @@ fun LocalLibraryScreen(
                 )
             }
         }
+    }
+
+    if (showZipBrowser) {
+        ZipBrowserSheet(
+            viewModel = viewModel,
+            onLaunchPlayback = { item ->
+                showZipBrowser = false
+                onOpenZipPlayback(item)
+            },
+            onDismiss = { showZipBrowser = false },
+        )
     }
 }
 

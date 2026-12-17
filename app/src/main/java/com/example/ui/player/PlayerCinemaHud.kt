@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
+import com.cinetra.shared.ui.StatusPill
 import com.example.player.CinetraPlayerUiState
 import com.example.player.PlaybackProgressPolicy
 import com.example.player.UniversalPlaybackItem
@@ -188,6 +189,24 @@ internal fun CinemaTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (uiState.isDataSaverActive) {
+                    StatusPill(label = "Data Saver 720p", color = hudAccent)
+                }
+                if (uiState.serverOptions.size > 1) {
+                    val activeSrv = uiState.serverOptions.getOrNull(uiState.activeServerIndex)
+                    if (activeSrv != null) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenSettings)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            StatusPill(label = activeSrv.label, color = hudAccent)
+                        }
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

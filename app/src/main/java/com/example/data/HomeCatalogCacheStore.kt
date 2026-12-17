@@ -32,6 +32,8 @@ data class CachedHomeCatalogSnapshot(
     val genres: List<TmdbGenreDto> = emptyList(),
     val moviesTotalPages: Int = 1,
     val tvTotalPages: Int = 1,
+    val todayReleasedMovies: List<TmdbMediaDto> = emptyList(),
+    val todayReleasedTv: List<TmdbMediaDto> = emptyList(),
 )
 
 /**

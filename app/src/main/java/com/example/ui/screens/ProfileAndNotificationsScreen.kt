@@ -34,14 +34,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NoAdultContent
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Send
@@ -50,13 +54,18 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -65,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,10 +82,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cinetra.shared.R as SharedR
@@ -89,8 +102,26 @@ import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.UiState
+import com.example.ui.security.PinDialogMode
+import com.example.ui.security.PinSetupVerifyDialog
+import com.example.ui.security.canUseDeviceBiometric
 import com.example.viewmodel.MainViewModel
+import com.example.viewmodel.PinActionResult
 import java.util.Locale
+import kotlinx.coroutines.launch
+
+private enum class SettingsPinDialogKind {
+    NONE,
+    KIDS_CREATE_AND_ENABLE,
+    KIDS_VERIFY_EXIT,
+    KIDS_CHANGE_PIN,
+    KIDS_REMOVE_PIN,
+    ADULT_CREATE_PIN,
+    ADULT_VERIFY_TOGGLE_OFF,
+    ADULT_VERIFY_TOGGLE_ON,
+    APP_LOCK_CREATE,
+    APP_LOCK_VERIFY_DISABLE,
+}
 
 @Composable
 fun SettingsScreen(
@@ -106,8 +137,11 @@ fun SettingsScreen(
     onOpenSecurity: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     isCheckingForUpdates: Boolean = false,
+    onOpenHomeLayoutCustomize: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     val palette = CinetraTheme.palette
 
     val themeState by viewModel.themeState.collectAsStateWithLifecycle()
@@ -115,12 +149,17 @@ fun SettingsScreen(
     val notificationPrefs by viewModel.notificationPrefs.collectAsStateWithLifecycle()
     val wifiOnlyDownloads by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
+    val followedSeries by viewModel.followedSeries.collectAsStateWithLifecycle()
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val recentlyViewed by viewModel.recentlyViewed.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     var showClearSearchHistoryConfirm by remember { mutableStateOf(false) }
+    var activePinDialog by remember { mutableStateOf(SettingsPinDialogKind.NONE) }
+    var appLockRecoveryCodeReveal by remember { mutableStateOf<String?>(null) }
     val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
     val localVideos by viewModel.localVideos.collectAsStateWithLifecycle()
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
@@ -128,6 +167,41 @@ fun SettingsScreen(
 
     val movies = (moviesState as? UiState.Success)?.data.orEmpty()
     val tvList = (tvState as? UiState.Success)?.data.orEmpty()
+    val safeMovieMap = remember(movies, securityState) {
+        viewModel.filterMoviesForSafety(movies).associateBy { it.id }
+    }
+    val allMovieMap = remember(movies) { movies.associateBy { it.id } }
+    val safeTvMap = remember(tvList, securityState) {
+        viewModel.filterTvForSafety(tvList).associateBy { it.id }
+    }
+    val allTvMap = remember(tvList) { tvList.associateBy { it.id } }
+    val safeFavorites = remember(favorites, safeMovieMap, allMovieMap, safeTvMap, allTvMap, securityState) {
+        favorites.filter { entry ->
+            if (entry.mediaType == "tv") {
+                allTvMap[entry.targetId] == null || safeTvMap[entry.targetId] != null
+            } else {
+                allMovieMap[entry.targetId] == null || safeMovieMap[entry.targetId] != null
+            }
+        }
+    }
+    val safeWatchlist = remember(watchlist, safeMovieMap, allMovieMap, safeTvMap, allTvMap, securityState) {
+        watchlist.filter { entry ->
+            if (entry.mediaType == "tv") {
+                allTvMap[entry.targetId] == null || safeTvMap[entry.targetId] != null
+            } else {
+                allMovieMap[entry.targetId] == null || safeMovieMap[entry.targetId] != null
+            }
+        }
+    }
+    val safeHistory = remember(recentlyViewed, safeMovieMap, allMovieMap, safeTvMap, allTvMap, securityState) {
+        recentlyViewed.filter { entry ->
+            if (entry.mediaType == "tv") {
+                allTvMap[entry.targetId] == null || safeTvMap[entry.targetId] != null
+            } else {
+                allMovieMap[entry.targetId] == null || safeMovieMap[entry.targetId] != null
+            }
+        }
+    }
 
     var notificationPermissionGranted by remember {
         mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
@@ -274,6 +348,209 @@ fun SettingsScreen(
             }
         }
 
+        // Fan Card Profile + Cinetra Google Cloud Sync
+        item {
+            SettingsSectionHeader(title = "Fan Card & Cloud Sync")
+            SettingsFanAndSyncSection(
+                viewModel = viewModel,
+                watchlistCount = watchlist.size,
+                historyCount = recentlyViewed.size,
+                followedCount = followedSeries.size,
+            )
+        }
+
+        // Parental Controls, Kids Profile, 18+ Restriction & App Lock
+        item {
+            SettingsSectionHeader(title = "Parental & Security")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Kids Profile
+                GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = securityState.kidsProfileEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.ChildCare, contentDescription = null, tint = palette.accentBright)
+                            }
+                            Column {
+                                Text("Kids Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(
+                                    text = if (securityState.kidsProfileEnabled) "Active — Family, Animation & Kids titles only (PIN locked)" else "Show only family, animation & kids titles",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = securityState.kidsProfileEnabled,
+                            onCheckedChange = { wantEnabled ->
+                                if (wantEnabled) {
+                                    if (securityState.hasKidsPin) {
+                                        scope.launch { viewModel.enableKidsProfile(null) }
+                                    } else {
+                                        activePinDialog = SettingsPinDialogKind.KIDS_CREATE_AND_ENABLE
+                                    }
+                                } else {
+                                    if (securityState.hasKidsPin) {
+                                        activePinDialog = SettingsPinDialogKind.KIDS_VERIFY_EXIT
+                                    } else {
+                                        scope.launch { viewModel.exitKidsProfileWithPin("") }
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
+                            modifier = Modifier.testTag("settings_kids_profile_toggle"),
+                        )
+                    }
+                    if (securityState.hasKidsPin) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { activePinDialog = SettingsPinDialogKind.KIDS_CHANGE_PIN },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                            ) {
+                                Text("Change PIN", color = palette.textPrimary)
+                            }
+                            if (!securityState.kidsProfileEnabled) {
+                                OutlinedButton(
+                                    onClick = { activePinDialog = SettingsPinDialogKind.KIDS_REMOVE_PIN },
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) {
+                                    Text("Remove PIN", color = palette.roseError)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 18+ Restriction Mode
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.NoAdultContent, contentDescription = null, tint = palette.accentBright)
+                            }
+                            Column {
+                                Text("18+ Restriction Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(
+                                    text = if (securityState.restrictAdultEnabled) "Adult titles hidden across Home, Search & Similar" else "Adult titles visible & badged 18+",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = securityState.restrictAdultEnabled,
+                            onCheckedChange = { wantRestricted ->
+                                if (securityState.hasAdultRestrictionPin) {
+                                    activePinDialog = if (wantRestricted) {
+                                        SettingsPinDialogKind.ADULT_VERIFY_TOGGLE_ON
+                                    } else {
+                                        SettingsPinDialogKind.ADULT_VERIFY_TOGGLE_OFF
+                                    }
+                                } else {
+                                    scope.launch { viewModel.setAdultRestrictionWithPin(null, wantRestricted) }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
+                            modifier = Modifier.testTag("settings_adult_restrict_toggle"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { activePinDialog = SettingsPinDialogKind.ADULT_CREATE_PIN },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_adult_pin_button"),
+                    ) {
+                        Text(
+                            text = if (securityState.hasAdultRestrictionPin) "Update 18+ PIN" else "Set 4-Digit 18+ PIN Lock",
+                            color = palette.accentBright,
+                        )
+                    }
+                }
+
+                // App Lock (PIN + Biometric)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = palette.accentBright)
+                            }
+                            Column {
+                                Text("App Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                Text(
+                                    text = if (securityState.appLockEnabled) "Enabled — locks on open & after 1 min away" else "Protect Cinetra with a 4-digit PIN",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = securityState.appLockEnabled,
+                            onCheckedChange = { wantLock ->
+                                activePinDialog = if (wantLock) {
+                                    SettingsPinDialogKind.APP_LOCK_CREATE
+                                } else {
+                                    SettingsPinDialogKind.APP_LOCK_VERIFY_DISABLE
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
+                            modifier = Modifier.testTag("settings_app_lock_toggle"),
+                        )
+                    }
+                    if (securityState.appLockEnabled && canUseDeviceBiometric(context)) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SettingsInlineToggle(
+                            label = "Biometric Unlock",
+                            description = "Use fingerprint or face unlock on lock screen",
+                            checked = securityState.appLockBiometricEnabled,
+                            onCheckedChange = { viewModel.setBiometricUnlockEnabled(it) },
+                            testTag = "settings_app_lock_biometric_toggle",
+                        )
+                    }
+                }
+            }
+        }
+
         // Section 2: APPEARANCE
         item {
             SettingsSectionHeader(title = "Appearance")
@@ -339,6 +616,61 @@ fun SettingsScreen(
                             modifier = Modifier.size(16.dp),
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_home_layout_card"),
+                onClick = onOpenHomeLayoutCustomize,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ViewCarousel,
+                                contentDescription = "Customize Home Layout",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Customize Home Layout",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                            val visibleCount = (homeLayout.sectionOrder.size - homeLayout.hiddenSections.size).coerceAtLeast(0)
+                            Text(
+                                text = "Poster size ${homeLayout.posterSize.label} • $visibleCount visible sections",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                        contentDescription = null,
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }
@@ -615,6 +947,48 @@ fun SettingsScreen(
         item {
             SettingsSectionHeader(title = "Saved Library & History")
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Followed TV Series
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = palette.accentBright)
+                        Text(
+                            text = "Followed Series (${followedSeries.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    if (followedSeries.isEmpty()) {
+                        EmptyStateView("Not Following Any Series", "Tap Follow on a TV series page for new episode alerts.", Icons.Default.NotificationsActive)
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(followedSeries, key = { it.seriesKey }) { rec ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    PosterCard(
+                                        title = rec.title,
+                                        posterUrl = rec.posterUrl,
+                                        rating = 0.0,
+                                        badgeLabel = if (rec.lastKnownEpisode > 0) "S${rec.lastKnownSeason}E${rec.lastKnownEpisode}" else "FOLLOW",
+                                        onClick = { openEntry("tv", rec.firestoreId.ifBlank { "tmdb_tv_${rec.tmdbId}" }, rec.title, rec.posterUrl, 0.0) },
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.unfollowSeries(rec) },
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text("Unfollow", color = palette.roseError)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Favorites
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -623,17 +997,17 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Favorite, contentDescription = null, tint = palette.accentBright)
                         Text(
-                            text = "Favorites (${favorites.size})",
+                            text = "Favorites (${safeFavorites.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
                         )
                     }
-                    if (favorites.isEmpty()) {
+                    if (safeFavorites.isEmpty()) {
                         EmptyStateView("No Favorites Yet", "Tap Favorite on any movie or TV series.", Icons.Default.Favorite)
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(favorites, key = { it.id }) { fav ->
+                            items(safeFavorites, key = { it.id }) { fav ->
                                 PosterCard(
                                     title = fav.title,
                                     posterUrl = fav.posterUrl,
@@ -654,17 +1028,17 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Bookmark, contentDescription = null, tint = palette.goldStar)
                         Text(
-                            text = "Watchlist (${watchlist.size})",
+                            text = "Watchlist (${safeWatchlist.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
                         )
                     }
-                    if (watchlist.isEmpty()) {
+                    if (safeWatchlist.isEmpty()) {
                         EmptyStateView("Watchlist Empty", "Save movies and shows to watch later.", Icons.Default.Bookmark)
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(watchlist, key = { it.id }) { item ->
+                            items(safeWatchlist, key = { it.id }) { item ->
                                 PosterCard(
                                     title = item.title,
                                     posterUrl = item.posterUrl,
@@ -685,17 +1059,17 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.History, contentDescription = null, tint = palette.textSecondary)
                         Text(
-                            text = "Recently Viewed (${recentlyViewed.size})",
+                            text = "Recently Viewed (${safeHistory.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
                         )
                     }
-                    if (recentlyViewed.isEmpty()) {
+                    if (safeHistory.isEmpty()) {
                         EmptyStateView("No History Yet", "Titles you inspect will appear here.", Icons.Default.History)
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(recentlyViewed, key = { it.id }) { entry ->
+                            items(safeHistory, key = { it.id }) { entry ->
                                 PosterCard(
                                     title = entry.title,
                                     posterUrl = entry.posterUrl,
@@ -1223,6 +1597,149 @@ fun SettingsScreen(
         item {
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    when (activePinDialog) {
+        SettingsPinDialogKind.KIDS_CREATE_AND_ENABLE -> {
+            PinSetupVerifyDialog(
+                title = "Create Kids Profile PIN",
+                subtitle = "Set a 4-digit PIN required to exit Kids Profile",
+                mode = PinDialogMode.CREATE,
+                onConfirmCreate = { pin -> viewModel.enableKidsProfile(pin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.KIDS_VERIFY_EXIT -> {
+            PinSetupVerifyDialog(
+                title = "Exit Kids Profile",
+                subtitle = "Enter your 4-digit Kids Profile PIN",
+                mode = PinDialogMode.VERIFY,
+                attemptState = securityState.kidsPinAttempts,
+                showRecoveryResetHint = true,
+                onEmergencyReset = { viewModel.emergencyResetLocksSafely() },
+                onConfirmVerify = { pin -> viewModel.exitKidsProfileWithPin(pin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.KIDS_CHANGE_PIN -> {
+            PinSetupVerifyDialog(
+                title = "Change Kids PIN",
+                subtitle = "Enter current 4-digit Kids PIN",
+                mode = PinDialogMode.CHANGE,
+                attemptState = securityState.kidsPinAttempts,
+                onConfirmChange = { oldPin, newPin -> viewModel.changeKidsPin(oldPin, newPin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.KIDS_REMOVE_PIN -> {
+            PinSetupVerifyDialog(
+                title = "Remove Kids PIN",
+                subtitle = "Verify current 4-digit Kids PIN to remove",
+                mode = PinDialogMode.VERIFY,
+                attemptState = securityState.kidsPinAttempts,
+                onConfirmVerify = { pin -> viewModel.removeKidsPin(pin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.ADULT_CREATE_PIN -> {
+            PinSetupVerifyDialog(
+                title = "Set 18+ Restriction PIN",
+                subtitle = "Enter a 4-digit PIN to protect 18+ content mode",
+                mode = PinDialogMode.CREATE,
+                onConfirmCreate = { pin -> viewModel.setupAdultRestrictionPin(pin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.ADULT_VERIFY_TOGGLE_OFF -> {
+            PinSetupVerifyDialog(
+                title = "Show 18+ Titles",
+                subtitle = "Enter 4-digit 18+ restriction PIN",
+                mode = PinDialogMode.VERIFY,
+                attemptState = securityState.adultPinAttempts,
+                showRecoveryResetHint = true,
+                onEmergencyReset = { viewModel.emergencyResetLocksSafely() },
+                onConfirmVerify = { pin -> viewModel.setAdultRestrictionWithPin(pin, false) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.ADULT_VERIFY_TOGGLE_ON -> {
+            PinSetupVerifyDialog(
+                title = "Enable 18+ Restriction",
+                subtitle = "Enter 4-digit 18+ restriction PIN",
+                mode = PinDialogMode.VERIFY,
+                attemptState = securityState.adultPinAttempts,
+                onConfirmVerify = { pin -> viewModel.setAdultRestrictionWithPin(pin, true) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.APP_LOCK_CREATE -> {
+            PinSetupVerifyDialog(
+                title = "Enable App Lock",
+                subtitle = "Choose a 4-digit App Lock PIN",
+                mode = PinDialogMode.CREATE,
+                onConfirmCreate = { pin ->
+                    val res = viewModel.setupAppLock(pin)
+                    res.fold(
+                        onSuccess = { recoveryCode ->
+                            appLockRecoveryCodeReveal = recoveryCode
+                            PinActionResult.Success
+                        },
+                        onFailure = { err ->
+                            PinActionResult.Failed(err.message ?: "Unable to set App Lock PIN.")
+                        },
+                    )
+                },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.APP_LOCK_VERIFY_DISABLE -> {
+            PinSetupVerifyDialog(
+                title = "Disable App Lock",
+                subtitle = "Enter your 4-digit App Lock PIN",
+                mode = PinDialogMode.VERIFY,
+                attemptState = securityState.appLockAttempts,
+                showRecoveryResetHint = true,
+                onEmergencyReset = { viewModel.emergencyResetLocksSafely() },
+                onConfirmVerify = { pin -> viewModel.disableAppLockWithPin(pin) },
+                onDismiss = { activePinDialog = SettingsPinDialogKind.NONE },
+            )
+        }
+        SettingsPinDialogKind.NONE -> Unit
+    }
+
+    appLockRecoveryCodeReveal?.let { recoveryCode ->
+        AlertDialog(
+            onDismissRequest = { appLockRecoveryCodeReveal = null },
+            containerColor = Color(0xFF171216),
+            title = { Text("Save Recovery Code", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Keep this 8-character recovery code safe in case you forget your App Lock PIN:",
+                        color = palette.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = recoveryCode,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                        color = palette.accentBright,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(recoveryCode))
+                        viewModel.showMessage("Recovery code copied")
+                        appLockRecoveryCodeReveal = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                ) {
+                    Text("Copy & Done")
+                }
+            },
+        )
     }
 }
 

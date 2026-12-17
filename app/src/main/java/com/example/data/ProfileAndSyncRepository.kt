@@ -1,0 +1,716 @@
+package com.example.data
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.cinetra.shared.model.CinetraFanProfile
+import com.cinetra.shared.model.FanDeviceInfo
+import com.cinetra.shared.model.FollowedSeriesRecord
+import com.cinetra.shared.model.PosterSizePreference
+import com.cinetra.shared.model.RecentlyViewedEntry
+import com.cinetra.shared.model.SyncLibraryPayload
+import com.cinetra.shared.model.UserMediaEntry
+import com.example.notifications.FollowedSeriesStore
+import com.example.security.PinSecurityHelper
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import java.security.SecureRandom
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.fanProfileDataStore by preferencesDataStore(name = "cinetra_fan_profile")
+
+data class NonSecuritySyncSettings(
+    val themeModeName: String = "DARK",
+    val posterSizeName: String = PosterSizePreference.MEDIUM.name,
+    val hiddenSections: Set<String> = emptySet(),
+    val sectionOrder: List<String> = emptyList(),
+    val updatedAtMs: Long = 0L,
+)
+
+data class LocalFanProfileState(
+    val profileId: String = "",
+    val displayName: String = "Cinetra Fan",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val devices: List<FanDeviceInfo> = emptyList(),
+    val firstRevealPendingPin: String? = null,
+    val firstModalAcknowledged: Boolean = false,
+    val googleUid: String? = null,
+    val googleEmail: String? = null,
+    val googleDisplayName: String? = null,
+    val lastSyncedMs: Long = 0L,
+    val syncStatusMessage: String = "",
+)
+
+/**
+ * Pure codecs, profile ID generator (`CT-XXXXXX`), and union/newest-wins cloud merge logic.
+ * Strictly excludes ALL security PIN hashes from cloud library payloads.
+ */
+object CinetraProfileCodec {
+    private val ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    private val random = SecureRandom()
+
+    fun generateProfileId(): String = buildString(9) {
+        append("CT-")
+        repeat(6) {
+            append(ID_ALPHABET[random.nextInt(ID_ALPHABET.length)])
+        }
+    }
+
+    fun isValidProfileId(profileId: String): Boolean =
+        Regex("^CT-[A-Z0-9]{6}$").matches(profileId.trim().uppercase())
+
+    fun mergeWatchlist(
+        local: List<UserMediaEntry>,
+        remote: List<UserMediaEntry>,
+    ): List<UserMediaEntry> {
+        val byKey = linkedMapOf<String, UserMediaEntry>()
+        (local + remote).forEach { entry ->
+            val key = "${entry.mediaType}:${entry.targetId}"
+            val existing = byKey[key]
+            val existingTs = existing?.updatedAt?.seconds ?: 0L
+            val incomingTs = entry.updatedAt?.seconds ?: 0L
+            if (existing == null || incomingTs >= existingTs) {
+                byKey[key] = entry
+            }
+        }
+        return byKey.values
+            .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            .take(500)
+    }
+
+    fun mergeHistory(
+        local: List<RecentlyViewedEntry>,
+        remote: List<RecentlyViewedEntry>,
+    ): List<RecentlyViewedEntry> {
+        val byKey = linkedMapOf<String, RecentlyViewedEntry>()
+        (local + remote).forEach { entry ->
+            val key = "${entry.mediaType}:${entry.targetId}"
+            val existing = byKey[key]
+            val existingTs = existing?.viewedAt?.seconds ?: 0L
+            val incomingTs = entry.viewedAt?.seconds ?: 0L
+            if (existing == null || incomingTs >= existingTs) {
+                byKey[key] = entry
+            }
+        }
+        return byKey.values
+            .sortedByDescending { it.viewedAt?.seconds ?: 0L }
+            .take(100)
+    }
+
+    fun mergeFollowedSeries(
+        local: List<FollowedSeriesRecord>,
+        remote: List<FollowedSeriesRecord>,
+    ): List<FollowedSeriesRecord> {
+        val byKey = linkedMapOf<String, FollowedSeriesRecord>()
+        (local + remote).forEach { rec ->
+            val key = if (rec.tmdbId > 0L) "tv_${rec.tmdbId}" else rec.seriesKey
+            val existing = byKey[key]
+            if (existing == null || rec.lastCheckedMs >= existing.lastCheckedMs) {
+                byKey[key] = rec
+            }
+        }
+        return byKey.values.sortedByDescending { it.followedAtMs }.take(200)
+    }
+
+    fun mergeNonSecuritySettings(
+        local: NonSecuritySyncSettings,
+        remote: NonSecuritySyncSettings,
+    ): NonSecuritySyncSettings =
+        if (remote.updatedAtMs > local.updatedAtMs) remote else local
+
+    fun encodeWatchlistJson(items: List<UserMediaEntry>): String {
+        val arr = JSONArray()
+        items.take(500).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("mediaType", item.mediaType)
+                    put("targetId", item.targetId)
+                    put("title", item.title)
+                    put("posterUrl", item.posterUrl)
+                    put("rating", item.rating)
+                    put("updatedSec", item.updatedAt?.seconds ?: 0L)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeWatchlistJson(json: String?): List<UserMediaEntry> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val targetId = obj.optString("targetId")
+                    if (targetId.isBlank()) continue
+                    val sec = obj.optLong("updatedSec", 0L)
+                    val ts = if (sec > 0L) Timestamp(sec, 0) else null
+                    add(
+                        UserMediaEntry(
+                            id = obj.optString("id", targetId),
+                            userId = "sync",
+                            mediaType = obj.optString("mediaType", "movie"),
+                            targetId = targetId,
+                            title = obj.optString("title", "Untitled"),
+                            posterUrl = obj.optString("posterUrl", ""),
+                            rating = obj.optDouble("rating", 0.0),
+                            createdAt = ts,
+                            updatedAt = ts,
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeHistoryJson(items: List<RecentlyViewedEntry>): String {
+        val arr = JSONArray()
+        items.take(100).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("mediaType", item.mediaType)
+                    put("targetId", item.targetId)
+                    put("title", item.title)
+                    put("posterUrl", item.posterUrl)
+                    put("rating", item.rating)
+                    put("viewedSec", item.viewedAt?.seconds ?: 0L)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeHistoryJson(json: String?): List<RecentlyViewedEntry> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val targetId = obj.optString("targetId")
+                    if (targetId.isBlank()) continue
+                    val sec = obj.optLong("viewedSec", 0L)
+                    add(
+                        RecentlyViewedEntry(
+                            id = obj.optString("id", targetId),
+                            userId = "sync",
+                            mediaType = obj.optString("mediaType", "movie"),
+                            targetId = targetId,
+                            title = obj.optString("title", "Untitled"),
+                            posterUrl = obj.optString("posterUrl", ""),
+                            rating = obj.optDouble("rating", 0.0),
+                            viewedAt = if (sec > 0L) Timestamp(sec, 0) else null,
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeSyncSettingsJson(settings: NonSecuritySyncSettings): String {
+        return JSONObject().apply {
+            put("themeModeName", settings.themeModeName)
+            put("posterSizeName", settings.posterSizeName)
+            put("hiddenSections", JSONArray(settings.hiddenSections.toList()))
+            put("sectionOrder", JSONArray(settings.sectionOrder))
+            put("updatedAtMs", settings.updatedAtMs)
+        }.toString()
+    }
+
+    fun decodeSyncSettingsJson(json: String?): NonSecuritySyncSettings {
+        if (json.isNullOrBlank()) return NonSecuritySyncSettings()
+        return runCatching {
+            val obj = JSONObject(json)
+            val hiddenArr = obj.optJSONArray("hiddenSections")
+            val hidden = buildSet {
+                if (hiddenArr != null) {
+                    for (i in 0 until hiddenArr.length()) {
+                        hiddenArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }
+            val orderArr = obj.optJSONArray("sectionOrder")
+            val order = buildList {
+                if (orderArr != null) {
+                    for (i in 0 until orderArr.length()) {
+                        orderArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }
+            NonSecuritySyncSettings(
+                themeModeName = obj.optString("themeModeName", "DARK"),
+                posterSizeName = obj.optString("posterSizeName", PosterSizePreference.MEDIUM.name),
+                hiddenSections = hidden,
+                sectionOrder = order,
+                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+            )
+        }.getOrDefault(NonSecuritySyncSettings())
+    }
+}
+
+class ProfileAndSyncRepository(
+    private val context: Context,
+    private val firestore: FirebaseFirestore,
+) {
+    private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
+
+    val profileStateFlow: Flow<LocalFanProfileState> = context.fanProfileDataStore.data.map { prefs ->
+        val user = runCatching { auth.currentUser }.getOrNull()
+        LocalFanProfileState(
+            profileId = prefs[KEY_PROFILE_ID].orEmpty(),
+            displayName = prefs[KEY_DISPLAY_NAME] ?: "Cinetra Fan",
+            deviceId = prefs[KEY_DEVICE_ID].orEmpty(),
+            deviceName = prefs[KEY_DEVICE_NAME] ?: defaultDeviceLabel(),
+            devices = decodeDevices(prefs[KEY_DEVICES_JSON]),
+            firstRevealPendingPin = prefs[KEY_PENDING_REVEAL_PIN]?.takeIf { it.isNotBlank() },
+            firstModalAcknowledged = prefs[KEY_FIRST_MODAL_ACK] ?: false,
+            googleUid = user?.uid ?: prefs[KEY_GOOGLE_UID]?.takeIf { it.isNotBlank() },
+            googleEmail = user?.email ?: prefs[KEY_GOOGLE_EMAIL]?.takeIf { it.isNotBlank() },
+            googleDisplayName = user?.displayName ?: prefs[KEY_GOOGLE_NAME]?.takeIf { it.isNotBlank() },
+            lastSyncedMs = prefs[KEY_LAST_SYNCED_MS] ?: 0L,
+        )
+    }
+
+    suspend fun ensureAutoCreatedProfile(
+        watchlistCount: Int = 0,
+        historyCount: Int = 0,
+        followedCount: Int = 0,
+    ): LocalFanProfileState {
+        val currentPrefs = context.fanProfileDataStore.data.first()
+        val existingId = currentPrefs[KEY_PROFILE_ID].orEmpty()
+        val deviceId = currentPrefs[KEY_DEVICE_ID].orEmpty().ifBlank { UUID.randomUUID().toString().take(12) }
+        val deviceName = defaultDeviceLabel()
+        val currentDevice = FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = System.currentTimeMillis())
+
+        if (CinetraProfileCodec.isValidProfileId(existingId)) {
+            if (currentPrefs[KEY_DEVICE_ID].isNullOrBlank()) {
+                context.fanProfileDataStore.edit { p ->
+                    p[KEY_DEVICE_ID] = deviceId
+                    p[KEY_DEVICE_NAME] = deviceName
+                    p[KEY_DEVICES_JSON] = encodeDevices(listOf(currentDevice))
+                }
+            }
+            return profileStateFlow.first()
+        }
+
+        val generatedId = CinetraProfileCodec.generateProfileId()
+        val plainPin = PinSecurityHelper.generateSixDigitPin()
+        val salt = PinSecurityHelper.generateSaltHex()
+        val hash = PinSecurityHelper.hashPin(plainPin, salt)
+
+        context.fanProfileDataStore.edit { prefs ->
+            prefs[KEY_PROFILE_ID] = generatedId
+            prefs[KEY_DISPLAY_NAME] = "Cinetra Fan"
+            prefs[KEY_PROFILE_PIN_SALT] = salt
+            prefs[KEY_PROFILE_PIN_HASH] = hash
+            prefs[KEY_DEVICE_ID] = deviceId
+            prefs[KEY_DEVICE_NAME] = deviceName
+            prefs[KEY_DEVICES_JSON] = encodeDevices(listOf(currentDevice))
+            prefs[KEY_PENDING_REVEAL_PIN] = plainPin
+            prefs[KEY_FIRST_MODAL_ACK] = false
+        }
+
+        runCatching {
+            val payload = hashMapOf<String, Any?>(
+                "profileId" to generatedId,
+                "displayName" to "Cinetra Fan",
+                "pinHash" to hash,
+                "pinSalt" to salt,
+                "devices" to listOf(
+                    mapOf("deviceId" to deviceId, "deviceName" to deviceName, "lastActiveMs" to currentDevice.lastActiveMs)
+                ),
+                "watchlistCount" to watchlistCount,
+                "historyCount" to historyCount,
+                "followedCount" to followedCount,
+                "reviewsCount" to 0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            auth.currentUser?.uid?.let { payload["authUid"] = it }
+            firestore.collection("profiles").document(generatedId).set(payload).await()
+        }.onFailure { err ->
+            Log.w(TAG, "Deferred Firestore profile creation: ${err.message}")
+        }
+
+        return profileStateFlow.first()
+    }
+
+    suspend fun acknowledgeFirstFanCardReveal() {
+        context.fanProfileDataStore.edit { prefs ->
+            prefs.remove(KEY_PENDING_REVEAL_PIN)
+            prefs[KEY_FIRST_MODAL_ACK] = true
+        }
+    }
+
+    suspend fun regenerateProfilePin(): Result<String> = runCatching {
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        require(CinetraProfileCodec.isValidProfileId(profileId)) { "No active profile." }
+
+        val newPin = PinSecurityHelper.generateSixDigitPin()
+        val salt = PinSecurityHelper.generateSaltHex()
+        val hash = PinSecurityHelper.hashPin(newPin, salt)
+
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_PROFILE_PIN_SALT] = salt
+            p[KEY_PROFILE_PIN_HASH] = hash
+        }
+
+        runCatching {
+            firestore.collection("profiles").document(profileId)
+                .update(
+                    mapOf(
+                        "pinHash" to hash,
+                        "pinSalt" to salt,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+        }
+        newPin
+    }
+
+    suspend fun changeProfilePin(currentPin: String, newPin: String): Result<Unit> = runCatching {
+        require(PinSecurityHelper.isValidSixDigitPin(newPin)) { "New PIN must be 6 digits." }
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        val currentHash = prefs[KEY_PROFILE_PIN_HASH].orEmpty()
+        val currentSalt = prefs[KEY_PROFILE_PIN_SALT].orEmpty()
+        require(PinSecurityHelper.verifyPin(currentPin, currentHash, currentSalt)) { "Current PIN is incorrect." }
+
+        val nextSalt = PinSecurityHelper.generateSaltHex()
+        val nextHash = PinSecurityHelper.hashPin(newPin, nextSalt)
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_PROFILE_PIN_SALT] = nextSalt
+            p[KEY_PROFILE_PIN_HASH] = nextHash
+        }
+        runCatching {
+            firestore.collection("profiles").document(profileId)
+                .update(
+                    mapOf(
+                        "pinHash" to nextHash,
+                        "pinSalt" to nextSalt,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+        }
+        Unit
+    }
+
+    suspend fun updateDisplayName(newName: String): Result<Unit> = runCatching {
+        val cleaned = newName.trim().take(40)
+        require(cleaned.length >= 2) { "Display name must be at least 2 characters." }
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_DISPLAY_NAME] = cleaned
+        }
+        if (CinetraProfileCodec.isValidProfileId(profileId)) {
+            runCatching {
+                firestore.collection("profiles").document(profileId)
+                    .update(mapOf("displayName" to cleaned, "updatedAt" to FieldValue.serverTimestamp()))
+                    .await()
+            }
+        }
+        Unit
+    }
+
+    suspend fun restoreProfileByIdAndPin(rawId: String, pin: String): Result<LocalFanProfileState> = runCatching {
+        val normalizedId = rawId.trim().uppercase()
+        require(CinetraProfileCodec.isValidProfileId(normalizedId)) { "Enter a valid ID like CT-123ABC." }
+        require(PinSecurityHelper.isValidSixDigitPin(pin)) { "Enter your 6-digit Fan Card PIN." }
+
+        val snap = firestore.collection("profiles").document(normalizedId).get().await()
+        require(snap.exists()) { "Profile $normalizedId was not found." }
+
+        val remote = snap.toObject(CinetraFanProfile::class.java)
+            ?: throw IllegalStateException("Profile data unavailable.")
+        require(PinSecurityHelper.verifyPin(pin, remote.pinHash, remote.pinSalt)) {
+            "Incorrect 6-digit PIN for $normalizedId."
+        }
+
+        val currentPrefs = context.fanProfileDataStore.data.first()
+        val deviceId = currentPrefs[KEY_DEVICE_ID].orEmpty().ifBlank { UUID.randomUUID().toString().take(12) }
+        val deviceName = defaultDeviceLabel()
+        val nowMs = System.currentTimeMillis()
+        val updatedDevices = (remote.devices.filterNot { it.deviceId == deviceId } +
+            FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = nowMs)).take(10)
+
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_PROFILE_ID] = normalizedId
+            p[KEY_DISPLAY_NAME] = remote.displayName.ifBlank { "Cinetra Fan" }
+            p[KEY_PROFILE_PIN_SALT] = remote.pinSalt
+            p[KEY_PROFILE_PIN_HASH] = remote.pinHash
+            p[KEY_DEVICE_ID] = deviceId
+            p[KEY_DEVICE_NAME] = deviceName
+            p[KEY_DEVICES_JSON] = encodeDevices(updatedDevices)
+            p.remove(KEY_PENDING_REVEAL_PIN)
+            p[KEY_FIRST_MODAL_ACK] = true
+        }
+
+        runCatching {
+            firestore.collection("profiles").document(normalizedId)
+                .update(
+                    mapOf(
+                        "devices" to updatedDevices.map {
+                            mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+                        },
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+        }
+        profileStateFlow.first()
+    }
+
+    suspend fun removeDevice(targetDeviceId: String): Result<Unit> = runCatching {
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        val remaining = decodeDevices(prefs[KEY_DEVICES_JSON]).filterNot { it.deviceId == targetDeviceId }
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_DEVICES_JSON] = encodeDevices(remaining)
+        }
+        if (CinetraProfileCodec.isValidProfileId(profileId)) {
+            runCatching {
+                firestore.collection("profiles").document(profileId)
+                    .update(
+                        mapOf(
+                            "devices" to remaining.map {
+                                mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+                            },
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+            }
+        }
+        Unit
+    }
+
+    suspend fun refreshRemoteDevices(): Result<Unit> = runCatching {
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        if (!CinetraProfileCodec.isValidProfileId(profileId)) return@runCatching
+        val snap = firestore.collection("profiles").document(profileId).get().await()
+        val remote = snap.toObject(CinetraFanProfile::class.java) ?: return@runCatching
+        if (remote.devices.isNotEmpty()) {
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_DEVICES_JSON] = encodeDevices(remote.devices)
+            }
+        }
+    }
+
+    suspend fun updateRemoteSummaryCounts(
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+    ) {
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        if (!CinetraProfileCodec.isValidProfileId(profileId)) return
+        runCatching {
+            firestore.collection("profiles").document(profileId)
+                .update(
+                    mapOf(
+                        "watchlistCount" to watchlistCount,
+                        "historyCount" to historyCount,
+                        "followedCount" to followedCount,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+        }
+    }
+
+    /**
+     * Sign in with Google via Jetpack Credential Manager (`GetSignInWithGoogleOption`).
+     * Anonymous sign-in is strictly forbidden.
+     */
+    suspend fun signInWithGoogle(activityContext: Context, webClientId: String): Result<String> {
+        val activity = activityContext.findActivity()
+            ?: return Result.failure(IllegalStateException("Activity context required for Google Sign-In."))
+        return try {
+            val credentialManager = CredentialManager.create(activity)
+            val option = GetSignInWithGoogleOption.Builder(webClientId).build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .build()
+            val result = credentialManager.getCredential(request = request, context = activity)
+            val customCred = result.credential as? CustomCredential
+                ?: return Result.failure(IllegalStateException("Unsupported credential type returned."))
+            if (customCred.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                return Result.failure(IllegalStateException("Invalid Google ID credential."))
+            }
+            val googleCred = GoogleIdTokenCredential.createFrom(customCred.data)
+            val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+            val authResult = auth.signInWithCredential(firebaseCred).await()
+            val user = authResult.user
+                ?: return Result.failure(IllegalStateException("Google Sign-In did not return a user."))
+
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_GOOGLE_UID] = user.uid
+                p[KEY_GOOGLE_EMAIL] = user.email.orEmpty()
+                p[KEY_GOOGLE_NAME] = user.displayName.orEmpty()
+            }
+            Result.success(user.email ?: user.displayName ?: "Signed in")
+        } catch (e: GetCredentialCancellationException) {
+            Result.failure(IllegalStateException("Sign-in canceled."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun signOutGoogle(activityContext: Context) {
+        withContext(NonCancellable) {
+            runCatching { auth.signOut() }
+            runCatching {
+                CredentialManager.create(activityContext).clearCredentialState(ClearCredentialStateRequest())
+            }
+            context.fanProfileDataStore.edit { p ->
+                p.remove(KEY_GOOGLE_UID)
+                p.remove(KEY_GOOGLE_EMAIL)
+                p.remove(KEY_GOOGLE_NAME)
+            }
+        }
+    }
+
+    suspend fun syncLibraryWithCloud(
+        localWatchlist: List<UserMediaEntry>,
+        localHistory: List<RecentlyViewedEntry>,
+        localFollowed: List<FollowedSeriesRecord>,
+        localSettings: NonSecuritySyncSettings,
+    ): Result<Triple<List<UserMediaEntry>, Pair<List<RecentlyViewedEntry>, List<FollowedSeriesRecord>>, NonSecuritySyncSettings>> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in with Google to use Cinetra Cloud Sync."))
+
+        return runCatching {
+            val docRef = firestore.collection("users")
+                .document(user.uid)
+                .collection("sync")
+                .document("library")
+
+            val remoteSnap = docRef.get().await()
+            val remotePayload = if (remoteSnap.exists()) remoteSnap.toObject(SyncLibraryPayload::class.java) else null
+
+            val remoteWatchlist = CinetraProfileCodec.decodeWatchlistJson(remotePayload?.watchlistJson)
+            val remoteHistory = CinetraProfileCodec.decodeHistoryJson(remotePayload?.historyJson)
+            val remoteFollowed = FollowedSeriesStore.decode(remotePayload?.followedSeriesJson)
+            val remoteSettings = CinetraProfileCodec.decodeSyncSettingsJson(remotePayload?.settingsJson)
+
+            val mergedWatchlist = CinetraProfileCodec.mergeWatchlist(localWatchlist, remoteWatchlist)
+            val mergedHistory = CinetraProfileCodec.mergeHistory(localHistory, remoteHistory)
+            val mergedFollowed = CinetraProfileCodec.mergeFollowedSeries(localFollowed, remoteFollowed)
+            val mergedSettings = CinetraProfileCodec.mergeNonSecuritySettings(localSettings, remoteSettings)
+
+            val upload = hashMapOf<String, Any>(
+                "watchlistJson" to CinetraProfileCodec.encodeWatchlistJson(mergedWatchlist),
+                "historyJson" to CinetraProfileCodec.encodeHistoryJson(mergedHistory),
+                "followedSeriesJson" to FollowedSeriesStore.encode(mergedFollowed),
+                "settingsJson" to CinetraProfileCodec.encodeSyncSettingsJson(mergedSettings),
+                "deviceName" to defaultDeviceLabel(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(upload, SetOptions.merge()).await()
+
+            val nowMs = System.currentTimeMillis()
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_LAST_SYNCED_MS] = nowMs
+            }
+
+            Triple(mergedWatchlist, mergedHistory to mergedFollowed, mergedSettings)
+        }
+    }
+
+    private fun defaultDeviceLabel(): String {
+        val mfg = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        return listOf(mfg, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Android Device" }
+    }
+
+    private fun encodeDevices(list: List<FanDeviceInfo>): String {
+        val arr = JSONArray()
+        list.take(10).forEach { d ->
+            arr.put(
+                JSONObject().apply {
+                    put("deviceId", d.deviceId)
+                    put("deviceName", d.deviceName)
+                    put("lastActiveMs", d.lastActiveMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeDevices(json: String?): List<FanDeviceInfo> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("deviceId").trim()
+                    if (id.isBlank()) continue
+                    add(
+                        FanDeviceInfo(
+                            deviceId = id,
+                            deviceName = obj.optString("deviceName", "Android Device"),
+                            lastActiveMs = obj.optLong("lastActiveMs", 0L),
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private tailrec fun Context?.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+    private companion object {
+        const val TAG = "CinetraProfileSync"
+        val KEY_PROFILE_ID = stringPreferencesKey("fan_profile_id")
+        val KEY_DISPLAY_NAME = stringPreferencesKey("fan_display_name")
+        val KEY_PROFILE_PIN_SALT = stringPreferencesKey("fan_profile_pin_salt")
+        val KEY_PROFILE_PIN_HASH = stringPreferencesKey("fan_profile_pin_hash")
+        val KEY_DEVICE_ID = stringPreferencesKey("fan_device_id")
+        val KEY_DEVICE_NAME = stringPreferencesKey("fan_device_name")
+        val KEY_DEVICES_JSON = stringPreferencesKey("fan_devices_json")
+        val KEY_PENDING_REVEAL_PIN = stringPreferencesKey("fan_pending_reveal_pin")
+        val KEY_FIRST_MODAL_ACK = booleanPreferencesKey("fan_first_modal_ack")
+        val KEY_GOOGLE_UID = stringPreferencesKey("sync_google_uid")
+        val KEY_GOOGLE_EMAIL = stringPreferencesKey("sync_google_email")
+        val KEY_GOOGLE_NAME = stringPreferencesKey("sync_google_name")
+        val KEY_LAST_SYNCED_MS = longPreferencesKey("sync_last_synced_ms")
+    }
+}

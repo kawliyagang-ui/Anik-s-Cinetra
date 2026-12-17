@@ -96,7 +96,10 @@ import com.cinetra.shared.util.UiState
 import com.cinetra.shared.util.observeNetworkConnected
 import com.example.data.CinetraMainRepository
 import com.example.data.HomeCatalogCacheStore
+import com.example.data.HomeLayoutPreferencesStore
 import com.example.data.LocalLibraryStore
+import com.example.data.ProfileAndSyncRepository
+import com.example.data.ReviewsRepository
 import com.example.data.downloads.CinetraDatabase
 import com.example.data.downloads.CinetraDownloadManager
 import com.example.data.downloads.DownloadNotificationHelper
@@ -104,12 +107,15 @@ import com.example.data.downloads.DownloadedMediaEntity
 import com.example.data.downloads.DownloadsRepository
 import com.example.data.localmedia.LocalMediaRepository
 import com.example.data.localmedia.LocalVideoEntity
+import com.example.notifications.FollowedSeriesStore
+import com.example.notifications.FollowedSeriesWorkScheduler
 import com.example.notifications.LatestReleasesWorkScheduler
 import com.example.notifications.NotificationDeepLinkParser
 import com.example.notifications.NotificationDeepLinkTarget
 import com.example.notifications.ReleaseNotificationHelper
 import com.example.player.PlayerSettingsStore
 import com.example.player.UniversalPlaybackItem
+import com.example.security.SecurityPreferencesStore
 import com.example.update.AppInstaller
 import com.example.update.AppUpdateCheckErrorDialog
 import com.example.update.AppUpdateDialog
@@ -138,8 +144,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.screens.ActivePlayerRequest
+import com.example.ui.screens.AdminMultiServerEmbedPlayer
 import com.example.ui.screens.AppearanceAndThemeScreen
 import com.example.ui.screens.CatalogBrowseScreen
+import com.example.ui.screens.FirstOpenFanCardDialog
+import com.example.ui.screens.HomeLayoutCustomizeSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LegalDocType
 import com.example.ui.screens.LegalDocumentScreen
@@ -147,6 +156,7 @@ import com.example.ui.screens.LocalLibraryScreen
 import com.example.ui.screens.MovieDetailScreen
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.MyDownloadsScreen
+import com.example.ui.screens.New24HoursScreen
 import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
@@ -154,6 +164,7 @@ import com.example.ui.screens.SmartLinkAdGateScreen
 import com.example.ui.screens.StandaloneSearchScreen
 import com.example.ui.screens.TvSeriesDetailScreen
 import com.example.ui.screens.TvShowsScreen
+import com.example.ui.security.AppLockOverlay
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
@@ -320,6 +331,14 @@ private fun CinetraMainShell(
                     onNewReleaseAlertsSync = { enabled ->
                         LatestReleasesWorkScheduler.sync(app.applicationContext, enabled)
                     },
+                    securityStore = SecurityPreferencesStore(app.applicationContext),
+                    homeLayoutStore = HomeLayoutPreferencesStore(app.applicationContext),
+                    followedSeriesStore = FollowedSeriesStore(app.applicationContext),
+                    reviewsRepository = ReviewsRepository(db),
+                    profileAndSyncRepository = ProfileAndSyncRepository(app.applicationContext, db),
+                    onFollowedSeriesSync = { hasShows ->
+                        FollowedSeriesWorkScheduler.sync(app.applicationContext, hasShows)
+                    },
                 )
             }
         },
@@ -334,6 +353,10 @@ private fun CinetraMainShell(
     val resolverRequest by viewModel.activeResolverRequest.collectAsStateWithLifecycle()
     val playerSettings by viewModel.playerSettings.collectAsStateWithLifecycle()
     val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
+    val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+    val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val fanProfileState by viewModel.fanProfileState.collectAsStateWithLifecycle()
+    val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
     val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
@@ -349,6 +372,8 @@ private fun CinetraMainShell(
     var showDownloadsScreen by remember { mutableStateOf(false) }
     var showLocalLibrary by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
+    var showNew24HoursScreen by remember { mutableStateOf(false) }
+    var showHomeLayoutSheet by remember { mutableStateOf(false) }
     var showPlayerSettings by remember { mutableStateOf(false) }
     var showAppearanceSettings by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
@@ -367,6 +392,7 @@ private fun CinetraMainShell(
             activeBrowseDestination = null
             showLocalLibrary = false
             showSearchScreen = false
+            showNew24HoursScreen = false
             showPlayerSettings = false
             showAppearanceSettings = false
             showPrivacyPolicy = false
@@ -383,6 +409,7 @@ private fun CinetraMainShell(
         activeBrowseDestination = null
         showLocalLibrary = false
         showSearchScreen = false
+        showNew24HoursScreen = false
         showPlayerSettings = false
         showAppearanceSettings = false
         showPrivacyPolicy = false
@@ -427,8 +454,17 @@ private fun CinetraMainShell(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                needsInstallPermission = !AppInstaller.canInstallPackages(context)
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    needsInstallPermission = !AppInstaller.canInstallPackages(context)
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    viewModel.checkAppLockOnForeground()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    viewModel.recordAppBackgrounded()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -489,6 +525,7 @@ private fun CinetraMainShell(
     }
 
     LaunchedEffect(Unit) {
+        viewModel.ensureAutoFanProfile()
         val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
                 context,
@@ -568,6 +605,19 @@ private fun CinetraMainShell(
         }
     }
 
+    // Full-screen App Lock Overlay (takes priority over all screens)
+    if (isAppLocked) {
+        AppLockOverlay(
+            biometricEnabled = securityState.appLockBiometricEnabled,
+            attemptState = securityState.appLockAttempts,
+            onVerifyPin = viewModel::unlockAppWithPin,
+            onBiometricSuccess = viewModel::unlockAppWithBiometric,
+            onRecoverWithCode = viewModel::recoverAppLockWithCode,
+            onEmergencyReset = viewModel::emergencyResetLocksSafely,
+        )
+        return
+    }
+
     // Full-screen Smart Link Ad Gate (blocks underlying screens until 10s countdown & Continue)
     val adGateReq = activeAdGate
     if (adGateReq != null) {
@@ -604,38 +654,64 @@ private fun CinetraMainShell(
             onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
             onResetSubtitleStyle = viewModel::resetSubtitleStyle,
             onSavePerFileSubtitleDelay = viewModel::savePerFileSubtitleDelay,
+            onUpdateDefaultScaleMode = viewModel::updateDefaultScaleMode,
+            onUpdateDataSaver = viewModel::updateDataSaverEnabled,
+            onSwitchToEmbedServer = { srv ->
+                val current = activeUniversalPlayer
+                activeUniversalPlayer = null
+                if (current != null) {
+                    val idx = current.serverOptions.indexOfFirst { it.url == srv.url }.coerceAtLeast(0)
+                    activePlayer = ActivePlayerRequest(
+                        title = current.title,
+                        subtitle = srv.label,
+                        embedUrl = srv.url,
+                        serverOptions = current.serverOptions,
+                        activeServerIndex = idx,
+                    )
+                }
+            },
             onExit = { activeUniversalPlayer = null },
         )
         return
     }
 
-    // Dedicated Full-Screen VidRift Online Streaming Screen
+    // Dedicated Full-Screen Embed Streaming Screen (Admin multi-server or VidRift)
     val playerReq = activePlayer
     if (playerReq != null) {
-        VidRiftPlayerScreen(
-            title = playerReq.title,
-            subtitle = playerReq.subtitle,
-            embedUrl = playerReq.embedUrl,
-            episodes = playerReq.episodes,
-            currentEpisodeId = playerReq.currentEpisodeId,
-            onSelectEpisode = { nextEp: Episode ->
-                val epAnilist = nextEp.anilistId ?: playerReq.seriesAnilistId
-                val nextUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
-                    tmdbId = playerReq.seriesTmdbId,
-                    seasonNumber = nextEp.seasonNumber,
-                    episodeNumber = nextEp.episodeNumber,
-                    anilistId = epAnilist,
-                )
-                if (nextUrl != null) {
-                    activePlayer = playerReq.copy(
-                        subtitle = "S${nextEp.seasonNumber} • E${nextEp.episodeNumber}: ${nextEp.title}",
-                        embedUrl = nextUrl,
-                        currentEpisodeId = nextEp.id,
+        if (playerReq.serverOptions.size > 1) {
+            AdminMultiServerEmbedPlayer(
+                title = playerReq.title,
+                subtitle = playerReq.subtitle,
+                servers = playerReq.serverOptions,
+                initialIndex = playerReq.activeServerIndex,
+                onExit = { activePlayer = null },
+            )
+        } else {
+            VidRiftPlayerScreen(
+                title = playerReq.title,
+                subtitle = playerReq.subtitle,
+                embedUrl = playerReq.embedUrl,
+                episodes = playerReq.episodes,
+                currentEpisodeId = playerReq.currentEpisodeId,
+                onSelectEpisode = { nextEp: Episode ->
+                    val epAnilist = nextEp.anilistId ?: playerReq.seriesAnilistId
+                    val nextUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
+                        tmdbId = playerReq.seriesTmdbId,
+                        seasonNumber = nextEp.seasonNumber,
+                        episodeNumber = nextEp.episodeNumber,
+                        anilistId = epAnilist,
                     )
-                }
-            },
-            onExit = { activePlayer = null },
-        )
+                    if (nextUrl != null) {
+                        activePlayer = playerReq.copy(
+                            subtitle = "S${nextEp.seasonNumber} • E${nextEp.episodeNumber}: ${nextEp.title}",
+                            embedUrl = nextUrl,
+                            currentEpisodeId = nextEp.id,
+                        )
+                    }
+                },
+                onExit = { activePlayer = null },
+            )
+        }
         return
     }
 
@@ -644,6 +720,7 @@ private fun CinetraMainShell(
         selectedTv != null ||
         showDownloadsScreen ||
         showLocalLibrary ||
+        showNew24HoursScreen ||
         showPlayerSettings ||
         showAppearanceSettings ||
         showPrivacyPolicy ||
@@ -724,6 +801,7 @@ private fun CinetraMainShell(
                                                 showLocalLibrary = false
                                                 showDownloadsScreen = false
                                                 showSearchScreen = false
+                                                showNew24HoursScreen = false
                                                 activeBrowseDestination = null
                                                 showPrivacyPolicy = false
                                                 showTermsAndConditions = false
@@ -811,6 +889,7 @@ private fun CinetraMainShell(
                         onPlayLocalVideo = launchLocalVideoPlayer,
                         onOpenPlayerSettings = { showPlayerSettings = true },
                         onBack = { showLocalLibrary = false },
+                        onOpenZipPlayback = { zipItem -> activeUniversalPlayer = zipItem },
                     )
                 }
 
@@ -820,6 +899,16 @@ private fun CinetraMainShell(
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { showDownloadsScreen = false },
                         onRequireAdGate = runWithAdGate,
+                        onOpenZipPlayback = { zipItem -> activeUniversalPlayer = zipItem },
+                    )
+                }
+
+                showNew24HoursScreen -> {
+                    New24HoursScreen(
+                        viewModel = viewModel,
+                        onOpenMovie = openMovie,
+                        onOpenTv = openTv,
+                        onBack = { showNew24HoursScreen = false },
                     )
                 }
 
@@ -852,6 +941,8 @@ private fun CinetraMainShell(
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedMovie = null },
                         onRequireAdGate = runWithAdGate,
+                        onOpenUniversalPlayer = { item -> activeUniversalPlayer = item },
+                        onOpenMovie = openMovie,
                     )
                 }
 
@@ -863,6 +954,8 @@ private fun CinetraMainShell(
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedTv = null },
                         onRequireAdGate = runWithAdGate,
+                        onOpenUniversalPlayer = { item -> activeUniversalPlayer = item },
+                        onOpenTv = openTv,
                     )
                 }
 
@@ -935,6 +1028,8 @@ private fun CinetraMainShell(
                         },
                         onOpenSearchTab = { showSearchScreen = true },
                         onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
+                        onOpenNew24Hours = { showNew24HoursScreen = true },
+                        onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -952,6 +1047,7 @@ private fun CinetraMainShell(
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { currentTab = MainTab.HOME },
                         onRequireAdGate = runWithAdGate,
+                        onOpenZipPlayback = { zipItem -> activeUniversalPlayer = zipItem },
                     )
 
                     MainTab.SETTINGS -> SettingsScreen(
@@ -967,12 +1063,33 @@ private fun CinetraMainShell(
                         onOpenSecurity = { showSecurityPolicy = true },
                         onCheckForUpdates = { checkForAppUpdate(true) },
                         isCheckingForUpdates = isCheckingForUpdates,
+                        onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                     )
                 }
             }
         }
     }
 }
+
+    if (showHomeLayoutSheet) {
+        HomeLayoutCustomizeSheet(
+            layoutPrefs = homeLayout,
+            onMoveSection = viewModel::moveHomeSection,
+            onToggleSection = viewModel::setHomeSectionVisibility,
+            onSelectPosterSize = viewModel::setPosterSizePreference,
+            onResetDefault = viewModel::resetHomeLayoutToDefault,
+            onDismiss = { showHomeLayoutSheet = false },
+        )
+    }
+
+    val pendingFirstPin = fanProfileState.firstRevealPendingPin
+    if (pendingFirstPin != null && !isAppLocked && !showFirstLaunchDialog) {
+        FirstOpenFanCardDialog(
+            profileId = fanProfileState.profileId,
+            oneTimePin = pendingFirstPin,
+            onDismissSaved = viewModel::acknowledgeFirstFanCard,
+        )
+    }
 
     resolverRequest?.let { pending ->
         StreamRipResolverDialog(

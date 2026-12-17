@@ -534,6 +534,7 @@ fun PosterCard(
     width: Dp = 136.dp,
     year: String? = null,
     backdropUrl: String = "",
+    showAdultBadge: Boolean = false,
 ) {
     val palette = CinetraTheme.palette
     val cardBorderColor = if (palette.isDark) Color.White.copy(alpha = 0.24f) else palette.glassBorder
@@ -631,6 +632,22 @@ fun PosterCard(
                         .clip(RoundedCornerShape(6.dp))
                         .background(palette.accent)
                         .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+
+            if (showAdultBadge) {
+                Text(
+                    text = "18+",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xD9991B1B))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
@@ -41,7 +42,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +67,7 @@ import com.cinetra.shared.ui.StatusPill
 import com.example.data.downloads.DownloadStatus
 import com.example.data.downloads.DownloadedMediaEntity
 import com.example.player.PlaybackProgressPolicy
+import com.example.player.UniversalPlaybackItem
 import com.example.ui.player.formatDurationMs
 import com.example.viewmodel.MainViewModel
 import java.io.File
@@ -75,11 +79,13 @@ fun MyDownloadsScreen(
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
     onRequireAdGate: (() -> Unit) -> Unit = { it() },
+    onOpenZipPlayback: (UniversalPlaybackItem) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val palette = CinetraTheme.palette
     val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
     val seriesHistory by viewModel.seriesWatchHistory.collectAsStateWithLifecycle()
+    var showZipBrowser by remember { mutableStateOf(false) }
 
     val activeQueue = remember(allDownloads) {
         allDownloads.filter { it.status != DownloadStatus.COMPLETED }
@@ -136,7 +142,22 @@ fun MyDownloadsScreen(
                         )
                     }
                 }
-                StatusPill(label = "EXO + VLC", color = palette.accent)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GlassButton(
+                        onClick = { showZipBrowser = true },
+                        accentGlow = false,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(48.dp).testTag("downloads_browse_zip_button"),
+                    ) {
+                        Icon(Icons.Default.FolderZip, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ZIP", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                    StatusPill(label = "EXO + VLC", color = palette.accent)
+                }
             }
         }
 
@@ -281,6 +302,17 @@ fun MyDownloadsScreen(
                 }
             }
         }
+    }
+
+    if (showZipBrowser) {
+        ZipBrowserSheet(
+            viewModel = viewModel,
+            onLaunchPlayback = { item ->
+                showZipBrowser = false
+                onOpenZipPlayback(item)
+            },
+            onDismiss = { showZipBrowser = false },
+        )
     }
 }
 

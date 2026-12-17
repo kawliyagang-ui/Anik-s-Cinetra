@@ -58,6 +58,7 @@ data class Movie(
     val downloadEnabled: Boolean = true,
     val ottPlatform: String = "",
     val top10Rank: Int = 0,
+    val adult: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -83,6 +84,7 @@ data class TvSeries(
     val downloadEnabled: Boolean = true,
     val ottPlatform: String = "",
     val top10Rank: Int = 0,
+    val adult: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -212,6 +214,7 @@ data class AppSettings(
     val upcomingEnabled: Boolean = true,
     val sectionOrder: List<String> = listOf(
         "hero",
+        "last_24h",
         "categories",
         "latest",
         "popular_movies_series",
@@ -235,6 +238,7 @@ data class AppSettings(
     companion object {
         val CANONICAL_SECTION_ORDER: List<String> = listOf(
             "hero",
+            "last_24h",
             "categories",
             "latest",
             "popular_movies_series",
@@ -353,3 +357,107 @@ data class ContentStatusEntry(
     @ServerTimestamp val lastCheckedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class TitleReview(
+    @DocumentId val id: String = "",
+    val tmdbId: String = "",
+    val mediaType: String = "movie",
+    val authorKey: String = "",
+    val authUid: String? = null,
+    val displayName: String = "",
+    val rating: Int = 5,
+    val text: String = "",
+    val archived: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FanDeviceInfo(
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val lastActiveMs: Long = 0L,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CinetraFanProfile(
+    @DocumentId val id: String = "",
+    val profileId: String = "",
+    val displayName: String = "Cinetra Fan",
+    val pinHash: String = "",
+    val pinSalt: String = "",
+    val authUid: String? = null,
+    val devices: List<FanDeviceInfo> = emptyList(),
+    val watchlistCount: Int = 0,
+    val historyCount: Int = 0,
+    val followedCount: Int = 0,
+    val reviewsCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncLibraryPayload(
+    @DocumentId val id: String = "library",
+    val watchlistJson: String = "[]",
+    val historyJson: String = "[]",
+    val followedSeriesJson: String = "[]",
+    val settingsJson: String = "{}",
+    val deviceName: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+data class FollowedSeriesRecord(
+    val seriesKey: String,
+    val tmdbId: Long,
+    val firestoreId: String = "",
+    val title: String,
+    val posterUrl: String = "",
+    val followedAtMs: Long = System.currentTimeMillis(),
+    val lastKnownSeason: Int = 0,
+    val lastKnownEpisode: Int = 0,
+    val lastKnownEpisodeTitle: String = "",
+    val lastCheckedMs: Long = 0L,
+)
+
+data class PlaybackServerOption(
+    val id: String,
+    val label: String,
+    val provider: String,
+    val quality: String,
+    val url: String,
+    val embedMode: Boolean,
+)
+
+enum class PosterSizePreference(val label: String, val widthDp: Int, val gridMinDp: Int) {
+    SMALL("S", 112, 102),
+    MEDIUM("M", 136, 124),
+    LARGE("L", 162, 150),
+}
+
+data class HomeSectionConfig(
+    val key: String,
+    val displayName: String,
+    val visible: Boolean = true,
+) {
+    companion object {
+        val DEFAULT_SECTION_NAMES: Map<String, String> = mapOf(
+            "hero" to "Featured Hero",
+            "last_24h" to "New in 24 Hours",
+            "categories" to "Categories & Genres",
+            "latest" to "Latest Movies & Series",
+            "popular_movies_series" to "Popular Movies & Series",
+            "ott_trending" to "Trending on OTT",
+            "top_10_movies" to "Top 10 Movies",
+            "top_10_series" to "Top 10 TV Series",
+            "browse_language" to "Browse by Language",
+            "upcoming" to "Upcoming Releases",
+        )
+    }
+}
+

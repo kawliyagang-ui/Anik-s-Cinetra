@@ -48,6 +48,8 @@ data class PlayerSettingsState(
     val preferredAudioLanguage: String = "eng",
     val safeAudioBoostPercent: Int = 0, // 0..50% safe capped boost
     val autoplayNext: Boolean = true,
+    val defaultScaleMode: VideoScaleMode = VideoScaleMode.FIT,
+    val dataSaverEnabled: Boolean = true,
 ) {
     companion object {
         val ALLOWED_SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
@@ -137,6 +139,8 @@ data class UniversalPlaybackItem(
     val httpHeaders: Map<String, String> = emptyMap(),
     val playlist: List<UniversalPlaybackItem> = emptyList(),
     val externalSubtitles: List<ExternalSubtitleSpec> = emptyList(),
+    val serverOptions: List<com.cinetra.shared.model.PlaybackServerOption> = emptyList(),
+    val activeServerIndex: Int = 0,
 )
 
 data class CinetraPlayerUiState(
@@ -175,6 +179,10 @@ data class CinetraPlayerUiState(
     val seekWarningMessage: String? = null,
     val fatalErrorTitle: String? = null,
     val fatalErrorDetail: String? = null,
+    val serverOptions: List<com.cinetra.shared.model.PlaybackServerOption> = emptyList(),
+    val activeServerIndex: Int = 0,
+    val isDataSaverActive: Boolean = false,
+    val isMeteredConnection: Boolean = false,
 ) {
     val activeSubtitleTrack: UnifiedTrackInfo?
         get() = subtitleTracks.firstOrNull { it.isSelected }

@@ -70,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cinetra.shared.model.PlaybackServerOption
 import com.cinetra.shared.theme.CinetraTheme
 import com.example.player.CinetraPlayerController
 import com.example.player.ExternalSubtitleSpec
@@ -78,6 +79,7 @@ import com.example.player.PlayerSettingsState
 import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
+import com.example.player.VideoScaleMode
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -108,6 +110,9 @@ fun CinetraUniversalPlayerScreen(
     onUpdateSubtitleStyle: (SubtitleStyleSettings) -> Unit,
     onResetSubtitleStyle: () -> Unit,
     onSavePerFileSubtitleDelay: (item: UniversalPlaybackItem, delayMs: Long) -> Unit = { _, _ -> },
+    onUpdateDefaultScaleMode: (VideoScaleMode) -> Unit = {},
+    onUpdateDataSaver: (Boolean) -> Unit = {},
+    onSwitchToEmbedServer: ((PlaybackServerOption) -> Unit)? = null,
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -120,6 +125,7 @@ fun CinetraUniversalPlayerScreen(
     val latestSettings by rememberUpdatedState(settings)
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestOnSelectNext by rememberUpdatedState(onSelectNextItem)
+    val latestOnScaleModePersisted by rememberUpdatedState(onUpdateDefaultScaleMode)
 
     val controller = remember(context) {
         CinetraPlayerController(
@@ -137,6 +143,7 @@ fun CinetraUniversalPlayerScreen(
                     }
                 }
             },
+            onScaleModePersisted = { mode -> latestOnScaleModePersisted(mode) },
         )
     }
     val uiState by controller.uiState.collectAsStateWithLifecycle()
@@ -737,6 +744,12 @@ fun CinetraUniversalPlayerScreen(
                     enterPip()
                 }
             } else null,
+            onToggleDataSaver = { enabled ->
+                onUpdateDataSaver(enabled)
+                controller.setDataSaverActiveOverride(enabled)
+            },
+            onSelectServer = { idx -> controller.switchServer(idx) },
+            onSwitchToEmbedServer = onSwitchToEmbedServer,
             availableWidthDp = rootWidthDp,
             availableHeightDp = rootHeightDp,
             onDismiss = {

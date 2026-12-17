@@ -553,6 +553,16 @@ class CinetraMpvEngine(
         Unit
     }
 
+    fun setHlsMaxBitrate(maxBitrateBps: Long?): Unit = synchronized(lock) {
+        val instance = mpv ?: return
+        if (isClosed || !instance.isInitialized) return
+        val value = maxBitrateBps?.takeIf { it > 0L }?.toString() ?: "max"
+        runCatching {
+            instance.setOptionString("hls-bitrate", value)
+        }
+        Unit
+    }
+
     fun setScaleMode(mode: VideoScaleMode): Unit = synchronized(lock) {
         val instance = mpv ?: return
         if (isClosed || !instance.isInitialized) return

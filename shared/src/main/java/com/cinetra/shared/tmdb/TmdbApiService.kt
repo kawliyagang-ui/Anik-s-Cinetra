@@ -121,6 +121,7 @@ data class TmdbMediaDto(
     @Json(name = "profile_path") val profilePath: String? = null,
     @Json(name = "known_for_department") val knownForDepartment: String? = null,
     @Json(name = "known_for") val knownFor: List<TmdbMediaDto> = emptyList(),
+    val adult: Boolean = false,
 ) {
     val displayTitle: String get() = title ?: name ?: "Untitled"
     val displayOriginalTitle: String get() = originalTitle ?: originalName ?: ""
@@ -157,6 +158,7 @@ data class TmdbMovieDetailDto(
     @Json(name = "release_date") val releaseDate: String? = null,
     val runtime: Int? = null,
     val genres: List<TmdbGenreDto> = emptyList(),
+    val adult: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -170,6 +172,15 @@ data class TmdbSeasonSummaryDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class TmdbLastEpisodeDto(
+    val id: Long = 0L,
+    val name: String = "",
+    @Json(name = "episode_number") val episodeNumber: Int = 0,
+    @Json(name = "season_number") val seasonNumber: Int = 0,
+    @Json(name = "air_date") val airDate: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class TmdbTvDetailDto(
     val id: Long = 0L,
     val name: String = "",
@@ -179,8 +190,11 @@ data class TmdbTvDetailDto(
     @Json(name = "vote_average") val voteAverage: Double = 0.0,
     @Json(name = "first_air_date") val firstAirDate: String? = null,
     @Json(name = "number_of_seasons") val numberOfSeasons: Int = 0,
+    val status: String? = null,
+    @Json(name = "last_episode_to_air") val lastEpisodeToAir: TmdbLastEpisodeDto? = null,
     val genres: List<TmdbGenreDto> = emptyList(),
     val seasons: List<TmdbSeasonSummaryDto> = emptyList(),
+    val adult: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -864,6 +878,34 @@ class TmdbRepository(private val apiKey: String) {
         val m = service.getMovieGenres(apiKey).genres
         val t = service.getTvGenres(apiKey).genres
         (m + t).distinctBy { it.id }
+    }
+
+    suspend fun fetchTodayReleasedMovies(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> = runSafe {
+        val todayStr = today.toString()
+        val resp = service.discoverMovies(
+            apiKey = apiKey,
+            sortBy = "popularity.desc",
+            primaryReleaseDateGte = todayStr,
+            primaryReleaseDateLte = todayStr,
+            page = 1,
+        )
+        resp.results
+            .map { it.copy(mediaType = "movie") }
+            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+    }
+
+    suspend fun fetchTodayReleasedTv(today: LocalDate = LocalDate.now()): Result<List<TmdbMediaDto>> = runSafe {
+        val todayStr = today.toString()
+        val resp = service.discoverTv(
+            apiKey = apiKey,
+            sortBy = "popularity.desc",
+            airDateGte = todayStr,
+            airDateLte = todayStr,
+            page = 1,
+        )
+        resp.results
+            .map { it.copy(mediaType = "tv") }
+            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
     }
 
     private suspend fun <T> runSafe(block: suspend () -> T): Result<T> {

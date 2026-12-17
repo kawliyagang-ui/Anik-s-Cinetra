@@ -480,3 +480,103 @@ test("Client reads and writes to notified_releases are strictly denied", async (
     })
   );
 });
+
+test("Reviews allow valid per-author posting/editing and reject URLs or authorKey spoofing", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    unauthDb.collection("reviews").doc("550").collection("items").doc("CT-AB12CD").set({
+      tmdbId: "550",
+      mediaType: "movie",
+      authorKey: "CT-AB12CD",
+      displayName: "Anik",
+      rating: 5,
+      text: "Great cinematography and pacing!",
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // URL in review text must fail
+  await assertFails(
+    unauthDb.collection("reviews").doc("550").collection("items").doc("CT-XY99ZZ").set({
+      tmdbId: "550",
+      mediaType: "movie",
+      authorKey: "CT-XY99ZZ",
+      displayName: "Spammer",
+      rating: 1,
+      text: "Watch free at https://spam.example.com now",
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Spoofing authorKey different from document ID must fail
+  await assertFails(
+    unauthDb.collection("reviews").doc("550").collection("items").doc("CT-SPOOF1").set({
+      tmdbId: "550",
+      mediaType: "movie",
+      authorKey: "CT-OTHER1",
+      displayName: "Attacker",
+      rating: 2,
+      text: "Attempted spoof",
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Fan Card profiles prohibit listing and allow single-doc fetch by valid CT-XXXXXX ID", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    unauthDb.collection("profiles").doc("CT-7G8H9J").set({
+      profileId: "CT-7G8H9J",
+      displayName: "Cinetra Fan",
+      pinHash: "0123456789abcdef0123456789abcdef",
+      pinSalt: "abcdef1234567890",
+      devices: [{ deviceId: "dev1", deviceName: "Pixel 8", lastActiveMs: Date.now() - 2000 }],
+      watchlistCount: 3,
+      historyCount: 5,
+      followedCount: 2,
+      reviewsCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(unauthDb.collection("profiles").doc("CT-7G8H9J").get());
+  await assertFails(unauthDb.collection("profiles").get());
+});
+
+test("Cinetra Cloud Sync library is strictly scoped to signed-in owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("sync").doc("library").set({
+      watchlistJson: "[]",
+      historyJson: "[]",
+      followedSeriesJson: "[]",
+      settingsJson: "{}",
+      deviceName: "Pixel",
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("sync").doc("library").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sync").doc("library").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("sync").doc("library").set({
+      watchlistJson: "[]",
+      updatedAt: now,
+    })
+  );
+});
+

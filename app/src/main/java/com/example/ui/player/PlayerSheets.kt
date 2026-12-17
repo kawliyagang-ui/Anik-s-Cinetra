@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cinetra.shared.model.PlaybackServerOption
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.StatusPill
@@ -716,6 +717,9 @@ fun PlayerQuickSettingsDialog(
     onOpenSubtitles: (() -> Unit)? = null,
     onOpenAudio: (() -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
+    onToggleDataSaver: ((Boolean) -> Unit)? = null,
+    onSelectServer: ((Int) -> Unit)? = null,
+    onSwitchToEmbedServer: ((PlaybackServerOption) -> Unit)? = null,
     availableWidthDp: Dp = 0.dp,
     availableHeightDp: Dp = 0.dp,
     onDismiss: () -> Unit,
@@ -779,11 +783,11 @@ fun PlayerQuickSettingsDialog(
                 }
             }
 
-            // Video Quality Selector (real video tracks only — MKV attachments/cover art filtered out)
-            if (realVideoTracks.size > 1) {
+            // Multi-server Switcher (when multiple servers are available)
+            if (uiState.serverOptions.size > 1) {
                 SheetGlassSection(padding = spec.cardPadding) {
                     Text(
-                        "Video Quality",
+                        "Playback Servers",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.accentBright,
                         fontWeight = FontWeight.SemiBold,
@@ -793,12 +797,86 @@ fun PlayerQuickSettingsDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        realVideoTracks.forEach { track ->
+                        uiState.serverOptions.forEachIndexed { idx, srv ->
+                            val label = buildString {
+                                append(srv.label)
+                                if (srv.quality.isNotBlank()) append(" (${srv.quality})")
+                            }
                             CinemaSelectablePill(
-                                label = CinetraTrackSelector.formatVideoQualityLabel(track),
-                                selected = track.isSelected,
+                                label = label,
+                                selected = idx == uiState.activeServerIndex,
                                 compact = spec.isLandscape,
-                                onClick = { onSelectVideoTrack(track.index) },
+                                onClick = {
+                                    if (srv.embedMode) {
+                                        onDismiss()
+                                        onSwitchToEmbedServer?.invoke(srv)
+                                    } else {
+                                        onSelectServer?.invoke(idx)
+                                    }
+                                },
+                                modifier = Modifier.testTag("player_server_chip_$idx"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Video Quality & Data Saver (real video tracks only — MKV attachments/cover art filtered out)
+            if (realVideoTracks.size > 1 || onToggleDataSaver != null) {
+                SheetGlassSection(padding = spec.cardPadding) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Video Quality",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.accentBright,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (uiState.isDataSaverActive) {
+                            StatusPill(label = "Data Saver 720p", color = palette.accentBright)
+                        }
+                    }
+                    if (realVideoTracks.size > 1) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            realVideoTracks.forEach { track ->
+                                CinemaSelectablePill(
+                                    label = CinetraTrackSelector.formatVideoQualityLabel(track),
+                                    selected = track.isSelected,
+                                    compact = spec.isLandscape,
+                                    onClick = { onSelectVideoTrack(track.index) },
+                                )
+                            }
+                        }
+                    }
+                    if (onToggleDataSaver != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (uiState.isMeteredConnection) {
+                                    "Mobile Data Saver (720p max)"
+                                } else {
+                                    "Data Saver (720p on mobile)"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary,
+                            )
+                            CinemaSelectablePill(
+                                label = if (settings.dataSaverEnabled) "On" else "Off",
+                                selected = settings.dataSaverEnabled,
+                                compact = true,
+                                onClick = { onToggleDataSaver(!settings.dataSaverEnabled) },
+                                modifier = Modifier.testTag("player_sheet_data_saver_toggle"),
                             )
                         }
                     }

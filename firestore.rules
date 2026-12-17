@@ -386,6 +386,93 @@ service cloud.firestore {
         isValidTimestamp(data.viewedAt);
     }
 
+    function isValidReviewPayload(data, tmdbId, reviewId) {
+      return data.keys().hasAll([
+          'tmdbId', 'mediaType', 'authorKey', 'displayName', 'rating',
+          'text', 'archived', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tmdbId', 'mediaType', 'authorKey', 'displayName', 'rating',
+          'text', 'archived', 'createdAt', 'updatedAt', 'authUid'
+        ]) &&
+        data.tmdbId is string && data.tmdbId == tmdbId && data.tmdbId.size() >= 1 && data.tmdbId.size() <= 40 &&
+        data.mediaType in ['movie', 'tv'] &&
+        data.authorKey is string && data.authorKey == reviewId && data.authorKey.size() >= 1 && data.authorKey.size() <= 64 &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.text is string && data.text.size() >= 3 && data.text.size() <= 500 &&
+        !data.text.matches('.*(?i)(https?://|www\\.).*') &&
+        !data.displayName.matches('.*(?i)(https?://|www\\.).*') &&
+        data.archived is bool &&
+        (!('authUid' in data) || (isSignedIn() && data.authUid == request.auth.uid)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFanProfileCreate(data, profileId) {
+      return data.keys().hasAll([
+          'profileId', 'displayName', 'pinHash', 'pinSalt', 'devices',
+          'watchlistCount', 'historyCount', 'followedCount', 'reviewsCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'profileId', 'displayName', 'pinHash', 'pinSalt', 'devices',
+          'watchlistCount', 'historyCount', 'followedCount', 'reviewsCount',
+          'authUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.profileId is string && data.profileId == profileId && data.profileId.matches('^CT-[A-Z0-9]{6}$') &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.pinHash is string && data.pinHash.size() >= 16 && data.pinHash.size() <= 200 &&
+        data.pinSalt is string && data.pinSalt.size() >= 8 && data.pinSalt.size() <= 128 &&
+        data.devices is list && data.devices.size() <= 10 &&
+        data.watchlistCount is int && data.watchlistCount >= 0 &&
+        data.historyCount is int && data.historyCount >= 0 &&
+        data.followedCount is int && data.followedCount >= 0 &&
+        data.reviewsCount is int && data.reviewsCount >= 0 &&
+        (!('authUid' in data) || (isSignedIn() && data.authUid == request.auth.uid)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFanProfileUpdate(data, prev) {
+      return data.keys().hasOnly([
+          'profileId', 'displayName', 'pinHash', 'pinSalt', 'devices',
+          'watchlistCount', 'historyCount', 'followedCount', 'reviewsCount',
+          'authUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.profileId == prev.profileId &&
+        data.createdAt == prev.createdAt &&
+        data.diff(prev).affectedKeys().hasOnly([
+          'displayName', 'pinHash', 'pinSalt', 'devices',
+          'watchlistCount', 'historyCount', 'followedCount', 'reviewsCount',
+          'authUid', 'updatedAt'
+        ]) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.pinHash is string && data.pinHash.size() >= 16 && data.pinHash.size() <= 200 &&
+        data.pinSalt is string && data.pinSalt.size() >= 8 && data.pinSalt.size() <= 128 &&
+        data.devices is list && data.devices.size() <= 10 &&
+        data.watchlistCount is int && data.watchlistCount >= 0 &&
+        data.historyCount is int && data.historyCount >= 0 &&
+        data.followedCount is int && data.followedCount >= 0 &&
+        data.reviewsCount is int && data.reviewsCount >= 0 &&
+        (!('authUid' in data) || (isSignedIn() && data.authUid == request.auth.uid) || ('authUid' in prev && data.authUid == prev.authUid)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyncLibraryPayload(data) {
+      return data.keys().hasAll(['updatedAt']) &&
+        data.keys().hasOnly([
+          'watchlistJson', 'historyJson', 'followedSeriesJson',
+          'settingsJson', 'deviceName', 'updatedAt'
+        ]) &&
+        (!('watchlistJson' in data) || (data.watchlistJson is string && data.watchlistJson.size() <= 200000)) &&
+        (!('historyJson' in data) || (data.historyJson is string && data.historyJson.size() <= 200000)) &&
+        (!('followedSeriesJson' in data) || (data.followedSeriesJson is string && data.followedSeriesJson.size() <= 100000)) &&
+        (!('settingsJson' in data) || (data.settingsJson is string && data.settingsJson.size() <= 16384)) &&
+        (!('deviceName' in data) || (data.deviceName is string && data.deviceName.size() <= 120)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // Users & per-user recently viewed history
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
@@ -418,6 +505,11 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(entryId) && isValidRecentlyViewed(incoming()) && incoming().userId == userId;
         allow update: if isOwner(userId) && isValidId(entryId) && isValidRecentlyViewed(incoming()) && incoming().userId == userId;
         allow delete: if isOwner(userId);
+      }
+
+      match /sync/{syncDocId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && syncDocId == 'library' && isValidSyncLibraryPayload(incoming());
       }
     }
 
@@ -539,6 +631,43 @@ service cloud.firestore {
     // Server-only latest-release notification deduplication log (Cloud Functions Admin SDK only)
     match /notified_releases/{releaseId} {
       allow read, write: if false;
+    }
+
+    // Per-title user reviews & star ratings (one review per authorKey per title)
+    match /reviews/{tmdbId}/items/{reviewId} {
+      allow get, list: if true;
+      allow create: if isValidId(tmdbId) && isValidId(reviewId) &&
+        isValidReviewPayload(incoming(), tmdbId, reviewId) &&
+        incoming().archived == false;
+      allow update: if isValidId(tmdbId) && isValidId(reviewId) &&
+        incoming().authorKey == existing().authorKey &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          !('authUid' in existing()) ||
+          (isSignedIn() && existing().authUid == request.auth.uid) ||
+          isAdmin()
+        ) &&
+        (
+          (
+            isValidReviewPayload(incoming(), tmdbId, reviewId) &&
+            incoming().tmdbId == existing().tmdbId
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['authorKey', 'archived', 'updatedAt']) &&
+            incoming().archived == true &&
+            isValidTimestamp(incoming().updatedAt)
+          )
+        );
+      allow delete: if isAdmin() || (isSignedIn() && 'authUid' in existing() && existing().authUid == request.auth.uid);
+    }
+
+    // Cinetra Fan Card profiles (never listable; single-document lookup by exact CT-XXXXXX ID)
+    match /profiles/{profileId} {
+      allow list: if false;
+      allow get: if isValidId(profileId) && profileId.matches('^CT-[A-Z0-9]{6}$');
+      allow create: if isValidId(profileId) && isValidFanProfileCreate(incoming(), profileId);
+      allow update: if isValidId(profileId) && isValidFanProfileUpdate(incoming(), existing());
+      allow delete: if isAdmin();
     }
   }
 }

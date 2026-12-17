@@ -28,6 +28,8 @@ class PlayerSettingsStore(private val context: Context) {
         val PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
         val AUDIO_BOOST_PERCENT = intPreferencesKey("audio_boost_percent")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
+        val DEFAULT_SCALE_MODE = stringPreferencesKey("default_scale_mode")
+        val DATA_SAVER_ENABLED = booleanPreferencesKey("data_saver_enabled")
 
         // Full subtitle customization settings
         val SUB_SIZE_SP = floatPreferencesKey("sub_size_sp")
@@ -109,6 +111,10 @@ class PlayerSettingsStore(private val context: Context) {
             preferredAudioLanguage = prefs[Keys.PREFERRED_AUDIO_LANG] ?: "eng",
             safeAudioBoostPercent = (prefs[Keys.AUDIO_BOOST_PERCENT] ?: 0).coerceIn(0, 50),
             autoplayNext = prefs[Keys.AUTOPLAY_NEXT] ?: true,
+            defaultScaleMode = runCatching {
+                VideoScaleMode.valueOf(prefs[Keys.DEFAULT_SCALE_MODE] ?: VideoScaleMode.FIT.name)
+            }.getOrDefault(VideoScaleMode.FIT),
+            dataSaverEnabled = prefs[Keys.DATA_SAVER_ENABLED] ?: true,
         )
     }
 
@@ -175,5 +181,13 @@ class PlayerSettingsStore(private val context: Context) {
 
     suspend fun updateSafeAudioBoost(percent: Int) {
         context.cinetraPlayerSettingsDataStore.edit { it[Keys.AUDIO_BOOST_PERCENT] = percent.coerceIn(0, 50) }
+    }
+
+    suspend fun updateDefaultScaleMode(mode: VideoScaleMode) {
+        context.cinetraPlayerSettingsDataStore.edit { it[Keys.DEFAULT_SCALE_MODE] = mode.name }
+    }
+
+    suspend fun updateDataSaverEnabled(enabled: Boolean) {
+        context.cinetraPlayerSettingsDataStore.edit { it[Keys.DATA_SAVER_ENABLED] = enabled }
     }
 }

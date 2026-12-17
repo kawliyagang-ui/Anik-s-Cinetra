@@ -314,6 +314,58 @@
         "notifiedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "notifiedAt"]
+    },
+    "TitleReview": {
+      "title": "TitleReview",
+      "description": "User 1-5 star rating and short review for a movie or TV series.",
+      "type": "object",
+      "properties": {
+        "tmdbId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "authorKey": { "type": "string" },
+        "displayName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "text": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "authUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tmdbId", "mediaType", "authorKey", "displayName", "rating", "text", "archived", "createdAt", "updatedAt"]
+    },
+    "CinetraFanProfile": {
+      "title": "CinetraFanProfile",
+      "description": "Auto-generated Cinetra Fan Card profile with salted hashed 6-digit PIN and device list.",
+      "type": "object",
+      "properties": {
+        "profileId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "pinHash": { "type": "string" },
+        "pinSalt": { "type": "string" },
+        "devices": { "type": "array" },
+        "watchlistCount": { "type": "integer" },
+        "historyCount": { "type": "integer" },
+        "followedCount": { "type": "integer" },
+        "reviewsCount": { "type": "integer" },
+        "authUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["profileId", "displayName", "pinHash", "pinSalt", "devices", "watchlistCount", "historyCount", "followedCount", "reviewsCount", "createdAt", "updatedAt"]
+    },
+    "SyncLibraryPayload": {
+      "title": "SyncLibraryPayload",
+      "description": "Encrypted/signed-in cloud library sync state for a Google-authenticated user.",
+      "type": "object",
+      "properties": {
+        "watchlistJson": { "type": "string" },
+        "historyJson": { "type": "string" },
+        "followedSeriesJson": { "type": "string" },
+        "settingsJson": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
     }
   },
   "firestore": {
@@ -384,6 +436,18 @@
     "/notified_releases/{releaseId}": {
       "schema": { "$ref": "#/entities/NotifiedRelease" },
       "description": "Server-only latest-release push deduplication records."
+    },
+    "/users/{userId}/sync/{syncDocId}": {
+      "schema": { "$ref": "#/entities/SyncLibraryPayload" },
+      "description": "Per-user Google Sign-In Cinetra Sync library payload."
+    },
+    "/reviews/{tmdbId}/items/{reviewId}": {
+      "schema": { "$ref": "#/entities/TitleReview" },
+      "description": "User ratings and reviews scoped per title."
+    },
+    "/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CinetraFanProfile" },
+      "description": "Cinetra Fan Card profile records keyed by CT-XXXXXX ID."
     }
   }
 }

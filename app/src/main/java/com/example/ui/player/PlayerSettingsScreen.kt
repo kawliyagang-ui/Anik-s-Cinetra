@@ -54,11 +54,13 @@ import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.GlassChip
 import com.cinetra.shared.ui.StatusPill
+import com.example.BuildConfig
 import com.example.player.DecoderPreference
 import com.example.player.PlayerSettingsState
 import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleFontFamily
 import com.example.player.SubtitleStyleSettings
+import com.example.player.VideoScaleMode
 import com.example.viewmodel.MainViewModel
 import kotlin.math.roundToInt
 
@@ -106,7 +108,7 @@ fun PlayerSettingsScreen(
                         Text("Single FFmpeg / libmpv playback core", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     }
                 }
-                StatusPill(label = "v1.7.0", color = palette.accent)
+                StatusPill(label = "v${BuildConfig.VERSION_NAME}", color = palette.accent)
             }
         }
 
@@ -190,7 +192,29 @@ fun PlayerSettingsScreen(
                 SettingToggleRow("Autoplay Next Episode", "Automatically start the next episode in a playlist", settings.autoplayNext) {
                     viewModel.updateAutoplayNext(it)
                 }
+                SettingToggleRow(
+                    "Data Saver (720p on Mobile)",
+                    "Cap streaming quality to 720p and throttle HLS bitrate on metered networks",
+                    settings.dataSaverEnabled,
+                ) {
+                    viewModel.updateDataSaverEnabled(it)
+                }
                 Spacer(modifier = Modifier.height(6.dp))
+                Text("Default Video Scale", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    VideoScaleMode.entries.forEach { mode ->
+                        GlassChip(
+                            selected = settings.defaultScaleMode == mode,
+                            onClick = { viewModel.updateDefaultScaleMode(mode) },
+                            label = mode.label,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Text("Screen Orientation", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(
