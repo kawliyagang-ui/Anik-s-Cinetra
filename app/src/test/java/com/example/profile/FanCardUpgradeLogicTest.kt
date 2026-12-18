@@ -15,46 +15,79 @@ import org.junit.Test
 class FanCardUpgradeLogicTest {
 
     @Test
-    fun `FanCardTier evaluates thresholds deterministically for Silver Gold Platinum Black`() {
+    fun `FanCardTier evaluates boundaries 0 24 25 99 100 299 and 300 deterministically`() {
         assertEquals(FanCardTier.SILVER, FanCardTier.fromWatchedCount(-5))
         assertEquals(FanCardTier.SILVER, FanCardTier.fromWatchedCount(0))
-        assertEquals(FanCardTier.SILVER, FanCardTier.fromWatchedCount(9))
+        assertEquals(FanCardTier.SILVER, FanCardTier.fromWatchedCount(24))
 
-        assertEquals(FanCardTier.GOLD, FanCardTier.fromWatchedCount(10))
-        assertEquals(FanCardTier.GOLD, FanCardTier.fromWatchedCount(29))
+        assertEquals(FanCardTier.GOLD, FanCardTier.fromWatchedCount(25))
+        assertEquals(FanCardTier.GOLD, FanCardTier.fromWatchedCount(99))
 
-        assertEquals(FanCardTier.PLATINUM, FanCardTier.fromWatchedCount(30))
-        assertEquals(FanCardTier.PLATINUM, FanCardTier.fromWatchedCount(74))
+        assertEquals(FanCardTier.PLATINUM, FanCardTier.fromWatchedCount(100))
+        assertEquals(FanCardTier.PLATINUM, FanCardTier.fromWatchedCount(299))
 
-        assertEquals(FanCardTier.BLACK, FanCardTier.fromWatchedCount(75))
-        assertEquals(FanCardTier.BLACK, FanCardTier.fromWatchedCount(250))
+        assertEquals(FanCardTier.BLACK, FanCardTier.fromWatchedCount(300))
+        assertEquals(FanCardTier.BLACK, FanCardTier.fromWatchedCount(500))
     }
 
     @Test
-    fun `FanCardTierCalculator returns accurate next tier remaining count and fraction`() {
-        val silver = FanCardTierCalculator.evaluate(0)
-        assertEquals(FanCardTier.SILVER, silver.currentTier)
-        assertEquals(FanCardTier.GOLD, silver.nextTier)
-        assertEquals(10, silver.remainingToNext)
-        assertEquals(0f, silver.progressFraction, 0.001f)
+    fun `FanCardTierCalculator returns exact remaining count fraction and statusText at all boundaries`() {
+        val silver0 = FanCardTierCalculator.evaluate(0)
+        assertEquals(FanCardTier.SILVER, silver0.currentTier)
+        assertEquals(FanCardTier.GOLD, silver0.nextTier)
+        assertEquals(25, silver0.remainingToNext)
+        assertEquals(0f, silver0.progressFraction, 0.001f)
+        assertEquals("25 more to Gold", silver0.statusText())
 
-        val goldMid = FanCardTierCalculator.evaluate(20)
-        assertEquals(FanCardTier.GOLD, goldMid.currentTier)
-        assertEquals(FanCardTier.PLATINUM, goldMid.nextTier)
-        assertEquals(10, goldMid.remainingToNext)
-        assertEquals(0.5f, goldMid.progressFraction, 0.001f)
+        val silver24 = FanCardTierCalculator.evaluate(24)
+        assertEquals(FanCardTier.SILVER, silver24.currentTier)
+        assertEquals(FanCardTier.GOLD, silver24.nextTier)
+        assertEquals(1, silver24.remainingToNext)
+        assertEquals(24f / 25f, silver24.progressFraction, 0.001f)
+        assertEquals("1 more to Gold", silver24.statusText())
 
-        val blackMax = FanCardTierCalculator.evaluate(100)
-        assertEquals(FanCardTier.BLACK, blackMax.currentTier)
-        assertNull(blackMax.nextTier)
-        assertEquals(0, blackMax.remainingToNext)
-        assertEquals(1f, blackMax.progressFraction, 0.001f)
+        val gold25 = FanCardTierCalculator.evaluate(25)
+        assertEquals(FanCardTier.GOLD, gold25.currentTier)
+        assertEquals(FanCardTier.PLATINUM, gold25.nextTier)
+        assertEquals(75, gold25.remainingToNext)
+        assertEquals(0f, gold25.progressFraction, 0.001f)
+        assertEquals("75 more to Platinum", gold25.statusText())
+
+        val gold99 = FanCardTierCalculator.evaluate(99)
+        assertEquals(FanCardTier.GOLD, gold99.currentTier)
+        assertEquals(FanCardTier.PLATINUM, gold99.nextTier)
+        assertEquals(1, gold99.remainingToNext)
+        assertEquals(74f / 75f, gold99.progressFraction, 0.001f)
+        assertEquals("1 more to Platinum", gold99.statusText())
+
+        val platinum100 = FanCardTierCalculator.evaluate(100)
+        assertEquals(FanCardTier.PLATINUM, platinum100.currentTier)
+        assertEquals(FanCardTier.BLACK, platinum100.nextTier)
+        assertEquals(200, platinum100.remainingToNext)
+        assertEquals(0f, platinum100.progressFraction, 0.001f)
+        assertEquals("200 more to Black", platinum100.statusText())
+
+        val platinum299 = FanCardTierCalculator.evaluate(299)
+        assertEquals(FanCardTier.PLATINUM, platinum299.currentTier)
+        assertEquals(FanCardTier.BLACK, platinum299.nextTier)
+        assertEquals(1, platinum299.remainingToNext)
+        assertEquals(199f / 200f, platinum299.progressFraction, 0.001f)
+        assertEquals("1 more to Black", platinum299.statusText())
+
+        val black300 = FanCardTierCalculator.evaluate(300)
+        assertEquals(FanCardTier.BLACK, black300.currentTier)
+        assertNull(black300.nextTier)
+        assertEquals(0, black300.remainingToNext)
+        assertEquals(1f, black300.progressFraction, 0.001f)
+        assertEquals("Max tier unlocked (300 watched)", black300.statusText())
+        assertFalse(black300.statusText().contains("more to"))
     }
 
     @Test
-    fun `WatchedCategoryBreakdown deduplicates TV series across sources and tracks Drama and Anime`() {
+    fun `WatchedCategoryBreakdown deduplicates movies and TV series across sources and tracks Drama and Anime`() {
         val recentlyViewed = listOf(
             RecentlyViewedEntry(id = "r1", mediaType = "movie", targetId = "m1", title = "Movie 1"),
+            RecentlyViewedEntry(id = "r1_dup", mediaType = "movie", targetId = "m1", title = "Movie 1"),
             RecentlyViewedEntry(id = "r2", mediaType = "movie", targetId = "m2", title = "Movie 2"),
             RecentlyViewedEntry(id = "r3", mediaType = "tv", targetId = "tv1", title = "Show 1"),
         )

@@ -138,6 +138,13 @@ fun SettingsProfileTabContent(
                     }
                 },
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Tiers (unique watched): Silver 0 · Gold 25 · Platinum 100 · Black 300+\nটিয়ার (ইউনিক দেখা টাইটেল): সিলভার ০ · গোল্ড ২৫ · প্ল্যাটিনাম ১০০ · ব্ল্যাক ৩০০+",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                modifier = Modifier.fillMaxWidth().testTag("fan_card_tier_help_line"),
+            )
         }
 
         // Avatars Section

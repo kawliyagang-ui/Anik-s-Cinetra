@@ -10,12 +10,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Member tier progression calculated deterministically from total watched count.
+ * Member tier progression calculated deterministically from unique watched titles in History.
  * Thresholds:
- * - Silver: 0..9 watched titles
- * - Gold: 10..29 watched titles
- * - Platinum: 30..74 watched titles
- * - Black: 75+ watched titles
+ * - Silver: 0..24 unique watched titles
+ * - Gold: 25..99 unique watched titles
+ * - Platinum: 100..299 unique watched titles
+ * - Black: 300+ unique watched titles
  */
 enum class FanCardTier(
     val label: String,
@@ -27,27 +27,27 @@ enum class FanCardTier(
     SILVER(
         label = "Silver",
         minWatched = 0,
-        nextThreshold = 10,
+        nextThreshold = 25,
         badgeColor = Color(0xFFD0D7E2),
         badgeTextColor = Color(0xFF14171C),
     ),
     GOLD(
         label = "Gold",
-        minWatched = 10,
-        nextThreshold = 30,
+        minWatched = 25,
+        nextThreshold = 100,
         badgeColor = Color(0xFFFFC107),
         badgeTextColor = Color(0xFF1A1200),
     ),
     PLATINUM(
         label = "Platinum",
-        minWatched = 30,
-        nextThreshold = 75,
+        minWatched = 100,
+        nextThreshold = 300,
         badgeColor = Color(0xFFE8F1FA),
         badgeTextColor = Color(0xFF0E1824),
     ),
     BLACK(
         label = "Black",
-        minWatched = 75,
+        minWatched = 300,
         nextThreshold = null,
         badgeColor = Color(0xFF15161D),
         badgeTextColor = Color(0xFFFFD54F),
@@ -72,7 +72,11 @@ data class FanCardTierProgress(
     val watchedCount: Int,
     val remainingToNext: Int,
     val progressFraction: Float,
-)
+) {
+    fun statusText(): String =
+        nextTier?.let { "$remainingToNext more to ${it.label}" }
+            ?: "Max tier unlocked ($watchedCount watched)"
+}
 
 object FanCardTierCalculator {
     fun evaluate(watchedCount: Int): FanCardTierProgress {
@@ -118,39 +122,42 @@ data class WatchedCategoryBreakdown(
             knownMovies: Map<String, Movie> = emptyMap(),
             knownTv: Map<String, TvSeries> = emptyMap(),
         ): WatchedCategoryBreakdown {
-            var movies = 0
+            val seenMovieIds = linkedSetOf<String>()
             val seenTvIds = linkedSetOf<String>()
             var drama = 0
             var anime = 0
 
             recentlyViewed.forEach { entry ->
-                if (entry.mediaType == "tv") {
-                    if (seenTvIds.add(entry.targetId)) {
-                        val tv = knownTv[entry.targetId]
-                        val genres = tv?.genres.orEmpty().map { it.lowercase(Locale.US) }
-                        if (tv?.anilistId != null || genres.any { it.contains("animation") || it.contains("anime") }) {
+                val uniqueId = entry.targetId.ifBlank { entry.id }.trim()
+                if (uniqueId.isNotEmpty()) {
+                    if (entry.mediaType == "tv") {
+                        if (seenTvIds.add(uniqueId)) {
+                            val tv = knownTv[uniqueId]
+                            val genres = tv?.genres.orEmpty().map { it.lowercase(Locale.US) }
+                            if (tv?.anilistId != null || genres.any { it.contains("animation") || it.contains("anime") }) {
+                                anime++
+                            }
+                            if (genres.any { it.contains("drama") }) {
+                                drama++
+                            }
+                        }
+                    } else if (seenMovieIds.add(uniqueId)) {
+                        val movie = knownMovies[uniqueId]
+                        val genres = movie?.genres.orEmpty().map { it.lowercase(Locale.US) }
+                        if (movie?.anilistId != null || genres.any { it.contains("animation") || it.contains("anime") }) {
                             anime++
                         }
                         if (genres.any { it.contains("drama") }) {
                             drama++
                         }
                     }
-                } else {
-                    movies++
-                    val movie = knownMovies[entry.targetId]
-                    val genres = movie?.genres.orEmpty().map { it.lowercase(Locale.US) }
-                    if (movie?.anilistId != null || genres.any { it.contains("animation") || it.contains("anime") }) {
-                        anime++
-                    }
-                    if (genres.any { it.contains("drama") }) {
-                        drama++
-                    }
                 }
             }
 
             seriesHistory.forEach { hist ->
-                if (seenTvIds.add(hist.seriesId)) {
-                    val tv = knownTv[hist.seriesId]
+                val uniqueId = hist.seriesId.ifBlank { hist.lastEpisodeId }.trim()
+                if (uniqueId.isNotEmpty() && seenTvIds.add(uniqueId)) {
+                    val tv = knownTv[uniqueId]
                     val genres = tv?.genres.orEmpty().map { it.lowercase(Locale.US) }
                     if (tv?.anilistId != null || genres.any { it.contains("animation") || it.contains("anime") }) {
                         anime++
@@ -162,7 +169,7 @@ data class WatchedCategoryBreakdown(
             }
 
             return WatchedCategoryBreakdown(
-                movies = movies,
+                movies = seenMovieIds.size,
                 series = seenTvIds.size,
                 drama = drama,
                 anime = anime,

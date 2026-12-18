@@ -441,20 +441,18 @@ private fun FanCardBackFace(
                 ) {
                     val nextLabel = tierProgress.nextTier?.let {
                         "${tierProgress.currentTier.label} -> ${it.label}"
-                    } ?: "${tierProgress.currentTier.label} VIP"
+                    } ?: "${tierProgress.currentTier.label} (Max Tier)"
                     Text(
                         text = nextLabel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = theme.borderAccent,
                     )
-                    val remainingLabel = tierProgress.nextTier?.let {
-                        "${tierProgress.remainingToNext} more to unlock"
-                    } ?: "${tierProgress.watchedCount} watched"
                     Text(
-                        text = remainingLabel,
+                        text = tierProgress.statusText(),
                         fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.82f),
+                        modifier = Modifier.testTag("fan_card_tier_progress_text"),
                     )
                 }
                 LinearProgressIndicator(
@@ -462,7 +460,8 @@ private fun FanCardBackFace(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp)),
+                        .clip(RoundedCornerShape(999.dp))
+                        .testTag("fan_card_tier_progress_bar"),
                     color = theme.borderAccent,
                     trackColor = Color.White.copy(alpha = 0.18f),
                 )
