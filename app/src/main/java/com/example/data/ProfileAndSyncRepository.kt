@@ -77,7 +77,101 @@ data class LocalFanProfileState(
     val avatarId: String = "cinema_reel",
     val localAvatarPhotoPath: String? = null,
     val createdAtMs: Long = 0L,
+    val remoteProfileSynced: Boolean = false,
+    val lastRemoteError: String? = null,
 )
+
+object FanProfileFirestorePayload {
+    fun buildCreateMap(
+        profileId: String,
+        displayName: String,
+        pinHash: String,
+        pinSalt: String,
+        devices: List<FanDeviceInfo>,
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+        googleLinked: Boolean,
+        authUid: String?,
+        cardColor: String?,
+        avatarId: String?,
+        lastActiveAtVal: Any = FieldValue.serverTimestamp(),
+        createdAtVal: Any = FieldValue.serverTimestamp(),
+        updatedAtVal: Any = FieldValue.serverTimestamp(),
+    ): HashMap<String, Any> {
+        val normalizedId = profileId.trim().uppercase()
+        val cleanedName = displayName.trim().ifBlank { "Cinetra Fan" }.take(40)
+        val cappedDevices = devices.take(CinetraProfileCodec.MAX_DEVICES)
+        return hashMapOf<String, Any>(
+            "profileId" to normalizedId,
+            "ctId" to normalizedId,
+            "displayName" to cleanedName,
+            "pinHash" to pinHash,
+            "pinSalt" to pinSalt,
+            "devices" to cappedDevices.map {
+                mapOf(
+                    "deviceId" to it.deviceId,
+                    "deviceName" to it.deviceName,
+                    "lastActiveMs" to it.lastActiveMs,
+                )
+            },
+            "deviceCount" to cappedDevices.size,
+            "watchlistCount" to watchlistCount.coerceAtLeast(0),
+            "historyCount" to historyCount.coerceAtLeast(0),
+            "followedCount" to followedCount.coerceAtLeast(0),
+            "reviewsCount" to 0,
+            "googleLinked" to googleLinked,
+            "lastActiveAt" to lastActiveAtVal,
+            "createdAt" to createdAtVal,
+            "updatedAt" to updatedAtVal,
+        ).apply {
+            authUid?.takeIf { it.isNotBlank() }?.let { put("authUid", it) }
+            cardColor?.takeIf { it.isNotBlank() }?.let { put("cardColor", it.take(24)) }
+            avatarId?.takeIf { it.isNotBlank() }?.let { put("avatarId", it.take(40)) }
+        }
+    }
+
+    fun buildUpdateMap(
+        profileId: String,
+        displayName: String,
+        devices: List<FanDeviceInfo>,
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+        googleLinked: Boolean,
+        authUid: String?,
+        cardColor: String?,
+        avatarId: String?,
+        lastActiveAtVal: Any = FieldValue.serverTimestamp(),
+        updatedAtVal: Any = FieldValue.serverTimestamp(),
+    ): HashMap<String, Any> {
+        val normalizedId = profileId.trim().uppercase()
+        val cleanedName = displayName.trim().ifBlank { "Cinetra Fan" }.take(40)
+        val cappedDevices = devices.take(CinetraProfileCodec.MAX_DEVICES)
+        return hashMapOf<String, Any>(
+            "ctId" to normalizedId,
+            "displayName" to cleanedName,
+            "devices" to cappedDevices.map {
+                mapOf(
+                    "deviceId" to it.deviceId,
+                    "deviceName" to it.deviceName,
+                    "lastActiveMs" to it.lastActiveMs,
+                )
+            },
+            "deviceCount" to cappedDevices.size,
+            "watchlistCount" to watchlistCount.coerceAtLeast(0),
+            "historyCount" to historyCount.coerceAtLeast(0),
+            "followedCount" to followedCount.coerceAtLeast(0),
+            "googleLinked" to googleLinked,
+            "lastActiveAt" to lastActiveAtVal,
+            "updatedAt" to updatedAtVal,
+        ).apply {
+            authUid?.takeIf { it.isNotBlank() }?.let { put("authUid", it) }
+            cardColor?.takeIf { it.isNotBlank() }?.let { put("cardColor", it.take(24)) }
+            avatarId?.takeIf { it.isNotBlank() }?.let { put("avatarId", it.take(40)) }
+        }
+    }
+}
 
 /**
  * Pure codecs, profile ID generator (`CT-XXXXXX`), and union/newest-wins cloud merge logic.
@@ -341,6 +435,8 @@ class ProfileAndSyncRepository(
             avatarId = prefs[KEY_AVATAR_ID]?.takeIf { it.isNotBlank() } ?: "cinema_reel",
             localAvatarPhotoPath = photoPath,
             createdAtMs = prefs[KEY_CREATED_AT_MS] ?: 0L,
+            remoteProfileSynced = prefs[KEY_REMOTE_PROFILE_SYNCED] ?: false,
+            lastRemoteError = prefs[KEY_LAST_REMOTE_ERROR]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -362,22 +458,55 @@ class ProfileAndSyncRepository(
                 currentDevice = currentDevice,
                 maxDevices = CinetraProfileCodec.MAX_DEVICES,
             )
+            var pinSalt = currentPrefs[KEY_PROFILE_PIN_SALT].orEmpty()
+            var pinHash = currentPrefs[KEY_PROFILE_PIN_HASH].orEmpty()
+            if (pinSalt.isBlank() || pinHash.isBlank()) {
+                val fallbackPin = PinSecurityHelper.generateSixDigitPin()
+                pinSalt = PinSecurityHelper.generateSaltHex()
+                pinHash = PinSecurityHelper.hashPin(fallbackPin, pinSalt)
+            }
+            val displayName = currentPrefs[KEY_DISPLAY_NAME].orEmpty().ifBlank { "Cinetra Fan" }
+            val cardColor = FanCardColorTheme.fromKey(currentPrefs[KEY_CARD_COLOR]).key
+            val avatarId = currentPrefs[KEY_AVATAR_ID]?.takeIf { it.isNotBlank() } ?: "cinema_reel"
+
             context.fanProfileDataStore.edit { p ->
                 if (p[KEY_DEVICE_ID].isNullOrBlank()) p[KEY_DEVICE_ID] = deviceId
                 if ((p[KEY_CREATED_AT_MS] ?: 0L) <= 0L) p[KEY_CREATED_AT_MS] = nowMs
+                if (p[KEY_PROFILE_PIN_SALT].isNullOrBlank()) p[KEY_PROFILE_PIN_SALT] = pinSalt
+                if (p[KEY_PROFILE_PIN_HASH].isNullOrBlank()) p[KEY_PROFILE_PIN_HASH] = pinHash
                 p[KEY_DEVICE_NAME] = deviceName
                 p[KEY_DEVICES_JSON] = encodeDevices(activeDevices)
             }
-            touchLastActiveIfDue(
-                profileId = existingId,
-                displayName = currentPrefs[KEY_DISPLAY_NAME].orEmpty().ifBlank { "Cinetra Fan" },
-                devices = activeDevices,
-                watchlistCount = watchlistCount,
-                historyCount = historyCount,
-                followedCount = followedCount,
-                cardColor = FanCardColorTheme.fromKey(currentPrefs[KEY_CARD_COLOR]).key,
-                avatarId = currentPrefs[KEY_AVATAR_ID]?.takeIf { it.isNotBlank() } ?: "cinema_reel",
-            )
+
+            val alreadySyncedRemotely = currentPrefs[KEY_REMOTE_PROFILE_SYNCED] ?: false
+            if (!alreadySyncedRemotely) {
+                ensureRemoteProfileExistsAndSync(
+                    profileId = existingId,
+                    displayName = displayName,
+                    pinHash = pinHash,
+                    pinSalt = pinSalt,
+                    devices = activeDevices,
+                    watchlistCount = watchlistCount,
+                    historyCount = historyCount,
+                    followedCount = followedCount,
+                    cardColor = cardColor,
+                    avatarId = avatarId,
+                    nowMs = nowMs,
+                )
+            } else {
+                touchLastActiveIfDue(
+                    profileId = existingId,
+                    displayName = displayName,
+                    pinHash = pinHash,
+                    pinSalt = pinSalt,
+                    devices = activeDevices,
+                    watchlistCount = watchlistCount,
+                    historyCount = historyCount,
+                    followedCount = followedCount,
+                    cardColor = cardColor,
+                    avatarId = avatarId,
+                )
+            }
             return profileStateFlow.first()
         }
 
@@ -399,52 +528,177 @@ class ProfileAndSyncRepository(
             prefs[KEY_CREATED_AT_MS] = nowMs
             prefs[KEY_CARD_COLOR] = FanCardColorTheme.DEEP_RED.key
             prefs[KEY_AVATAR_ID] = "cinema_reel"
+            prefs[KEY_REMOTE_PROFILE_SYNCED] = false
+            prefs.remove(KEY_LAST_REMOTE_ERROR)
         }
 
-        val basePayload = hashMapOf<String, Any?>(
-            "profileId" to generatedId,
-            "ctId" to generatedId,
-            "displayName" to "Cinetra Fan",
-            "pinHash" to hash,
-            "pinSalt" to salt,
-            "devices" to listOf(
-                mapOf("deviceId" to deviceId, "deviceName" to deviceName, "lastActiveMs" to currentDevice.lastActiveMs)
-            ),
-            "deviceCount" to 1,
-            "watchlistCount" to watchlistCount,
-            "historyCount" to historyCount,
-            "followedCount" to followedCount,
-            "reviewsCount" to 0,
-            "googleLinked" to (auth.currentUser != null),
-            "lastActiveAt" to FieldValue.serverTimestamp(),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
+        writeRemoteProfileCreate(
+            profileId = generatedId,
+            displayName = "Cinetra Fan",
+            pinHash = hash,
+            pinSalt = salt,
+            devices = listOf(currentDevice),
+            watchlistCount = watchlistCount,
+            historyCount = historyCount,
+            followedCount = followedCount,
+            cardColor = FanCardColorTheme.DEEP_RED.key,
+            avatarId = "cinema_reel",
+            nowMs = nowMs,
         )
-        auth.currentUser?.uid?.let { basePayload["authUid"] = it }
-
-        val payloadWithVisuals = HashMap(basePayload).apply {
-            put("cardColor", FanCardColorTheme.DEEP_RED.key)
-            put("avatarId", "cinema_reel")
-        }
-
-        val created = runCatching {
-            firestore.collection("profiles").document(generatedId).set(payloadWithVisuals).await()
-        }.recoverCatching {
-            // Fallback for environments before updated firestore.rules are deployed
-            firestore.collection("profiles").document(generatedId).set(basePayload).await()
-        }
-        if (created.isSuccess) {
-            context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
-        } else {
-            Log.w(TAG, "Deferred Firestore profile creation: ${created.exceptionOrNull()?.message}")
-        }
 
         return profileStateFlow.first()
+    }
+
+    private suspend fun writeRemoteProfileCreate(
+        profileId: String,
+        displayName: String,
+        pinHash: String,
+        pinSalt: String,
+        devices: List<FanDeviceInfo>,
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+        cardColor: String,
+        avatarId: String,
+        nowMs: Long,
+    ): Boolean {
+        val currentUid = auth.currentUser?.uid
+        val googleLinked = currentUid != null
+        val payloadWithVisuals = FanProfileFirestorePayload.buildCreateMap(
+            profileId = profileId,
+            displayName = displayName,
+            pinHash = pinHash,
+            pinSalt = pinSalt,
+            devices = devices,
+            watchlistCount = watchlistCount,
+            historyCount = historyCount,
+            followedCount = followedCount,
+            googleLinked = googleLinked,
+            authUid = currentUid,
+            cardColor = cardColor,
+            avatarId = avatarId,
+        )
+        val basePayload = FanProfileFirestorePayload.buildCreateMap(
+            profileId = profileId,
+            displayName = displayName,
+            pinHash = pinHash,
+            pinSalt = pinSalt,
+            devices = devices,
+            watchlistCount = watchlistCount,
+            historyCount = historyCount,
+            followedCount = followedCount,
+            googleLinked = googleLinked,
+            authUid = currentUid,
+            cardColor = null,
+            avatarId = null,
+        )
+        val created = runCatching {
+            firestore.collection("profiles").document(profileId).set(payloadWithVisuals).await()
+        }.recoverCatching { firstErr ->
+            Log.w(TAG, "Retrying profiles/$profileId create without visual fields: ${firstErr.message}")
+            firestore.collection("profiles").document(profileId).set(basePayload).await()
+        }
+        return if (created.isSuccess) {
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_LAST_ACTIVE_PING_MS] = nowMs
+                p[KEY_REMOTE_PROFILE_SYNCED] = true
+                p.remove(KEY_LAST_REMOTE_ERROR)
+            }
+            Log.i(TAG, "Synced Fan Card profile profiles/$profileId to Firestore")
+            true
+        } else {
+            val err = created.exceptionOrNull()
+            val errMsg = err?.message ?: err?.javaClass?.simpleName ?: "Unknown Firestore write error"
+            Log.e(TAG, "Failed to create profiles/$profileId in Firestore: $errMsg", err)
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_REMOTE_PROFILE_SYNCED] = false
+                p[KEY_LAST_REMOTE_ERROR] = errMsg
+            }
+            false
+        }
+    }
+
+    private suspend fun ensureRemoteProfileExistsAndSync(
+        profileId: String,
+        displayName: String,
+        pinHash: String,
+        pinSalt: String,
+        devices: List<FanDeviceInfo>,
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+        cardColor: String,
+        avatarId: String,
+        nowMs: Long,
+    ) {
+        val docRef = firestore.collection("profiles").document(profileId)
+        val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+        if (existingSnap != null && existingSnap.exists()) {
+            val currentUid = auth.currentUser?.uid
+            val googleLinked = currentUid != null
+            val updateWithVisuals = FanProfileFirestorePayload.buildUpdateMap(
+                profileId = profileId,
+                displayName = displayName,
+                devices = devices,
+                watchlistCount = watchlistCount,
+                historyCount = historyCount,
+                followedCount = followedCount,
+                googleLinked = googleLinked,
+                authUid = currentUid,
+                cardColor = cardColor,
+                avatarId = avatarId,
+            )
+            val baseUpdate = FanProfileFirestorePayload.buildUpdateMap(
+                profileId = profileId,
+                displayName = displayName,
+                devices = devices,
+                watchlistCount = watchlistCount,
+                historyCount = historyCount,
+                followedCount = followedCount,
+                googleLinked = googleLinked,
+                authUid = currentUid,
+                cardColor = null,
+                avatarId = null,
+            )
+            val updated = runCatching {
+                docRef.update(updateWithVisuals).await()
+            }.recoverCatching {
+                docRef.update(baseUpdate).await()
+            }
+            if (updated.isSuccess) {
+                context.fanProfileDataStore.edit { p ->
+                    p[KEY_LAST_ACTIVE_PING_MS] = nowMs
+                    p[KEY_REMOTE_PROFILE_SYNCED] = true
+                    p.remove(KEY_LAST_REMOTE_ERROR)
+                }
+            } else {
+                val err = updated.exceptionOrNull()
+                val errMsg = err?.message ?: "Unknown Firestore update error"
+                Log.e(TAG, "Failed updating existing profiles/$profileId: $errMsg", err)
+                context.fanProfileDataStore.edit { p -> p[KEY_LAST_REMOTE_ERROR] = errMsg }
+            }
+        } else {
+            writeRemoteProfileCreate(
+                profileId = profileId,
+                displayName = displayName,
+                pinHash = pinHash,
+                pinSalt = pinSalt,
+                devices = devices,
+                watchlistCount = watchlistCount,
+                historyCount = historyCount,
+                followedCount = followedCount,
+                cardColor = cardColor,
+                avatarId = avatarId,
+                nowMs = nowMs,
+            )
+        }
     }
 
     private suspend fun touchLastActiveIfDue(
         profileId: String,
         displayName: String,
+        pinHash: String,
+        pinSalt: String,
         devices: List<FanDeviceInfo>,
         watchlistCount: Int,
         historyCount: Int,
@@ -457,26 +711,32 @@ class ProfileAndSyncRepository(
         val nowMs = System.currentTimeMillis()
         if (!ActivePingThrottlePolicy.shouldUpdateLastActive(lastPingMs, nowMs)) return
 
-        val cappedDevices = devices.take(CinetraProfileCodec.MAX_DEVICES)
-        val baseUpdate = hashMapOf<String, Any>(
-            "ctId" to profileId,
-            "displayName" to displayName.take(40),
-            "devices" to cappedDevices.map {
-                mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
-            },
-            "deviceCount" to cappedDevices.size.coerceAtLeast(1),
-            "watchlistCount" to watchlistCount.coerceAtLeast(0),
-            "historyCount" to historyCount.coerceAtLeast(0),
-            "followedCount" to followedCount.coerceAtLeast(0),
-            "googleLinked" to (auth.currentUser != null),
-            "lastActiveAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
+        val currentUid = auth.currentUser?.uid
+        val googleLinked = currentUid != null
+        val updateWithVisuals = FanProfileFirestorePayload.buildUpdateMap(
+            profileId = profileId,
+            displayName = displayName,
+            devices = devices,
+            watchlistCount = watchlistCount,
+            historyCount = historyCount,
+            followedCount = followedCount,
+            googleLinked = googleLinked,
+            authUid = currentUid,
+            cardColor = cardColor,
+            avatarId = avatarId,
         )
-        auth.currentUser?.uid?.let { baseUpdate["authUid"] = it }
-        val updateWithVisuals = HashMap(baseUpdate).apply {
-            put("cardColor", cardColor)
-            put("avatarId", avatarId)
-        }
+        val baseUpdate = FanProfileFirestorePayload.buildUpdateMap(
+            profileId = profileId,
+            displayName = displayName,
+            devices = devices,
+            watchlistCount = watchlistCount,
+            historyCount = historyCount,
+            followedCount = followedCount,
+            googleLinked = googleLinked,
+            authUid = currentUid,
+            cardColor = null,
+            avatarId = null,
+        )
 
         val updated = runCatching {
             firestore.collection("profiles").document(profileId).update(updateWithVisuals).await()
@@ -484,47 +744,27 @@ class ProfileAndSyncRepository(
             firestore.collection("profiles").document(profileId).update(baseUpdate).await()
         }
         if (updated.isSuccess) {
-            context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
-        } else {
-            // If offline creation hadn't synced to Firestore yet, create the remote doc now
-            val pinHash = prefs[KEY_PROFILE_PIN_HASH].orEmpty()
-            val pinSalt = prefs[KEY_PROFILE_PIN_SALT].orEmpty()
-            if (pinHash.isNotBlank() && pinSalt.isNotBlank()) {
-                val baseCreate = hashMapOf<String, Any>(
-                    "profileId" to profileId,
-                    "ctId" to profileId,
-                    "displayName" to displayName.take(40),
-                    "pinHash" to pinHash,
-                    "pinSalt" to pinSalt,
-                    "devices" to cappedDevices.map {
-                        mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
-                    },
-                    "deviceCount" to cappedDevices.size.coerceAtLeast(1),
-                    "watchlistCount" to watchlistCount.coerceAtLeast(0),
-                    "historyCount" to historyCount.coerceAtLeast(0),
-                    "followedCount" to followedCount.coerceAtLeast(0),
-                    "reviewsCount" to 0,
-                    "googleLinked" to (auth.currentUser != null),
-                    "lastActiveAt" to FieldValue.serverTimestamp(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                auth.currentUser?.uid?.let { baseCreate["authUid"] = it }
-                val createWithVisuals = HashMap(baseCreate).apply {
-                    put("cardColor", cardColor)
-                    put("avatarId", avatarId)
-                }
-                val created = runCatching {
-                    firestore.collection("profiles").document(profileId).set(createWithVisuals).await()
-                }.recoverCatching {
-                    firestore.collection("profiles").document(profileId).set(baseCreate).await()
-                }
-                if (created.isSuccess) {
-                    context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
-                }
-            } else {
-                Log.w(TAG, "Skipped remote lastActiveAt ping: ${updated.exceptionOrNull()?.message}")
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_LAST_ACTIVE_PING_MS] = nowMs
+                p[KEY_REMOTE_PROFILE_SYNCED] = true
+                p.remove(KEY_LAST_REMOTE_ERROR)
             }
+        } else {
+            val updateErr = updated.exceptionOrNull()
+            Log.w(TAG, "Profile ping failed for profiles/$profileId (${updateErr?.message}); verifying/creating doc")
+            ensureRemoteProfileExistsAndSync(
+                profileId = profileId,
+                displayName = displayName,
+                pinHash = pinHash,
+                pinSalt = pinSalt,
+                devices = devices,
+                watchlistCount = watchlistCount,
+                historyCount = historyCount,
+                followedCount = followedCount,
+                cardColor = cardColor,
+                avatarId = avatarId,
+                nowMs = nowMs,
+            )
         }
     }
 
@@ -648,6 +888,8 @@ class ProfileAndSyncRepository(
             p[KEY_CREATED_AT_MS] = restoredCreatedAtMs
             p.remove(KEY_PENDING_REVEAL_PIN)
             p[KEY_FIRST_MODAL_ACK] = true
+            p[KEY_REMOTE_PROFILE_SYNCED] = true
+            p.remove(KEY_LAST_REMOTE_ERROR)
         }
 
         runCatching {
@@ -663,6 +905,8 @@ class ProfileAndSyncRepository(
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
+        }.onFailure { err ->
+            Log.w(TAG, "Restored profile remote ping warning for $normalizedId: ${err.message}")
         }
         profileStateFlow.first()
     }
@@ -1009,5 +1253,7 @@ class ProfileAndSyncRepository(
         val KEY_AVATAR_ID = stringPreferencesKey("fan_avatar_id")
         val KEY_LOCAL_AVATAR_PATH = stringPreferencesKey("fan_local_avatar_path")
         val KEY_CREATED_AT_MS = longPreferencesKey("fan_created_at_ms")
+        val KEY_REMOTE_PROFILE_SYNCED = booleanPreferencesKey("fan_remote_profile_synced")
+        val KEY_LAST_REMOTE_ERROR = stringPreferencesKey("fan_last_remote_error")
     }
 }

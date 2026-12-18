@@ -18,7 +18,7 @@ object ContentSafetyFilter {
     private val KIDS_DISALLOWED_GENRE_NAMES: Set<String> = setOf("horror", "crime", "thriller", "war")
 
     private val ADULT_KEYWORDS: Set<String> = setOf(
-        "nc-17", "18+", "adult", "erotica", "porn", "xxx", "hentai", "softcore",
+        "nc-17", "18+", "adult film", "adult video", "adults only", "erotica", "porn", "xxx", "hentai", "softcore",
     )
 
     fun isExplicitlyAdult(

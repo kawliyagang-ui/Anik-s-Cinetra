@@ -184,4 +184,33 @@ class FanCardUsersLogicTest {
         val byCtId = FanCardUsersLogic.filterAndSort(list, query = "ccc333", sortOrder = FanCardUserSortOrder.NEWEST_FIRST)
         assertEquals(listOf("CT-CCC333"), byCtId.map { it.ctId })
     }
+
+    @Test
+    fun `mapRawDocument and filterAndSort include new Fan Card doc with only ctId and displayName`() {
+        val raw = mapOf<String, Any?>(
+            "ctId" to "CT-NEW999",
+            "displayName" to "Fresh Fan",
+        )
+        val mapped = FanCardUsersLogic.mapRawDocument(docId = "CT-NEW999", raw = raw)
+
+        assertEquals("CT-NEW999", mapped.ctId)
+        assertEquals("Fresh Fan", mapped.displayName)
+        assertNull(mapped.createdAtMs)
+        assertNull(mapped.lastActiveAtMs)
+
+        val sorted = FanCardUsersLogic.filterAndSort(
+            users = listOf(mapped),
+            query = "",
+            sortOrder = FanCardUserSortOrder.NEWEST_FIRST,
+        )
+        assertEquals(1, sorted.size)
+        assertEquals("CT-NEW999", sorted.single().ctId)
+
+        val searched = FanCardUsersLogic.filterAndSort(
+            users = listOf(mapped),
+            query = "Fresh",
+            sortOrder = FanCardUserSortOrder.RECENTLY_ACTIVE,
+        )
+        assertEquals(listOf("CT-NEW999"), searched.map { it.ctId })
+    }
 }

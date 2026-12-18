@@ -666,6 +666,7 @@ class MainViewModel(
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private var refreshTmdbJob: Job? = null
+    private var fanProfileEnsureJob: Job? = null
 
     init {
         refreshTmdb(force = false)
@@ -678,6 +679,8 @@ class MainViewModel(
             onNewReleaseAlertsSync(alertsEnabled)
         }
         viewModelScope.launch {
+            securityStore?.migrateSafetyDefaultsIfNeeded()
+            homeLayoutStore?.selfHealIfAllCatalogSectionsHiddenOnce()
             val sec = securityStore?.stateFlow?.first()
             if (sec != null && !coldStartLockChecked) {
                 coldStartLockChecked = true
@@ -718,6 +721,35 @@ class MainViewModel(
         val current = _tmdbState.value
         if (current.isLoading || current.isRefreshing) return
         if (HomeCacheFreshnessPolicy.isCacheExpired(current.fetchedAtMs, current.fetchedDate)) {
+            refreshTmdb(force = true)
+        }
+    }
+
+    fun selfHealEmptyHomeIfNeeded(rawCatalogCount: Int, visibleCatalogCount: Int) {
+        if (rawCatalogCount <= 0 || visibleCatalogCount > 0) return
+        viewModelScope.launch {
+            val healedSafety = securityStore?.selfHealSafetyForEmptyHomeOnce(
+                rawMovieCount = rawCatalogCount,
+                visibleMovieCount = visibleCatalogCount,
+            ) ?: false
+            val healedLayout = homeLayoutStore?.selfHealIfAllCatalogSectionsHiddenOnce() ?: false
+            if (healedSafety || healedLayout) {
+                _selectedGenreFilter.value = null
+            }
+        }
+    }
+
+    fun resetHomeSafetyAndLayoutFilters() {
+        viewModelScope.launch {
+            _selectedGenreFilter.value = null
+            homeLayoutStore?.resetToDefault()
+            val sec = securityState.value
+            if (sec.kidsProfileEnabled && !sec.hasKidsPin) {
+                securityStore?.setKidsProfileEnabled(false)
+            }
+            if (sec.restrictAdultEnabled && !sec.hasAdultRestrictionPin) {
+                securityStore?.setRestrictAdultEnabled(false)
+            }
             refreshTmdb(force = true)
         }
     }
@@ -790,7 +822,6 @@ class MainViewModel(
                     return@launch
                 }
             } else {
-                homeCatalogCacheStore?.clear()
                 _browseFeedsState.value = emptyMap()
             }
 
@@ -902,39 +933,83 @@ class MainViewModel(
                                 todayReleasedTv = todayTv,
                             )
                         )
+                        _tmdbState.value = TmdbDiscoveryState(
+                            isLoading = false,
+                            isRefreshing = false,
+                            fetchedAtMs = completedMs,
+                            fetchedDate = completedDate,
+                            trending = mergedTrending,
+                            trendingMovies = trendingMovies,
+                            trendingTv = trendingTv,
+                            popularMovies = popularMoviesPage.items,
+                            latestMovies = latest,
+                            topRatedMovies = topRated,
+                            popularTv = popularTvPage.items,
+                            latestTv = latestTv,
+                            netflixMovies = ottMoviesMap[OttPlatform.NETFLIX.key].orEmpty(),
+                            primeMovies = ottMoviesMap[OttPlatform.PRIME.key].orEmpty(),
+                            disneyMovies = ottMoviesMap[OttPlatform.DISNEY.key].orEmpty(),
+                            ottMoviesByPlatform = ottMoviesMap,
+                            ottTvByPlatform = ottTvMap,
+                            topRatedTv = topTv,
+                            upcomingMovies = upMovies,
+                            upcomingTv = upTv,
+                            genres = genres,
+                            moviesPage = popularMoviesPage.page,
+                            moviesTotalPages = popularMoviesPage.totalPages,
+                            moviesCatalogExtra = emptyList(),
+                            tvPage = popularTvPage.page,
+                            tvTotalPages = popularTvPage.totalPages,
+                            tvCatalogExtra = emptyList(),
+                            todayReleasedMovies = todayMovies,
+                            todayReleasedTv = todayTv,
+                        )
+                    } else {
+                        val current = _tmdbState.value
+                        val stillHasInMemory = current.trendingMovies.isNotEmpty() ||
+                            current.latestMovies.isNotEmpty() ||
+                            current.popularMovies.isNotEmpty() ||
+                            current.trending.isNotEmpty()
+                        if (stillHasInMemory) {
+                            _tmdbState.value = current.copy(isLoading = false, isRefreshing = false)
+                        } else {
+                            val diskFallback = homeCatalogCacheStore?.readIfFresh(nowMs = Long.MAX_VALUE, todayDate = todayIso)
+                            if (diskFallback != null && (diskFallback.trendingMovies.isNotEmpty() || diskFallback.latestMovies.isNotEmpty() || diskFallback.popularMovies.isNotEmpty())) {
+                                _tmdbState.value = current.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    fetchedAtMs = diskFallback.fetchedAtMs,
+                                    fetchedDate = diskFallback.fetchedDate,
+                                    trending = diskFallback.trending,
+                                    trendingMovies = diskFallback.trendingMovies,
+                                    trendingTv = diskFallback.trendingTv,
+                                    popularMovies = diskFallback.popularMovies,
+                                    latestMovies = diskFallback.latestMovies,
+                                    topRatedMovies = diskFallback.topRatedMovies,
+                                    popularTv = diskFallback.popularTv,
+                                    latestTv = diskFallback.latestTv,
+                                    netflixMovies = diskFallback.ottMoviesByPlatform[OttPlatform.NETFLIX.key].orEmpty(),
+                                    primeMovies = diskFallback.ottMoviesByPlatform[OttPlatform.PRIME.key].orEmpty(),
+                                    disneyMovies = diskFallback.ottMoviesByPlatform[OttPlatform.DISNEY.key].orEmpty(),
+                                    ottMoviesByPlatform = diskFallback.ottMoviesByPlatform,
+                                    ottTvByPlatform = diskFallback.ottTvByPlatform,
+                                    topRatedTv = diskFallback.topRatedTv,
+                                    upcomingMovies = diskFallback.upcomingMovies,
+                                    upcomingTv = diskFallback.upcomingTv,
+                                    genres = diskFallback.genres,
+                                    todayReleasedMovies = diskFallback.todayReleasedMovies,
+                                    todayReleasedTv = diskFallback.todayReleasedTv,
+                                    error = null,
+                                )
+                            } else {
+                                _tmdbState.value = current.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    error = "Unable to load TMDB catalog right now. Tap Retry.",
+                                )
+                            }
+                        }
                     }
-
-                    _tmdbState.value = TmdbDiscoveryState(
-                        isLoading = false,
-                        isRefreshing = false,
-                        fetchedAtMs = if (hasAnyCatalog) completedMs else 0L,
-                        fetchedDate = if (hasAnyCatalog) completedDate else "",
-                        trending = mergedTrending,
-                        trendingMovies = trendingMovies,
-                        trendingTv = trendingTv,
-                        popularMovies = popularMoviesPage.items,
-                        latestMovies = latest,
-                        topRatedMovies = topRated,
-                        popularTv = popularTvPage.items,
-                        latestTv = latestTv,
-                        netflixMovies = ottMoviesMap[OttPlatform.NETFLIX.key].orEmpty(),
-                        primeMovies = ottMoviesMap[OttPlatform.PRIME.key].orEmpty(),
-                        disneyMovies = ottMoviesMap[OttPlatform.DISNEY.key].orEmpty(),
-                        ottMoviesByPlatform = ottMoviesMap,
-                        ottTvByPlatform = ottTvMap,
-                        topRatedTv = topTv,
-                        upcomingMovies = upMovies,
-                        upcomingTv = upTv,
-                        genres = genres,
-                        moviesPage = popularMoviesPage.page,
-                        moviesTotalPages = popularMoviesPage.totalPages,
-                        moviesCatalogExtra = emptyList(),
-                        tvPage = popularTvPage.page,
-                        tvTotalPages = popularTvPage.totalPages,
-                        tvCatalogExtra = emptyList(),
-                        todayReleasedMovies = todayMovies,
-                        todayReleasedTv = todayTv,
-                    )
                 }
                 setLanguageFilter(_selectedLanguageFilter.value)
             } catch (c: CancellationException) {
@@ -3094,12 +3169,20 @@ class MainViewModel(
 
     fun ensureAutoFanProfile() {
         val repo = profileAndSyncRepository ?: return
-        viewModelScope.launch {
+        if (fanProfileEnsureJob?.isActive == true) return
+        fanProfileEnsureJob = viewModelScope.launch {
             repo.ensureAutoCreatedProfile(
                 watchlistCount = watchlist.value.size,
                 historyCount = recentlyViewed.value.size,
                 followedCount = followedSeries.value.size,
             )
+        }
+    }
+
+    fun retryPendingFanProfileRemoteSync() {
+        val current = fanProfileState.value
+        if (current.profileId.isBlank() || !current.remoteProfileSynced) {
+            ensureAutoFanProfile()
         }
     }
 

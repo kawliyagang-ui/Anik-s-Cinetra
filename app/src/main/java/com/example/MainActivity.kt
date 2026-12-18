@@ -474,6 +474,7 @@ private fun CinetraMainShell(
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     needsInstallPermission = !AppInstaller.canInstallPackages(context)
+                    viewModel.retryPendingFanProfileRemoteSync()
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_START -> {
                     viewModel.checkAppLockOnForeground()

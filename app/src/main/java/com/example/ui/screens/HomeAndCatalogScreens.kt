@@ -280,6 +280,51 @@ fun HomeScreen(
         return if (selectedGenre == null) safe else safe.filter { it.genres.any { g -> g.equals(selectedGenre, true) } }
     }
 
+    val rawCatalogCount = firestoreMovies.size +
+        tmdbPopularMovies.size +
+        tmdbTrendingMovies.size +
+        tmdbLatestMovies.size +
+        firestoreTv.size +
+        tmdbPopularTv.size +
+        tmdbLatestTv.size
+
+    val filteredCatalogCount = remember(
+        firestoreMovies,
+        tmdbPopularMovies,
+        tmdbTrendingMovies,
+        tmdbLatestMovies,
+        firestoreTv,
+        tmdbPopularTv,
+        tmdbLatestTv,
+        securityState,
+        selectedGenre,
+    ) {
+        (firestoreMovies + tmdbPopularMovies + tmdbTrendingMovies + tmdbLatestMovies).count { movie ->
+            ContentSafetyFilter.shouldShowMovie(
+                movie = movie,
+                kidsProfileEnabled = securityState.kidsProfileEnabled,
+                restrictAdultEnabled = securityState.restrictAdultEnabled,
+            ) && (selectedGenre == null || movie.genres.any { it.equals(selectedGenre, true) })
+        } + (firestoreTv + tmdbPopularTv + tmdbLatestTv).count { series ->
+            ContentSafetyFilter.shouldShowTv(
+                series = series,
+                kidsProfileEnabled = securityState.kidsProfileEnabled,
+                restrictAdultEnabled = securityState.restrictAdultEnabled,
+            ) && (selectedGenre == null || series.genres.any { it.equals(selectedGenre, true) })
+        }
+    }
+
+    LaunchedEffect(
+        rawCatalogCount,
+        filteredCatalogCount,
+        securityState.kidsProfileEnabled,
+        securityState.restrictAdultEnabled,
+    ) {
+        if (rawCatalogCount > 0 && filteredCatalogCount == 0) {
+            viewModel.selfHealEmptyHomeIfNeeded(rawCatalogCount, filteredCatalogCount)
+        }
+    }
+
     var selectedOttPlatform by remember { mutableStateOf("netflix") }
     val selectedLanguage by viewModel.selectedLanguageFilter.collectAsStateWithLifecycle()
     val rawLangMovies by viewModel.languageMoviesState.collectAsStateWithLifecycle()
@@ -535,6 +580,7 @@ fun HomeScreen(
         // Ordered Sections customized by user (with Admin visibility flags respected)
         val effectiveSettings = settings.normalized()
         val sectionKeys = homeLayout.sectionOrder.filter { it !in homeLayout.hiddenSections }
+        var renderedCatalogSectionsCount = 0
 
         sectionKeys.forEach { sectionKey ->
             when (sectionKey) {
@@ -632,6 +678,7 @@ fun HomeScreen(
                 }
 
                 "last_24h" -> if (newIn24Hours.isNotEmpty()) {
+                    renderedCatalogSectionsCount++
                     item(key = "sec_last_24h") {
                         Column(modifier = Modifier.padding(top = 22.dp)) {
                             HomeSectionHeader(
@@ -688,6 +735,7 @@ fun HomeScreen(
                             .sortedByDescending { it.firstAirDate }
                     )
                     if (latestReleasedMovies.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_latest_movies") {
                             MovieRowSection(
                                 title = "Latest Releases",
@@ -709,6 +757,7 @@ fun HomeScreen(
                         }
                     }
                     if (latestReleasedTv.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_latest_tv") {
                             TvRowSection(
                                 title = "Latest TV Series",
@@ -754,6 +803,7 @@ fun HomeScreen(
                     val popularTv = (adminPopularTv + dailyTmdbPopularTv)
                         .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: tv.id }
                     if (popularMovies.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_popular_movies") {
                             MovieRowSection(
                                 title = "Popular Movies",
@@ -775,6 +825,7 @@ fun HomeScreen(
                         }
                     }
                     if (popularTv.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_popular_tv_series") {
                             TvRowSection(
                                 title = "Popular TV Series",
@@ -848,6 +899,7 @@ fun HomeScreen(
                             mergedOttTv.getOrNull(i)?.let { add(OttMediaEntry.TvItem(it)) }
                         }
                     }
+                    if (ottItems.isNotEmpty()) renderedCatalogSectionsCount++
 
                     item(key = "sec_ott_trending") {
                         Column(modifier = Modifier.padding(top = 22.dp)) {
@@ -927,6 +979,7 @@ fun HomeScreen(
                     val sourceFallback = filterMovies((tmdbTopRatedMovies + tmdbTrendingMovies).filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }).distinctBy { it.id }
                     val top10Items = (adminTop10 + sourceFallback).distinctBy { it.id }.take(10)
                     if (top10Items.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_top_10_movies") {
                             Top10RowSection(
                                 title = "Top 10 Movies Today",
@@ -953,6 +1006,7 @@ fun HomeScreen(
                     val sourceFallback = filterTv((tmdb.topRatedTv.map { viewModel.tmdbDtoToTv(it, genreMap) } + tmdbPopularTv).filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }).distinctBy { it.id }
                     val top10TvItems = (adminTop10Tv + sourceFallback).distinctBy { it.id }.take(10)
                     if (top10TvItems.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_top_10_series") {
                             Top10TvRowSection(
                                 title = "Top 10 TV Shows Today",
@@ -992,6 +1046,7 @@ fun HomeScreen(
                             adult = tv.adult,
                         )
                     }).distinctBy { it.title }
+                    if (combinedLangItems.isNotEmpty()) renderedCatalogSectionsCount++
 
                     item(key = "sec_browse_language") {
                         Column(modifier = Modifier.padding(top = 22.dp)) {
@@ -1072,6 +1127,7 @@ fun HomeScreen(
                         }
 
                     if (upcomingEntries.isNotEmpty()) {
+                        renderedCatalogSectionsCount++
                         item(key = "sec_upcoming") {
                             Column(modifier = Modifier.padding(top = 22.dp)) {
                                 HomeSectionHeader(
@@ -1132,13 +1188,50 @@ fun HomeScreen(
             }
         }
 
-        if (firestoreMovies.isEmpty() && tmdbPopularMovies.isEmpty() && tmdbTrendingMovies.isEmpty() && tmdbLatestMovies.isEmpty() && firestoreTv.isEmpty() && tmdbPopularTv.isEmpty()) {
-            item {
-                Box(modifier = Modifier.padding(16.dp)) {
+        if (rawCatalogCount == 0 && !tmdb.isLoading && !tmdb.isRefreshing) {
+            item(key = "home_empty_catalog_fallback") {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     EmptyStateView(
                         title = "Catalog Ready",
-                        subtitle = tmdb.error ?: "Publish movies or TV shows from Cinetra Admin or configure TMDB_API_KEY in Secrets.",
+                        subtitle = tmdb.error ?: "Unable to load TMDB movies right now. Check your connection and retry.",
                     )
+                    Button(
+                        onClick = { viewModel.forceRefreshHome() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("home_retry_catalog_button"),
+                    ) {
+                        Text("Retry Loading Catalog")
+                    }
+                }
+            }
+        } else if (rawCatalogCount > 0 && renderedCatalogSectionsCount == 0) {
+            item(key = "home_filtered_empty_fallback") {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    EmptyStateView(
+                        title = "Movies Hidden by Filters or Layout",
+                        subtitle = if (securityState.kidsProfileEnabled) {
+                            "Kids Profile or Home section settings hid all catalog rows."
+                        } else {
+                            "Home sections or filters hid all movies. Reset Home layout & filters to show all movies."
+                        },
+                    )
+                    Button(
+                        onClick = { viewModel.resetHomeSafetyAndLayoutFilters() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("home_reset_filters_button"),
+                    ) {
+                        Text("Show All Movies & Reset Home")
+                    }
                 }
             }
         }

@@ -1,9 +1,12 @@
 package com.example.security
 
+import com.cinetra.shared.model.FanDeviceInfo
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.tmdb.TmdbMediaDto
 import com.example.data.ActivePingThrottlePolicy
+import com.example.data.FanProfileFirestorePayload
+import com.example.data.HomeLayoutPreferences
 import com.example.viewmodel.AppLockTimeoutPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -140,5 +143,159 @@ class SecurityAndSafetyPoliciesTest {
                 nowMs = t0 + ActivePingThrottlePolicy.ACTIVE_PING_THROTTLE_MS,
             ),
         )
+    }
+
+    @Test
+    fun `fresh profile defaults keep Kids OFF, 18+ Restriction OFF, Private Zone hidden, and normal movies visible`() {
+        val defaults = SecurityPreferencesState()
+        assertFalse(defaults.kidsProfileEnabled)
+        assertFalse(defaults.restrictAdultEnabled)
+        assertFalse(defaults.showPrivateZone)
+
+        val noGenresDto = TmdbMediaDto(
+            id = 404L,
+            title = "Young Adult Journey",
+            overview = "A coming-of-age story about adult life in Dhaka.",
+            genreIds = emptyList(),
+            adult = false,
+        )
+        val noGenresMovie = Movie(
+            id = "m_normal",
+            title = "Young Adult Journey",
+            overview = "A young adult discovers cinema.",
+            genres = emptyList(),
+            adult = false,
+        )
+        assertTrue(
+            ContentSafetyFilter.shouldShowDto(
+                noGenresDto,
+                kidsProfileEnabled = defaults.kidsProfileEnabled,
+                restrictAdultEnabled = defaults.restrictAdultEnabled,
+            ),
+        )
+        assertTrue(
+            ContentSafetyFilter.shouldShowMovie(
+                noGenresMovie,
+                kidsProfileEnabled = defaults.kidsProfileEnabled,
+                restrictAdultEnabled = defaults.restrictAdultEnabled,
+            ),
+        )
+        // Even if 18+ restriction is turned on, ordinary overview containing "adult" is NOT hidden
+        assertTrue(
+            ContentSafetyFilter.shouldShowDto(
+                noGenresDto,
+                kidsProfileEnabled = false,
+                restrictAdultEnabled = true,
+            ),
+        )
+        assertTrue(
+            ContentSafetyFilter.shouldShowMovie(
+                noGenresMovie,
+                kidsProfileEnabled = false,
+                restrictAdultEnabled = true,
+            ),
+        )
+        // Explicit adult genre or adult film keyword IS still detected
+        assertTrue(
+            ContentSafetyFilter.isExplicitlyAdult(
+                adultFlag = false,
+                title = "Midnight",
+                overview = "An explicit adult film showcase",
+                genres = emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `SafetyMigrationPolicy and HomeLayoutPreferences self-heal stuck unpinned defaults once`() {
+        assertTrue(
+            SafetyMigrationPolicy.shouldAutoResetAdultRestrictionOnUpgrade(
+                hasAdultPin = false,
+                restrictAdultEnabled = true,
+                alreadyMigrated = false,
+            ),
+        )
+        assertFalse(
+            SafetyMigrationPolicy.shouldAutoResetAdultRestrictionOnUpgrade(
+                hasAdultPin = true,
+                restrictAdultEnabled = true,
+                alreadyMigrated = false,
+            ),
+        )
+        assertFalse(
+            SafetyMigrationPolicy.shouldAutoResetAdultRestrictionOnUpgrade(
+                hasAdultPin = false,
+                restrictAdultEnabled = true,
+                alreadyMigrated = true,
+            ),
+        )
+
+        assertTrue(
+            SafetyMigrationPolicy.shouldSelfHealEmptyHome(
+                rawMovieCount = 20,
+                visibleMovieCount = 0,
+                kidsProfileEnabled = true,
+                restrictAdultEnabled = false,
+                hasKidsPin = false,
+                hasAdultPin = false,
+                alreadySelfHealed = false,
+            ),
+        )
+        assertFalse(
+            SafetyMigrationPolicy.shouldSelfHealEmptyHome(
+                rawMovieCount = 20,
+                visibleMovieCount = 0,
+                kidsProfileEnabled = true,
+                restrictAdultEnabled = false,
+                hasKidsPin = true,
+                hasAdultPin = false,
+                alreadySelfHealed = false,
+            ),
+        )
+
+        assertTrue(HomeLayoutPreferences.hasVisibleCatalogSections(emptySet()))
+        assertFalse(
+            HomeLayoutPreferences.hasVisibleCatalogSections(
+                HomeLayoutPreferences.CATALOG_CONTENT_SECTION_KEYS,
+            ),
+        )
+    }
+
+    @Test
+    fun `FanProfileFirestorePayload buildCreateMap satisfies firestore rules schema`() {
+        val allowedKeys = setOf(
+            "profileId", "ctId", "displayName", "pinHash", "pinSalt", "devices",
+            "deviceCount", "watchlistCount", "historyCount", "followedCount",
+            "reviewsCount", "cardColor", "avatarId", "authUid", "googleLinked",
+            "lastActiveAt", "createdAt", "updatedAt",
+        )
+        val requiredKeys = setOf(
+            "profileId", "displayName", "pinHash", "pinSalt", "devices",
+            "watchlistCount", "historyCount", "followedCount", "reviewsCount",
+            "createdAt", "updatedAt",
+        )
+        val payload = FanProfileFirestorePayload.buildCreateMap(
+            profileId = "ct-k9m2p4",
+            displayName = "Anik Das",
+            pinHash = "0123456789abcdef0123456789abcdef",
+            pinSalt = "abcdef123456",
+            devices = listOf(FanDeviceInfo(deviceId = "dev1", deviceName = "Pixel 8", lastActiveMs = 1_700_000_000_000L)),
+            watchlistCount = 0,
+            historyCount = 0,
+            followedCount = 0,
+            googleLinked = false,
+            authUid = null,
+            cardColor = "deep_red",
+            avatarId = "cinema_reel",
+            lastActiveAtVal = "SERVER_TS",
+            createdAtVal = "SERVER_TS",
+            updatedAtVal = "SERVER_TS",
+        )
+        assertTrue(payload.keys.containsAll(requiredKeys))
+        assertTrue(allowedKeys.containsAll(payload.keys))
+        assertEquals("CT-K9M2P4", payload["profileId"])
+        assertEquals("CT-K9M2P4", payload["ctId"])
+        assertFalse(payload.containsKey("authUid"))
+        assertEquals(1, payload["deviceCount"])
     }
 }

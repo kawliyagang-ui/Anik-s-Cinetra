@@ -20,7 +20,7 @@ data class SecurityPreferencesState(
     val hasAppLockPin: Boolean = false,
     val appLockBiometricEnabled: Boolean = false,
     val appLockRecoveryHash: String = "",
-    val restrictAdultEnabled: Boolean = true,
+    val restrictAdultEnabled: Boolean = false,
     val hasAdultRestrictionPin: Boolean = false,
     val showPrivateZone: Boolean = false,
     val lockPrivateZoneWithPin: Boolean = true,
@@ -31,6 +31,29 @@ data class SecurityPreferencesState(
     val adultPinAttempts: PinAttemptState = PinAttemptState(),
     val privateZonePinAttempts: PinAttemptState = PinAttemptState(),
 )
+
+object SafetyMigrationPolicy {
+    fun shouldAutoResetAdultRestrictionOnUpgrade(
+        hasAdultPin: Boolean,
+        restrictAdultEnabled: Boolean,
+        alreadyMigrated: Boolean,
+    ): Boolean = !alreadyMigrated && !hasAdultPin && restrictAdultEnabled
+
+    fun shouldSelfHealEmptyHome(
+        rawMovieCount: Int,
+        visibleMovieCount: Int,
+        kidsProfileEnabled: Boolean,
+        restrictAdultEnabled: Boolean,
+        hasKidsPin: Boolean,
+        hasAdultPin: Boolean,
+        alreadySelfHealed: Boolean,
+    ): Boolean {
+        if (alreadySelfHealed || rawMovieCount <= 0 || visibleMovieCount > 0) return false
+        val unpinnedKidsBlocking = kidsProfileEnabled && !hasKidsPin
+        val unpinnedAdultBlocking = restrictAdultEnabled && !hasAdultPin
+        return unpinnedKidsBlocking || unpinnedAdultBlocking
+    }
+}
 
 enum class SecurityPinScope {
     APP_LOCK,
@@ -49,7 +72,7 @@ class SecurityPreferencesStore(private val context: Context) {
             hasAppLockPin = !prefs[KEY_APP_LOCK_PIN_HASH].isNullOrBlank(),
             appLockBiometricEnabled = prefs[KEY_APP_LOCK_BIOMETRIC] ?: false,
             appLockRecoveryHash = prefs[KEY_APP_LOCK_RECOVERY_HASH].orEmpty(),
-            restrictAdultEnabled = prefs[KEY_RESTRICT_ADULT_ENABLED] ?: true,
+            restrictAdultEnabled = prefs[KEY_RESTRICT_ADULT_ENABLED] ?: false,
             hasAdultRestrictionPin = !prefs[KEY_ADULT_PIN_HASH].isNullOrBlank(),
             showPrivateZone = prefs[KEY_SHOW_PRIVATE_ZONE] ?: false,
             lockPrivateZoneWithPin = prefs[KEY_LOCK_PRIVATE_ZONE_PIN] ?: true,
@@ -176,7 +199,7 @@ class SecurityPreferencesStore(private val context: Context) {
             prefs[KEY_KIDS_LOCK_UNTIL] = 0L
             prefs.remove(KEY_KIDS_PIN_HASH)
             prefs.remove(KEY_KIDS_PIN_SALT)
-            prefs[KEY_RESTRICT_ADULT_ENABLED] = true
+            prefs[KEY_RESTRICT_ADULT_ENABLED] = false
             prefs[KEY_ADULT_FAILS] = 0
             prefs[KEY_ADULT_LOCK_UNTIL] = 0L
             prefs.remove(KEY_ADULT_PIN_HASH)
@@ -248,10 +271,69 @@ class SecurityPreferencesStore(private val context: Context) {
         context.securityPrefsDataStore.edit { prefs ->
             prefs.remove(KEY_ADULT_PIN_HASH)
             prefs.remove(KEY_ADULT_PIN_SALT)
-            prefs[KEY_RESTRICT_ADULT_ENABLED] = true
+            prefs[KEY_RESTRICT_ADULT_ENABLED] = false
             prefs[KEY_ADULT_FAILS] = 0
             prefs[KEY_ADULT_LOCK_UNTIL] = 0L
         }
+    }
+
+    /**
+     * One-time v1.8.4 migration: previous versions defaulted `restrict_adult_enabled` to true.
+     * For existing users without an explicit 18+ PIN lock, reset it to false once on upgrade.
+     */
+    suspend fun migrateSafetyDefaultsIfNeeded(): Boolean {
+        var changed = false
+        context.securityPrefsDataStore.edit { prefs ->
+            val alreadyMigrated = prefs[KEY_SAFETY_DEFAULTS_MIGRATED_V184] ?: false
+            val hasAdultPin = !prefs[KEY_ADULT_PIN_HASH].isNullOrBlank()
+            val storedRestrict = prefs[KEY_RESTRICT_ADULT_ENABLED]
+            if (SafetyMigrationPolicy.shouldAutoResetAdultRestrictionOnUpgrade(
+                    hasAdultPin = hasAdultPin,
+                    restrictAdultEnabled = storedRestrict ?: false,
+                    alreadyMigrated = alreadyMigrated,
+                )
+            ) {
+                prefs[KEY_RESTRICT_ADULT_ENABLED] = false
+                changed = true
+            }
+            if (!alreadyMigrated) {
+                prefs[KEY_SAFETY_DEFAULTS_MIGRATED_V184] = true
+            }
+        }
+        return changed
+    }
+
+    /**
+     * One-time self-heal if raw Home catalog has movies/series yet safety filters leave 0 visible titles.
+     */
+    suspend fun selfHealSafetyForEmptyHomeOnce(
+        rawMovieCount: Int,
+        visibleMovieCount: Int,
+    ): Boolean {
+        var healed = false
+        context.securityPrefsDataStore.edit { prefs ->
+            val alreadySelfHealed = prefs[KEY_HOME_EMPTY_SELF_HEALED_V184] ?: false
+            val kidsEnabled = prefs[KEY_KIDS_ENABLED] ?: false
+            val restrictAdult = prefs[KEY_RESTRICT_ADULT_ENABLED] ?: false
+            val hasKidsPin = !prefs[KEY_KIDS_PIN_HASH].isNullOrBlank()
+            val hasAdultPin = !prefs[KEY_ADULT_PIN_HASH].isNullOrBlank()
+            if (SafetyMigrationPolicy.shouldSelfHealEmptyHome(
+                    rawMovieCount = rawMovieCount,
+                    visibleMovieCount = visibleMovieCount,
+                    kidsProfileEnabled = kidsEnabled,
+                    restrictAdultEnabled = restrictAdult,
+                    hasKidsPin = hasKidsPin,
+                    hasAdultPin = hasAdultPin,
+                    alreadySelfHealed = alreadySelfHealed,
+                )
+            ) {
+                if (kidsEnabled && !hasKidsPin) prefs[KEY_KIDS_ENABLED] = false
+                if (restrictAdult && !hasAdultPin) prefs[KEY_RESTRICT_ADULT_ENABLED] = false
+                prefs[KEY_HOME_EMPTY_SELF_HEALED_V184] = true
+                healed = true
+            }
+        }
+        return healed
     }
 
     suspend fun recordBackgroundedAt(nowMs: Long = System.currentTimeMillis()) {
@@ -326,5 +408,7 @@ class SecurityPreferencesStore(private val context: Context) {
         val KEY_PRIVATE_ZONE_PIN_SALT = stringPreferencesKey("private_zone_pin_salt")
         val KEY_PRIVATE_ZONE_FAILS = intPreferencesKey("private_zone_fails")
         val KEY_PRIVATE_ZONE_LOCK_UNTIL = longPreferencesKey("private_zone_lock_until")
+        val KEY_SAFETY_DEFAULTS_MIGRATED_V184 = booleanPreferencesKey("safety_defaults_migrated_v184")
+        val KEY_HOME_EMPTY_SELF_HEALED_V184 = booleanPreferencesKey("home_empty_self_healed_v184")
     }
 }
