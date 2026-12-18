@@ -57,16 +57,18 @@ class ThemePreferencesStore internal constructor(
 
     fun readInitialSync(): AppThemeState {
         val prefs = bootstrapPrefs ?: return AppThemeState()
-        val mode = CinetraThemeMode.fromStorageKey(prefs.getString(KEY_MODE, null))
-        val argb = prefs.getLong(KEY_ARGB, CinetraThemeDefaults.DefaultAccentArgb) or 0xFF000000L
-        val hex = prefs.getString(KEY_HEX, null) ?: CinetraColorMath.formatColorHex(CinetraColorMath.colorFromArgbLong(argb))
-        val isCustom = prefs.getBoolean(KEY_IS_CUSTOM, false)
-        return AppThemeState(
-            themeMode = mode,
-            accentColorArgb = argb,
-            customHexInput = hex,
-            isCustomAccent = isCustom,
-        )
+        return runCatching {
+            val mode = CinetraThemeMode.fromStorageKey(prefs.getString(KEY_MODE, null))
+            val argb = prefs.getLong(KEY_ARGB, CinetraThemeDefaults.DefaultAccentArgb) or 0xFF000000L
+            val hex = prefs.getString(KEY_HEX, null) ?: CinetraColorMath.formatColorHex(CinetraColorMath.colorFromArgbLong(argb))
+            val isCustom = prefs.getBoolean(KEY_IS_CUSTOM, false)
+            AppThemeState(
+                themeMode = mode,
+                accentColorArgb = argb,
+                customHexInput = hex,
+                isCustomAccent = isCustom,
+            )
+        }.getOrDefault(AppThemeState())
     }
 
     val themeState: Flow<AppThemeState> = dataStore.data.map { prefs ->

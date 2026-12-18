@@ -119,7 +119,8 @@ class CinetraDownloadService : Service() {
                 mgr.notify(DownloadNotificationHelper.FOREGROUND_NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to promote download service to foreground", e)
+            Log.e(TAG, "Failed to promote download service to foreground; stopping service to avoid ANR/crash", e)
+            runCatching { stopSelf() }
         }
     }
 

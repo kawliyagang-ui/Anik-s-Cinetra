@@ -138,6 +138,10 @@ import com.example.ui.player.PlayerSettingsScreen
 import com.example.ui.player.StreamRipResolverDialog
 import com.example.ui.player.VidRiftPlayerScreen
 import com.example.theme.ThemePreferencesStore
+import com.example.theme.AppThemeState
+import com.example.ui.splash.CinetraAppOpeningSplash
+import com.example.ui.recovery.CinetraStartupRecoveryScreen
+import com.example.ui.recovery.StartupRecoveryHelper
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -204,41 +208,59 @@ class MainActivity : ComponentActivity() {
     private var openDownloadsSignal by mutableStateOf(0)
     private var notificationDeepLinkTarget by mutableStateOf<NotificationDeepLinkTarget?>(null)
     private var notificationDeepLinkSignal by mutableStateOf(0)
+    private var fatalStartupError by mutableStateOf<Throwable?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        ReleaseNotificationHelper.ensureChannel(applicationContext)
-        consumeOpenDownloadsIntent(intent)
-        consumeNotificationDeepLinkIntent(intent)
-        val themeStore = ThemePreferencesStore(applicationContext)
-        val initialTheme = themeStore.readInitialSync()
+        runCatching { ReleaseNotificationHelper.ensureChannel(applicationContext) }
+        runCatching { consumeOpenDownloadsIntent(intent) }
+        runCatching { consumeNotificationDeepLinkIntent(intent) }
+        val themeStore = runCatching { ThemePreferencesStore(applicationContext) }.getOrNull()
+        val initialTheme = themeStore?.readInitialSync() ?: AppThemeState()
         setContent {
-            val activeTheme by themeStore.themeState.collectAsStateWithLifecycle(initialValue = initialTheme)
-            CinetraTheme(
-                themeMode = activeTheme.themeMode,
-                accentColor = activeTheme.accentColor,
-            ) {
-                val palette = CinetraTheme.palette
-                val view = LocalView.current
-                if (!view.isInEditMode) {
-                    SideEffect {
-                        val window = (view.context as? Activity)?.window
-                        if (window != null) {
-                            val controller = WindowCompat.getInsetsController(window, view)
-                            controller.isAppearanceLightStatusBars = !palette.isDark
-                            controller.isAppearanceLightNavigationBars = !palette.isDark
+            val fatalError = fatalStartupError
+            if (fatalError != null) {
+                CinetraStartupRecoveryScreen(
+                    error = fatalError,
+                    onRetry = {
+                        fatalStartupError = null
+                        recreate()
+                    },
+                    onResetAppCache = {
+                        StartupRecoveryHelper.resetAppCache(applicationContext)
+                        fatalStartupError = null
+                        recreate()
+                    },
+                )
+            } else {
+                val activeTheme = themeStore?.themeState?.collectAsStateWithLifecycle(initialValue = initialTheme)?.value ?: initialTheme
+                CinetraTheme(
+                    themeMode = activeTheme.themeMode,
+                    accentColor = activeTheme.accentColor,
+                ) {
+                    val palette = CinetraTheme.palette
+                    val view = LocalView.current
+                    if (!view.isInEditMode) {
+                        SideEffect {
+                            val window = (view.context as? Activity)?.window
+                            if (window != null) {
+                                val controller = WindowCompat.getInsetsController(window, view)
+                                controller.isAppearanceLightStatusBars = !palette.isDark
+                                controller.isAppearanceLightNavigationBars = !palette.isDark
+                            }
                         }
                     }
+                    CinetraMainRoot(
+                        isInPipMode = isInPipModeState,
+                        themePreferencesStore = themeStore,
+                        openDownloadsSignal = openDownloadsSignal,
+                        notificationDeepLinkTarget = notificationDeepLinkTarget,
+                        notificationDeepLinkSignal = notificationDeepLinkSignal,
+                        onNotificationDeepLinkConsumed = { notificationDeepLinkTarget = null },
+                        onFatalError = { err -> fatalStartupError = err },
+                    )
                 }
-                CinetraMainRoot(
-                    isInPipMode = isInPipModeState,
-                    themePreferencesStore = themeStore,
-                    openDownloadsSignal = openDownloadsSignal,
-                    notificationDeepLinkTarget = notificationDeepLinkTarget,
-                    notificationDeepLinkSignal = notificationDeepLinkSignal,
-                    onNotificationDeepLinkConsumed = { notificationDeepLinkTarget = null },
-                )
             }
         }
     }
@@ -281,6 +303,7 @@ fun CinetraMainRoot(
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
     onNotificationDeepLinkConsumed: () -> Unit = {},
+    onFatalError: (Throwable) -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = CinetraTheme.palette
@@ -288,23 +311,32 @@ fun CinetraMainRoot(
         themePreferencesStore ?: ThemePreferencesStore(context.applicationContext)
     }
     val isConnected by context.observeNetworkConnected().collectAsStateWithLifecycle(initialValue = true)
+    var splashOpeningVisible by remember { mutableStateOf(!isInPipMode) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background),
-    ) {
-        if (!isInPipMode) {
-            OfflineBanner(isConnected = isConnected)
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.background),
+        ) {
+            if (!isInPipMode) {
+                OfflineBanner(isConnected = isConnected)
+            }
+            CinetraMainShell(
+                isInPipMode = isInPipMode,
+                themePreferencesStore = resolvedThemeStore,
+                openDownloadsSignal = openDownloadsSignal,
+                notificationDeepLinkTarget = notificationDeepLinkTarget,
+                notificationDeepLinkSignal = notificationDeepLinkSignal,
+                onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
+            )
         }
-        CinetraMainShell(
-            isInPipMode = isInPipMode,
-            themePreferencesStore = resolvedThemeStore,
-            openDownloadsSignal = openDownloadsSignal,
-            notificationDeepLinkTarget = notificationDeepLinkTarget,
-            notificationDeepLinkSignal = notificationDeepLinkSignal,
-            onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
-        )
+
+        if (splashOpeningVisible) {
+            CinetraAppOpeningSplash(
+                onDismiss = { splashOpeningVisible = false },
+            )
+        }
     }
 }
 
@@ -321,7 +353,10 @@ private fun CinetraMainShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val dbId = runCatching { app.getString(R.string.firestore_database_id) }.getOrNull()
+                val db = runCatching {
+                    if (!dbId.isNullOrBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+                }.getOrElse { FirebaseFirestore.getInstance() }
                 val roomDb = CinetraDatabase.getInstance(app.applicationContext)
                 val downloadsRepo = DownloadsRepository(roomDb.downloadsDao())
                 val downloadMgr = CinetraDownloadManager.getInstance(app.applicationContext)

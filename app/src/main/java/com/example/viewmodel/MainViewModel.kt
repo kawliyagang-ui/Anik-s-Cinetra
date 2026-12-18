@@ -115,6 +115,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -671,44 +672,60 @@ class MainViewModel(
     init {
         refreshTmdb(force = false)
         downloadManager.recoverInterruptedIfAny()
-        viewModelScope.launch {
-            val alertsEnabled = runCatching {
-                localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
-            }.getOrDefault(true)
-            ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
-            onNewReleaseAlertsSync(alertsEnabled)
-        }
-        viewModelScope.launch {
-            securityStore?.migrateSafetyDefaultsIfNeeded()
-            homeLayoutStore?.selfHealIfAllCatalogSectionsHiddenOnce()
-            val sec = securityStore?.stateFlow?.first()
-            if (sec != null && !coldStartLockChecked) {
-                coldStartLockChecked = true
-                if (sec.appLockEnabled && sec.hasAppLockPin) {
-                    _isAppLocked.value = true
-                }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val alertsEnabled = runCatching {
+                    localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
+                }.getOrDefault(true)
+                ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
+                onNewReleaseAlertsSync(alertsEnabled)
+            }.onFailure { e ->
+                Log.w(TAG, "Topic subscription sync failed on startup: ${e.message}")
             }
         }
-        viewModelScope.launch {
-            val followed = followedSeriesStore?.getSnapshot().orEmpty()
-            onFollowedSeriesSync(followed.isNotEmpty())
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                securityStore?.migrateSafetyDefaultsIfNeeded()
+                homeLayoutStore?.selfHealIfAllCatalogSectionsHiddenOnce()
+                val sec = securityStore?.stateFlow?.first()
+                if (sec != null && !coldStartLockChecked) {
+                    coldStartLockChecked = true
+                    if (sec.appLockEnabled && sec.hasAppLockPin) {
+                        _isAppLocked.value = true
+                    }
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "Safety migration or app lock check failed on startup: ${e.message}")
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val followed = followedSeriesStore?.getSnapshot().orEmpty()
+                onFollowedSeriesSync(followed.isNotEmpty())
+            }.onFailure { e ->
+                Log.w(TAG, "Followed series sync failed on startup: ${e.message}")
+            }
         }
         // Debounced (~2s) automatic Google Cinetra Sync whenever local library or non-PIN settings change
         if (profileAndSyncRepository != null) {
-            viewModelScope.launch {
-                combine(
-                    watchlist,
-                    recentlyViewed,
-                    followedSeries,
-                    homeLayout,
-                    themeState,
-                ) { _, _, _, _, _ -> Unit }
-                    .drop(1)
-                    .collect {
-                        if (!isApplyingCloudSync && !fanProfileState.value.googleUid.isNullOrBlank()) {
-                            scheduleCloudSync()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    combine(
+                        watchlist,
+                        recentlyViewed,
+                        followedSeries,
+                        homeLayout,
+                        themeState,
+                    ) { _, _, _, _, _ -> Unit }
+                        .drop(1)
+                        .collect {
+                            if (!isApplyingCloudSync && !fanProfileState.value.googleUid.isNullOrBlank()) {
+                                scheduleCloudSync()
+                            }
                         }
-                    }
+                }.onFailure { e ->
+                    Log.w(TAG, "Cloud sync observer encountered error: ${e.message}")
+                }
             }
         }
     }

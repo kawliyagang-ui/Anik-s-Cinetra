@@ -59,22 +59,36 @@ fun handleFirestoreError(
 }
 
 fun Context.observeNetworkConnected(): Flow<Boolean> = callbackFlow {
-    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    fun isConnected(): Boolean {
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    val cm = runCatching { getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }.getOrNull()
+    if (cm == null) {
+        trySend(true)
+        awaitClose { }
+        return@callbackFlow
     }
+    fun isConnected(): Boolean = runCatching {
+        val active = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
+
     trySend(isConnected())
     val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { trySend(true) }
         override fun onLost(network: Network) { trySend(isConnected()) }
     }
-    val request = NetworkRequest.Builder()
-        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        .build()
-    cm.registerNetworkCallback(request, callback)
-    awaitClose { cm.unregisterNetworkCallback(callback) }
+    val registered = runCatching {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        cm.registerNetworkCallback(request, callback)
+        true
+    }.getOrDefault(false)
+
+    awaitClose {
+        if (registered) {
+            runCatching { cm.unregisterNetworkCallback(callback) }
+        }
+    }
 }
 
 object UrlValidator {

@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -593,10 +594,14 @@ class ProfileAndSyncRepository(
             avatarId = null,
         )
         val created = runCatching {
-            firestore.collection("profiles").document(profileId).set(payloadWithVisuals).await()
+            withTimeoutOrNull(5_000L) {
+                firestore.collection("profiles").document(profileId).set(payloadWithVisuals).await()
+            } ?: throw IllegalStateException("Firestore remote create timed out")
         }.recoverCatching { firstErr ->
             Log.w(TAG, "Retrying profiles/$profileId create without visual fields: ${firstErr.message}")
-            firestore.collection("profiles").document(profileId).set(basePayload).await()
+            withTimeoutOrNull(5_000L) {
+                firestore.collection("profiles").document(profileId).set(basePayload).await()
+            } ?: throw IllegalStateException("Firestore fallback create timed out")
         }
         return if (created.isSuccess) {
             context.fanProfileDataStore.edit { p ->
@@ -632,7 +637,9 @@ class ProfileAndSyncRepository(
         nowMs: Long,
     ) {
         val docRef = firestore.collection("profiles").document(profileId)
-        val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+        val existingSnap = runCatching {
+            withTimeoutOrNull(5_000L) { docRef.get().await() }
+        }.getOrNull()
         if (existingSnap != null && existingSnap.exists()) {
             val currentUid = auth.currentUser?.uid
             val googleLinked = currentUid != null
@@ -661,9 +668,11 @@ class ProfileAndSyncRepository(
                 avatarId = null,
             )
             val updated = runCatching {
-                docRef.update(updateWithVisuals).await()
+                withTimeoutOrNull(5_000L) { docRef.update(updateWithVisuals).await() }
+                    ?: throw IllegalStateException("Profile update timed out")
             }.recoverCatching {
-                docRef.update(baseUpdate).await()
+                withTimeoutOrNull(5_000L) { docRef.update(baseUpdate).await() }
+                    ?: throw IllegalStateException("Profile fallback update timed out")
             }
             if (updated.isSuccess) {
                 context.fanProfileDataStore.edit { p ->

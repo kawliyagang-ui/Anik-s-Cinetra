@@ -187,10 +187,14 @@ class CinetraDownloadManager(
      */
     fun recoverInterruptedIfAny() {
         scope.launch {
-            val runnable = repository.getRunnableDownloadsFifo()
-            if (runnable.isNotEmpty() && activeDownloadId == null) {
-                CinetraDownloadService.startOrSync(appContext)
-                queueSignals.trySend(Unit)
+            runCatching {
+                val runnable = repository.getRunnableDownloadsFifo()
+                if (runnable.isNotEmpty() && activeDownloadId == null) {
+                    CinetraDownloadService.startOrSync(appContext)
+                    queueSignals.trySend(Unit)
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "Safe recovery of interrupted downloads encountered error", e)
             }
         }
     }
