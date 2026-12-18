@@ -121,7 +121,7 @@ class CinetraPlayerController(
         item: UniversalPlaybackItem,
         initialSubtitleDelayMs: Long = 0L,
         initialSubtitleStyle: SubtitleStyleSettings = settingsProvider().subtitleStyle,
-        autoPlay: Boolean = true,
+        autoPlay: Boolean = settingsProvider().autoplayOnOpen,
     ) {
         if (isReleased) return
         val settings = settingsProvider()
@@ -130,6 +130,7 @@ class CinetraPlayerController(
         currentItem = item
         currentSubtitleStyle = initialSubtitleStyle.sanitized()
         currentSubtitleDelayMs = CinetraSubtitleMapper.clampDelayMs(initialSubtitleDelayMs)
+        val initialAudioDelayMs = settings.defaultAudioSyncMs.coerceIn(-10_000L, 10_000L)
         playWhenReady = autoPlay
         isPausedFlag = !autoPlay
         isBufferingFlag = autoPlay
@@ -179,6 +180,7 @@ class CinetraPlayerController(
             activeSpeed = settings.defaultPlaybackSpeed,
             scaleMode = settings.defaultScaleMode,
             externalSubtitles = item.externalSubtitles,
+            audioDelayMs = initialAudioDelayMs,
             subtitleDelayMs = currentSubtitleDelayMs,
             audioBoostPercent = settings.safeAudioBoostPercent.coerceIn(0, 50),
             serverOptions = item.serverOptions,
@@ -213,6 +215,9 @@ class CinetraPlayerController(
         mpvEngine.setScaleMode(settings.defaultScaleMode)
         mpvEngine.setHlsMaxBitrate(if (capActive) DataSaverQualityPolicy.DATA_SAVER_MAX_HLS_BITRATE_BPS else null)
         mpvEngine.setSafeBoost(settings.safeAudioBoostPercent)
+        if (initialAudioDelayMs != 0L) {
+            mpvEngine.setAudioDelayMs(initialAudioDelayMs)
+        }
         if (autoPlay) {
             audioFocusHelper.requestFocus()
         }
@@ -921,15 +926,24 @@ class CinetraPlayerController(
         }
         if (!pendingAutoSubSelected && subtitleTracks.isNotEmpty()) {
             pendingAutoSubSelected = true
-            val chosen = CinetraTrackSelector.chooseInitialSubtitleTrack(subtitleTracks, settings.autoDetectSubtitles)
-            if (chosen == null && !settings.autoDetectSubtitles) {
+            val shouldAutoEnable = settings.subtitlesDefaultEnabled
+            val chosen = if (shouldAutoEnable) {
+                CinetraTrackSelector.chooseInitialSubtitleTrack(subtitleTracks, settings.autoDetectSubtitles)
+            } else {
+                null
+            }
+            if (chosen == null) {
                 engine?.selectSubtitleTrack(null)
-            } else if (chosen != null && !chosen.isSelected) {
+            } else if (!chosen.isSelected) {
                 engine?.selectSubtitleTrack(chosen.index)
             }
         }
 
-        val activeSubCodec = subtitleTracks.firstOrNull { it.isSelected }?.codec
+        val activeSubCodec = if (settings.subtitlesDefaultEnabled) {
+            subtitleTracks.firstOrNull { it.isSelected }?.codec
+        } else {
+            null
+        }
         engine?.applySubtitleStyle(
             settings = currentSubtitleStyle,
             controlsInsetActive = controlsInsetActive,
@@ -948,6 +962,18 @@ class CinetraPlayerController(
             val capped = DataSaverQualityPolicy.chooseDataSaverVideoTrack(videoTracks)
             if (capped != null && !capped.isSelected) {
                 engine?.selectVideoTrack(capped.index)
+            }
+        } else if (videoTracks.size > 1) {
+            val targetH = settings.defaultQuality.targetHeight
+            if (targetH != null) {
+                val matchedQualityTrack = CinetraTrackSelector.filterSelectableVideoTracks(videoTracks)
+                    .filter { it.height > 0 }
+                    .sortedByDescending { it.height }
+                    .firstOrNull { it.height <= targetH }
+                    ?: CinetraTrackSelector.filterSelectableVideoTracks(videoTracks).minByOrNull { it.height }
+                if (matchedQualityTrack != null && !matchedQualityTrack.isSelected) {
+                    engine?.selectVideoTrack(matchedQualityTrack.index)
+                }
             }
         }
 

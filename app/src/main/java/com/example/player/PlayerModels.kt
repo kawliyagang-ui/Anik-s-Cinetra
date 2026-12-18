@@ -36,6 +36,18 @@ enum class ScreenOrientationPref(val label: String) {
     LANDSCAPE("Landscape"),
 }
 
+enum class DefaultQualityOption(val key: String, val label: String, val targetHeight: Int?) {
+    AUTO("auto", "Auto", null),
+    P1080("1080p", "1080p", 1080),
+    P720("720p", "720p", 720),
+    P480("480p", "480p", 480);
+
+    companion object {
+        fun fromKey(key: String?): DefaultQualityOption =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) || it.name.equals(key, ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class PlayerSettingsState(
     val decoderPreference: DecoderPreference = DecoderPreference.AUTOMATIC,
     val defaultPlaybackSpeed: Float = 1.0f,
@@ -45,15 +57,32 @@ data class PlayerSettingsState(
     val orientationPreference: ScreenOrientationPref = ScreenOrientationPref.AUTO_SENSOR,
     val subtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings.DEFAULT,
     val autoDetectSubtitles: Boolean = true,
+    val subtitlesDefaultEnabled: Boolean = false,
     val preferredAudioLanguage: String = "eng",
     val safeAudioBoostPercent: Int = 0, // 0..50% safe capped boost
     val autoplayNext: Boolean = true,
+    val autoplayOnOpen: Boolean = true,
+    val pipEnabled: Boolean = true,
+    val backgroundPlayEnabled: Boolean = false,
+    val miniPlayerEnabled: Boolean = false,
+    val defaultQuality: DefaultQualityOption = DefaultQualityOption.AUTO,
+    val skipStepSeconds: Int = 10,
+    val defaultAudioSyncMs: Long = 0L,
+    val showTimeLeft: Boolean = false,
+    val rotationLockEnabled: Boolean = false,
+    val gestureBrightnessEnabled: Boolean = true,
+    val gestureVolumeEnabled: Boolean = true,
+    val gestureSwipeSeekEnabled: Boolean = true,
+    val gestureDoubleTapSkipEnabled: Boolean = true,
+    val gestureHoldSpeedEnabled: Boolean = true,
+    val gesturePinchZoomEnabled: Boolean = true,
     val defaultScaleMode: VideoScaleMode = VideoScaleMode.FIT,
     val dataSaverEnabled: Boolean = true,
 ) {
     companion object {
         val ALLOWED_SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
         val ALLOWED_LONG_PRESS_SPEEDS = listOf(1.5f, 2.0f, 2.5f, 3.0f)
+        val ALLOWED_SKIP_STEPS = listOf(5, 10, 15, 30)
     }
 }
 

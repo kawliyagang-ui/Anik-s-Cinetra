@@ -322,6 +322,7 @@ interface TmdbApiService {
         @Query("primary_release_date.lte") primaryReleaseDateLte: String? = null,
         @Query("primary_release_year") primaryReleaseYear: Int? = null,
         @Query("vote_count.gte") voteCountGte: Int? = null,
+        @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1,
     ): TmdbPagedResponse
 
@@ -748,12 +749,18 @@ class TmdbRepository(private val apiKey: String) {
         query: String,
         page: Int = 1,
         includePeople: Boolean = true,
+        includeAdult: Boolean = false,
     ): Result<TmdbPagedResult> = runSafe {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             TmdbPagedResult(page = 1, totalPages = 1, items = emptyList())
         } else {
-            val response = service.searchMulti(apiKey, trimmed, page = page.coerceAtLeast(1))
+            val response = service.searchMulti(
+                apiKey = apiKey,
+                query = trimmed,
+                page = page.coerceAtLeast(1),
+                includeAdult = includeAdult,
+            )
             val allowed = if (includePeople) setOf("movie", "tv", "person") else setOf("movie", "tv")
             TmdbPagedResult(
                 page = response.page,
@@ -822,6 +829,7 @@ class TmdbRepository(private val apiKey: String) {
         year: Int? = null,
         sortBy: String = "popularity.desc",
         page: Int = 1,
+        includeAdult: Boolean = false,
     ): Result<TmdbPagedResult> = runSafe {
         val response = service.discoverMovies(
             apiKey = apiKey,
@@ -830,6 +838,7 @@ class TmdbRepository(private val apiKey: String) {
             sortBy = sortBy,
             primaryReleaseYear = year,
             voteCountGte = if (sortBy.startsWith("vote_average")) 25 else null,
+            includeAdult = includeAdult,
             page = page.coerceAtLeast(1),
         )
         TmdbPagedResult(

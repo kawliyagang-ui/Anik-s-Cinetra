@@ -96,4 +96,6 @@ class DownloadsRepository(private val dao: DownloadsDao) {
     }
 
     suspend fun deleteById(id: String) = dao.deleteById(id)
+
+    suspend fun clearAllSeriesHistory() = dao.clearAllSeriesHistory()
 }

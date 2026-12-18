@@ -65,7 +65,11 @@ class LocalLibraryStore(private val context: Context) {
         prefs[Keys.WIFI_ONLY_DOWNLOADS] ?: false
     }
 
+    fun isWifiOnlyDownloadsSync(): Boolean =
+        bootstrapPrefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS_SYNC, false)
+
     suspend fun setWifiOnlyDownloads(enabled: Boolean) {
+        bootstrapPrefs.edit().putBoolean(KEY_WIFI_ONLY_DOWNLOADS_SYNC, enabled).apply()
         context.cinetraLibraryDataStore.edit { prefs ->
             prefs[Keys.WIFI_ONLY_DOWNLOADS] = enabled
         }
@@ -301,6 +305,12 @@ class LocalLibraryStore(private val context: Context) {
         }
     }
 
+    suspend fun clearRecentlyViewed() {
+        context.cinetraLibraryDataStore.edit { prefs ->
+            prefs[Keys.RECENTLY_VIEWED_JSON] = "[]"
+        }
+    }
+
     private fun encodeMediaEntries(list: List<UserMediaEntry>): String {
         val arr = JSONArray()
         list.forEach { item ->
@@ -446,5 +456,6 @@ class LocalLibraryStore(private val context: Context) {
         const val KEY_HAS_CACHED_AD_SETTINGS = "has_cached_ad_settings"
         const val KEY_CACHED_AD_SMART_LINK = "cached_ad_smart_link"
         const val KEY_CACHED_AD_GATE_ENABLED = "cached_ad_gate_enabled"
+        const val KEY_WIFI_ONLY_DOWNLOADS_SYNC = "wifi_only_downloads_sync"
     }
 }

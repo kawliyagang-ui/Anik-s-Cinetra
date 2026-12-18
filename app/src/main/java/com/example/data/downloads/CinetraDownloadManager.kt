@@ -3,9 +3,15 @@ package com.example.data.downloads
 import android.app.Notification
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Environment
+import android.os.StatFs
 import android.util.Log
 import com.cinetra.shared.util.UrlValidator
+import com.example.data.AppUiPreferencesStore
+import com.example.data.DownloadLocationMode
+import com.example.data.LocalLibraryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,11 +59,19 @@ sealed interface DownloadStartOutcome {
     data class Failed(val reason: String) : DownloadStartOutcome
 }
 
+data class DownloadStorageStats(
+    val usedBytes: Long,
+    val availableBytes: Long,
+    val locationLabel: String,
+)
+
 class CinetraDownloadManager(
     context: Context,
     private val repository: DownloadsRepository,
 ) {
     private val appContext = context.applicationContext
+    private val uiPreferencesStore = AppUiPreferencesStore(appContext)
+    private val localLibraryStore = LocalLibraryStore(appContext)
     val notificationHelper = DownloadNotificationHelper(appContext)
 
     private enum class StopReason {
@@ -113,7 +127,45 @@ class CinetraDownloadManager(
 
     init {
         notificationHelper.ensureChannel()
+        applyConnectionsSetting()
         startQueueWorker()
+    }
+
+    fun applyConnectionsSetting() {
+        val option = uiPreferencesStore.getConnectionsOptionSync()
+        httpClient.dispatcher.maxRequestsPerHost = option.maxPerHost
+        httpClient.dispatcher.maxRequests = (option.maxPerHost * 2).coerceAtLeast(16)
+    }
+
+    private fun isWifiBlockedByPreference(): Boolean {
+        if (!localLibraryStore.isWifiOnlyDownloadsSync()) return false
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val active = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(active) ?: return true
+        return !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    fun computeStorageStats(): DownloadStorageStats {
+        val baseDir = resolveBaseDownloadDir()
+        baseDir.mkdirs()
+        val used = computeDirectorySizeBytes(baseDir)
+        val available = runCatching { StatFs(baseDir.absolutePath).availableBytes }.getOrDefault(0L)
+        return DownloadStorageStats(
+            usedBytes = used,
+            availableBytes = available,
+            locationLabel = uiPreferencesStore.getDownloadLocationModeSync().label,
+        )
+    }
+
+    private fun computeDirectorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var sum = 0L
+        dir.listFiles()?.forEach { child ->
+            sum += computeDirectorySizeBytes(child)
+        }
+        return sum
     }
 
     fun attachServiceController(
@@ -186,6 +238,10 @@ class CinetraDownloadManager(
      *   the in-app StreamRip resolver or explain the limitation transparently.
      */
     suspend fun initiateDownload(spec: DownloadRequestSpec): DownloadStartOutcome = withContext(Dispatchers.IO) {
+        applyConnectionsSetting()
+        if (isWifiBlockedByPreference()) {
+            return@withContext DownloadStartOutcome.Failed("Wi-Fi only downloads is enabled. Connect to Wi-Fi or turn it off in Settings → Downloads.")
+        }
         val validUrls = spec.candidateUrls.map { it.trim() }.filter { UrlValidator.isValidHttpsUrl(it) }.distinct()
         if (validUrls.isEmpty()) {
             return@withContext DownloadStartOutcome.Failed("No valid HTTPS download source URL is available.")
@@ -272,6 +328,16 @@ class CinetraDownloadManager(
                 )
                 repository.upsert(failed)
                 notificationHelper.notifyFailed(failed, failed.errorMessage ?: "Missing direct HTTPS video URL.")
+                return@launch
+            }
+            if (isWifiBlockedByPreference()) {
+                val paused = current.copy(
+                    status = DownloadStatus.PAUSED,
+                    errorMessage = "Paused: waiting for Wi-Fi connection.",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                repository.upsert(paused)
+                notificationHelper.notifyPaused(paused)
                 return@launch
             }
             if (current.id == activeDownloadId && activeTransferJob?.isActive == true) {
@@ -392,6 +458,18 @@ class CinetraDownloadManager(
                 }
                 continue
             }
+
+            if (isWifiBlockedByPreference()) {
+                val paused = next.copy(
+                    status = DownloadStatus.PAUSED,
+                    errorMessage = "Waiting for Wi-Fi connection (Wi-Fi only mode is ON).",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                repository.upsert(paused)
+                notificationHelper.notifyPaused(paused)
+                continue
+            }
+            applyConnectionsSetting()
 
             val queuedRemaining = (runnable.size - 1).coerceAtLeast(0)
             activeDownloadId = next.id
@@ -866,10 +944,18 @@ class CinetraDownloadManager(
         }
     }
 
+    private fun resolveBaseDownloadDir(): File {
+        return when (uiPreferencesStore.getDownloadLocationModeSync()) {
+            DownloadLocationMode.APP_INTERNAL_PRIVATE -> File(appContext.filesDir, "downloads/Cinetra")
+            DownloadLocationMode.APP_EXTERNAL_DOWNLOADS ->
+                appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?.let { File(it, "Cinetra") }
+                    ?: File(appContext.filesDir, "downloads/Cinetra")
+        }
+    }
+
     private fun resolveMediaDirectory(spec: DownloadRequestSpec): File {
-        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?.let { File(it, "Cinetra") }
-            ?: File(appContext.filesDir, "downloads/Cinetra")
+        val baseDir = resolveBaseDownloadDir()
         return if (spec.mediaType == "episode" && !spec.seriesId.isNullOrBlank()) {
             val seasonFolder = "season_${spec.seasonNumber ?: 1}"
             File(baseDir, "series/${DownloadValidator.sanitizeFileName(spec.seriesId)}/$seasonFolder")
@@ -879,9 +965,7 @@ class CinetraDownloadManager(
     }
 
     private fun resolveDefaultPartPath(entity: DownloadedMediaEntity): String {
-        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?.let { File(it, "Cinetra") }
-            ?: File(appContext.filesDir, "downloads/Cinetra")
+        val baseDir = resolveBaseDownloadDir()
         val ext = DownloadValidator.resolveExtension(entity.mimeType, null, entity.sourceUrl)
         val dir = if (entity.mediaType == "episode" && !entity.seriesId.isNullOrBlank()) {
             File(baseDir, "series/${DownloadValidator.sanitizeFileName(entity.seriesId)}/season_${entity.seasonNumber ?: 1}")

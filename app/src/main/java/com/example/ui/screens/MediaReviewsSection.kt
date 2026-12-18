@@ -255,21 +255,35 @@ fun MediaReviewsSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = review.displayName.ifBlank { "Cinetra Fan" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val isMine = review.authorKey == myAuthorKey
+                        FanAvatarBadge(
+                            avatarId = if (isMine) fanProfile.avatarId else "minimal_c",
+                            localPhotoPath = if (isMine) fanProfile.localAvatarPhotoPath else null,
+                            fallbackInitial = review.displayName.ifBlank { "C" },
+                            size = 38.dp,
+                            accentBorder = isMine,
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            repeat(review.rating.coerceIn(1, 5)) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = palette.goldStar,
-                                    modifier = Modifier.size(14.dp),
-                                )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = review.displayName.ifBlank { "Cinetra Fan" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                repeat(review.rating.coerceIn(1, 5)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = palette.goldStar,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }

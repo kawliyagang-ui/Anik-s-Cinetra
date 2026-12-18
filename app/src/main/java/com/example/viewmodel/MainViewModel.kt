@@ -33,9 +33,13 @@ import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
 import com.example.theme.AppThemeState
 import com.example.theme.ThemePreferencesStore
+import com.example.data.AppUiPreferencesState
+import com.example.data.AppUiPreferencesStore
 import com.example.data.CachedHomeCatalogSnapshot
 import com.example.data.CinetraMainRepository
 import com.example.data.CinetraProfileCodec
+import com.example.data.ConnectionsPerFileOption
+import com.example.data.DownloadLocationMode
 import com.example.data.HomeCatalogCacheStore
 import com.example.data.HomeLayoutPreferences
 import com.example.data.HomeLayoutPreferencesStore
@@ -47,6 +51,7 @@ import com.example.data.NonSecuritySyncSettings
 import com.example.data.NotificationPreferences
 import com.example.data.ProfileAndSyncRepository
 import com.example.data.ReviewsRepository
+import com.example.data.TvDefaultTab
 import com.example.data.ZipArchiveBrowser
 import com.example.data.ZipVideoEntry
 import com.example.data.downloads.CinetraDownloadManager
@@ -61,11 +66,13 @@ import com.example.data.localmedia.LocalSafFolderEntity
 import com.example.data.localmedia.LocalVideoEntity
 import com.example.notifications.FollowedSeriesStore
 import com.example.player.DecoderPreference
+import com.example.player.DefaultQualityOption
 import com.example.player.MediaFormatCatalog
 import com.example.player.PlayerSettingsState
 import com.example.player.PlayerSettingsStore
 import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleStyleSettings
+import com.example.profile.FanCardColorTheme
 import com.example.player.UniversalPlaybackItem
 import com.example.player.VideoScaleMode
 import com.example.search.PopularSearchChip
@@ -323,6 +330,7 @@ class MainViewModel(
     private val reviewsRepository: ReviewsRepository? = null,
     private val profileAndSyncRepository: ProfileAndSyncRepository? = null,
     private val onFollowedSeriesSync: (Boolean) -> Unit = {},
+    private val appUiPreferencesStore: AppUiPreferencesStore? = null,
 ) : ViewModel() {
 
     private companion object {
@@ -599,6 +607,16 @@ class MainViewModel(
             started = SharingStarted.Eagerly,
             initialValue = LocalFanProfileState(),
         ) ?: MutableStateFlow(LocalFanProfileState()).asStateFlow()
+
+    val appUiPrefs: StateFlow<AppUiPreferencesState> =
+        appUiPreferencesStore?.stateFlow?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AppUiPreferencesState(),
+        ) ?: MutableStateFlow(AppUiPreferencesState()).asStateFlow()
+
+    private val _privateZoneMovies = MutableStateFlow<UiState<List<Movie>>>(UiState.Success(emptyList()))
+    val privateZoneMovies: StateFlow<UiState<List<Movie>>> = _privateZoneMovies.asStateFlow()
 
     private val _isAppLocked = MutableStateFlow(false)
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
@@ -2467,6 +2485,152 @@ class MainViewModel(
         viewModelScope.launch { playerSettingsStore.updateDataSaverEnabled(enabled) }
     }
 
+    fun updateAutoplayOnOpen(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateAutoplayOnOpen(enabled) }
+    }
+
+    fun updatePipEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updatePipEnabled(enabled) }
+    }
+
+    fun updateBackgroundPlayEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateBackgroundPlayEnabled(enabled) }
+    }
+
+    fun updateMiniPlayerEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateMiniPlayerEnabled(enabled) }
+    }
+
+    fun updateDefaultQuality(quality: DefaultQualityOption) {
+        viewModelScope.launch { playerSettingsStore.updateDefaultQuality(quality) }
+    }
+
+    fun updateSkipStepSeconds(seconds: Int) {
+        viewModelScope.launch { playerSettingsStore.updateSkipStepSeconds(seconds) }
+    }
+
+    fun updateDefaultAudioSyncMs(delayMs: Long) {
+        viewModelScope.launch { playerSettingsStore.updateDefaultAudioSyncMs(delayMs) }
+    }
+
+    fun updateShowTimeLeft(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateShowTimeLeft(enabled) }
+    }
+
+    fun updateRotationLockEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateRotationLockEnabled(enabled) }
+    }
+
+    fun updateSubtitlesDefaultEnabled(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateSubtitlesDefaultEnabled(enabled) }
+    }
+
+    fun updateGestureBrightness(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGestureBrightness(enabled) }
+    }
+
+    fun updateGestureVolume(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGestureVolume(enabled) }
+    }
+
+    fun updateGestureSwipeSeek(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGestureSwipeSeek(enabled) }
+    }
+
+    fun updateGestureDoubleTapSkip(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGestureDoubleTapSkip(enabled) }
+    }
+
+    fun updateGestureHoldSpeed(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGestureHoldSpeed(enabled) }
+    }
+
+    fun updateGesturePinchZoom(enabled: Boolean) {
+        viewModelScope.launch { playerSettingsStore.updateGesturePinchZoom(enabled) }
+    }
+
+    fun resetAllPlayerSettings() {
+        viewModelScope.launch {
+            playerSettingsStore.resetAllToDefaults()
+            _actionMessage.value = "Player settings reset to defaults"
+        }
+    }
+
+    // ---- Downloads & App UI Preferences (v1.8.2) ----
+
+    fun updateCompactChips(enabled: Boolean) {
+        viewModelScope.launch { appUiPreferencesStore?.setCompactChipsEnabled(enabled) }
+    }
+
+    fun markAppTourCompleted() {
+        viewModelScope.launch { appUiPreferencesStore?.setAppTourCompleted(true) }
+    }
+
+    fun updateDownloadWithScreenOff(enabled: Boolean) {
+        viewModelScope.launch { appUiPreferencesStore?.setDownloadWithScreenOff(enabled) }
+    }
+
+    fun selectConnectionsPerFile(option: ConnectionsPerFileOption) {
+        viewModelScope.launch {
+            appUiPreferencesStore?.setConnectionsPerFile(option)
+            downloadManager.applyConnectionsSetting()
+        }
+    }
+
+    fun selectDownloadLocation(mode: DownloadLocationMode) {
+        viewModelScope.launch {
+            appUiPreferencesStore?.setDownloadLocationMode(mode)
+            _actionMessage.value = "New downloads will save to ${mode.label}"
+        }
+    }
+
+    fun moveDetailsSection(sectionKey: String, direction: Int) {
+        val store = appUiPreferencesStore ?: return
+        viewModelScope.launch {
+            val order = appUiPrefs.value.detailsLayout.normalizedOrder().toMutableList()
+            val idx = order.indexOf(sectionKey)
+            val targetIdx = idx + direction
+            if (idx in order.indices && targetIdx in order.indices) {
+                val item = order.removeAt(idx)
+                order.add(targetIdx, item)
+                store.saveDetailsSectionOrder(order)
+            }
+        }
+    }
+
+    fun setDetailsSectionVisibility(sectionKey: String, visible: Boolean) {
+        viewModelScope.launch {
+            appUiPreferencesStore?.setDetailsSectionVisibility(sectionKey, visible)
+        }
+    }
+
+    fun setDetailsTvDefaultTab(tab: TvDefaultTab) {
+        viewModelScope.launch {
+            appUiPreferencesStore?.setDetailsTvFirstTab(tab)
+        }
+    }
+
+    fun setDetailsPosterSize(size: PosterSizePreference) {
+        viewModelScope.launch {
+            appUiPreferencesStore?.setDetailsPosterSize(size)
+        }
+    }
+
+    fun resetDetailsLayoutToDefault() {
+        viewModelScope.launch {
+            appUiPreferencesStore?.resetDetailsLayout()
+            _actionMessage.value = "Details page layout reset to default"
+        }
+    }
+
+    fun clearWatchHistory() {
+        viewModelScope.launch {
+            localLibrary.clearRecentlyViewed()
+            downloadsRepository.clearAllSeriesHistory()
+            _actionMessage.value = "Watch history cleared"
+        }
+    }
+
     // ---- Parental Control, Kids Profile, 18+ Restriction & App Lock ----
 
     fun filterMoviesForSafety(list: List<Movie>): List<Movie> {
@@ -2670,6 +2834,137 @@ class MainViewModel(
         }
     }
 
+    // ---- Private Zone PIN & Catalog ----
+
+    fun setShowPrivateZone(enabled: Boolean) {
+        val store = securityStore ?: return
+        viewModelScope.launch {
+            if (enabled && securityState.value.kidsProfileEnabled) {
+                _actionMessage.value = "Turn off Kids Profile before enabling Private Zone"
+                return@launch
+            }
+            store.setShowPrivateZone(enabled)
+            _actionMessage.value = if (enabled) "Private Zone visible on Home" else "Private Zone hidden"
+            if (enabled) {
+                loadPrivateZoneContent()
+            } else {
+                _privateZoneMovies.value = UiState.Success(emptyList())
+            }
+        }
+    }
+
+    suspend fun setLockPrivateZoneWithPin(candidatePin: String?, enabled: Boolean): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        val current = securityState.value
+        if (current.hasPrivateZonePin && !enabled) {
+            val cd = current.privateZonePinAttempts.remainingCooldownSeconds()
+            if (cd > 0) return PinActionResult.Failed("Too many attempts. Wait ${cd}s.", cd)
+            if (candidatePin.isNullOrBlank() || !store.verifyScopedPin(SecurityPinScope.PRIVATE_ZONE, candidatePin)) {
+                val updated = store.stateFlow.first()
+                val nextCd = updated.privateZonePinAttempts.remainingCooldownSeconds()
+                return PinActionResult.Failed(
+                    if (nextCd > 0) "Too many wrong PINs. Wait ${nextCd}s." else "Incorrect Private Zone PIN.",
+                    nextCd,
+                )
+            }
+        }
+        store.setLockPrivateZoneWithPin(enabled)
+        _actionMessage.value = if (enabled) "Private Zone PIN lock enabled" else "Private Zone PIN lock disabled"
+        return PinActionResult.Success
+    }
+
+    suspend fun setupPrivateZonePin(newPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!PinSecurityHelper.isValidFourDigitPin(newPin)) return PinActionResult.Failed("Enter a 4-digit PIN.")
+        store.setPrivateZonePin(newPin)
+        _actionMessage.value = "Private Zone PIN saved"
+        return PinActionResult.Success
+    }
+
+    suspend fun verifyPrivateZonePin(candidatePin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        val current = securityState.value
+        val cd = current.privateZonePinAttempts.remainingCooldownSeconds()
+        if (cd > 0) {
+            return PinActionResult.Failed("Too many attempts. Wait ${cd}s.", cd)
+        }
+        val ok = store.verifyScopedPin(SecurityPinScope.PRIVATE_ZONE, candidatePin)
+        return if (ok) {
+            PinActionResult.Success
+        } else {
+            val updated = store.stateFlow.first()
+            val nextCd = updated.privateZonePinAttempts.remainingCooldownSeconds()
+            PinActionResult.Failed(
+                if (nextCd > 0) "Too many wrong PINs. Wait ${nextCd}s." else "Incorrect Private Zone PIN.",
+                nextCd,
+            )
+        }
+    }
+
+    suspend fun changePrivateZonePin(currentPin: String, newPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!PinSecurityHelper.isValidFourDigitPin(newPin)) return PinActionResult.Failed("New PIN must be 4 digits.")
+        if (!store.verifyScopedPin(SecurityPinScope.PRIVATE_ZONE, currentPin)) {
+            return PinActionResult.Failed("Current Private Zone PIN is incorrect.")
+        }
+        store.setPrivateZonePin(newPin)
+        _actionMessage.value = "Private Zone PIN updated"
+        return PinActionResult.Success
+    }
+
+    suspend fun removePrivateZonePin(currentPin: String): PinActionResult {
+        val store = securityStore ?: return PinActionResult.Failed("Security unavailable.")
+        if (!store.verifyScopedPin(SecurityPinScope.PRIVATE_ZONE, currentPin)) {
+            return PinActionResult.Failed("Incorrect Private Zone PIN.")
+        }
+        store.removePrivateZonePin()
+        _actionMessage.value = "Private Zone PIN removed"
+        return PinActionResult.Success
+    }
+
+    fun loadPrivateZoneContent(query: String = "") {
+        val sec = securityState.value
+        if (!ContentSafetyFilter.isPrivateZoneAvailable(sec.showPrivateZone, sec.kidsProfileEnabled)) {
+            _privateZoneMovies.value = UiState.Success(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            _privateZoneMovies.value = UiState.Loading
+            val fsMovies = (moviesState.value as? UiState.Success)?.data.orEmpty()
+                .filter { ContentSafetyFilter.shouldShowInPrivateZoneMovie(it, sec.showPrivateZone, sec.kidsProfileEnabled) }
+                .filter { m -> query.isBlank() || m.title.contains(query.trim(), ignoreCase = true) }
+
+            val genreMap = _tmdbState.value.genres.associate { it.id to it.name }
+            val remoteList = if (tmdbRepository.isConfigured()) {
+                val res = if (query.isBlank()) {
+                    tmdbRepository.discoverMoviesFilteredPage(
+                        sortBy = "popularity.desc",
+                        page = 1,
+                        includeAdult = true,
+                    )
+                } else {
+                    tmdbRepository.searchMultiPage(
+                        query = query.trim(),
+                        page = 1,
+                        includePeople = false,
+                        includeAdult = true,
+                    )
+                }
+                res.getOrNull()?.items.orEmpty()
+                    .filter { it.resolvedMediaType == "movie" }
+                    .filter { ContentSafetyFilter.shouldShowInPrivateZoneDto(it, sec.showPrivateZone, sec.kidsProfileEnabled) }
+                    .map { tmdbDtoToMovie(it, genreMap) }
+            } else {
+                emptyList()
+            }
+
+            val merged = (fsMovies + remoteList).distinctBy { m ->
+                m.tmdbId?.takeIf { it > 0L }?.let { "tmdb_$it" } ?: m.id
+            }
+            _privateZoneMovies.value = UiState.Success(merged)
+        }
+    }
+
     // ---- Home Layout Customize ----
 
     fun moveHomeSection(sectionKey: String, direction: Int) {
@@ -2839,6 +3134,43 @@ class MainViewModel(
         viewModelScope.launch {
             repo.removeDevice(deviceId)
             _actionMessage.value = "Device removed from Fan Card"
+        }
+    }
+
+    fun updateCardColor(theme: FanCardColorTheme) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.updateCardColor(theme).onFailure { err ->
+                _actionMessage.value = err.message ?: "Failed to update card color"
+            }
+        }
+    }
+
+    fun updateAvatarId(avatarId: String) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.updateAvatarId(avatarId).onFailure { err ->
+                _actionMessage.value = err.message ?: "Failed to update avatar"
+            }
+        }
+    }
+
+    fun saveCustomAvatarPhoto(sourceUri: Uri) {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.saveLocalAvatarPhoto(sourceUri).onSuccess {
+                _actionMessage.value = "Profile photo updated"
+            }.onFailure { err ->
+                _actionMessage.value = err.message ?: "Could not save photo"
+            }
+        }
+    }
+
+    fun clearCustomAvatarPhoto() {
+        val repo = profileAndSyncRepository ?: return
+        viewModelScope.launch {
+            repo.clearLocalAvatarPhoto()
+            _actionMessage.value = "Custom photo removed"
         }
     }
 

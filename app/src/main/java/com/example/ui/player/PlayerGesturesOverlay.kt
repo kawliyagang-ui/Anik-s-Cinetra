@@ -63,6 +63,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 
 private enum class ActiveGestureKind {
     NONE,
@@ -80,6 +81,13 @@ fun PlayerGesturesOverlay(
     isTimelineScrubbing: Boolean = false,
     longPressSpeed: Float,
     isLongPressActive: Boolean,
+    skipStepSeconds: Int = 10,
+    brightnessGestureEnabled: Boolean = true,
+    volumeGestureEnabled: Boolean = true,
+    swipeSeekGestureEnabled: Boolean = true,
+    doubleTapSkipGestureEnabled: Boolean = true,
+    holdSpeedGestureEnabled: Boolean = true,
+    pinchZoomGestureEnabled: Boolean = true,
     currentPositionMs: Long,
     durationMs: Long,
     initialBrightness: Float,
@@ -91,6 +99,7 @@ fun PlayerGesturesOverlay(
     onSingleTap: () -> Unit,
     onDoubleTapSeek: (deltaMs: Long) -> Unit,
     onSwipeSeekCommit: (targetMs: Long) -> Unit,
+    onPinchZoomToggle: (zoomIn: Boolean) -> Unit = {},
     onAnyInteraction: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -103,6 +112,13 @@ fun PlayerGesturesOverlay(
     val posState by rememberUpdatedState(currentPositionMs)
     val durState by rememberUpdatedState(durationMs)
     val lpSpeedState by rememberUpdatedState(longPressSpeed)
+    val skipStepState by rememberUpdatedState(skipStepSeconds.coerceAtLeast(1))
+    val brightnessEnabledState by rememberUpdatedState(brightnessGestureEnabled)
+    val volumeEnabledState by rememberUpdatedState(volumeGestureEnabled)
+    val swipeSeekEnabledState by rememberUpdatedState(swipeSeekGestureEnabled)
+    val doubleTapEnabledState by rememberUpdatedState(doubleTapSkipGestureEnabled)
+    val holdSpeedEnabledState by rememberUpdatedState(holdSpeedGestureEnabled)
+    val pinchZoomEnabledState by rememberUpdatedState(pinchZoomGestureEnabled)
     val getVolumeRatioState by rememberUpdatedState(getVolumeRatio)
     val onSetBrightnessState by rememberUpdatedState(onSetBrightness)
     val onSetVolumeRatioState by rememberUpdatedState(onSetVolumeRatio)
@@ -111,6 +127,7 @@ fun PlayerGesturesOverlay(
     val onSingleTapState by rememberUpdatedState(onSingleTap)
     val onDoubleTapSeekState by rememberUpdatedState(onDoubleTapSeek)
     val onSwipeSeekCommitState by rememberUpdatedState(onSwipeSeekCommit)
+    val onPinchZoomToggleState by rememberUpdatedState(onPinchZoomToggle)
     val onAnyInteractionState by rememberUpdatedState(onAnyInteraction)
 
     var hudText by remember { mutableStateOf<String?>(null) }
@@ -172,10 +189,10 @@ fun PlayerGesturesOverlay(
                     var lastEventUptime = downTime
                     var stolenByChild = false
 
-                    if (!lockedState && !modalState && !scrubbingState) {
+                    if (!lockedState && !modalState && !scrubbingState && holdSpeedEnabledState) {
                         lpJob = scope.launch {
                             delay(340L)
-                            if (!lockedState && !modalState && !scrubbingState && !stolenByChild && gestureKind == ActiveGestureKind.NONE) {
+                            if (!lockedState && !modalState && !scrubbingState && !stolenByChild && gestureKind == ActiveGestureKind.NONE && holdSpeedEnabledState) {
                                 gestureKind = ActiveGestureKind.LONG_PRESS_SPEED
                                 singleTapJob?.cancel()
                                 onLongPressStartState()
@@ -186,19 +203,52 @@ fun PlayerGesturesOverlay(
                     var multiTouchAborted = false
                     var movedBeyondSlop = false
                     var gestureCancelled = false
+                    var initialPinchDist = -1f
+                    var pinchTriggered = false
 
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
-                            val activePointers = event.changes.count { it.pressed }
+                            val pressedList = event.changes.filter { it.pressed }
+                            val activePointers = pressedList.size
 
                             if (activePointers > 1) {
-                                // Multiple touches: abort long-press & prevent accidental speed toggles
+                                // Multiple touches: abort long-press & prevent accidental single-finger seeks
                                 multiTouchAborted = true
                                 lpJob?.cancel()
                                 if (gestureKind == ActiveGestureKind.LONG_PRESS_SPEED) {
                                     onLongPressEndState()
                                     gestureKind = ActiveGestureKind.NONE
+                                }
+                                if (activePointers == 2 && !lockedState && !modalState && pinchZoomEnabledState && !pinchTriggered) {
+                                    val p0 = pressedList[0].position
+                                    val p1 = pressedList[1].position
+                                    val dist = hypot(p1.x - p0.x, p1.y - p0.y)
+                                    if (initialPinchDist <= 0f) {
+                                        initialPinchDist = dist
+                                    } else if (initialPinchDist > 40f) {
+                                        val ratio = dist / initialPinchDist
+                                        if (ratio > 1.15f) {
+                                            pinchTriggered = true
+                                            onPinchZoomToggleState(true)
+                                            hudIconKind = ActiveGestureKind.HORIZONTAL_SEEK
+                                            hudText = "Fill / Zoom"
+                                            hudSecondaryText = "Pinch"
+                                            hudMetaText = null
+                                            hudFraction = -1f
+                                            onAnyInteractionState()
+                                        } else if (ratio < 0.85f) {
+                                            pinchTriggered = true
+                                            onPinchZoomToggleState(false)
+                                            hudIconKind = ActiveGestureKind.HORIZONTAL_SEEK
+                                            hudText = "Fit Screen"
+                                            hudSecondaryText = "Pinch"
+                                            hudMetaText = null
+                                            hudFraction = -1f
+                                            onAnyInteractionState()
+                                        }
+                                    }
+                                    pressedList.forEach { it.consume() }
                                 }
                             }
 
@@ -240,12 +290,20 @@ fun PlayerGesturesOverlay(
                                 singleTapJob?.cancel()
                                 gestureKind = when {
                                     abs(totalDx) > abs(totalDy) * 1.15f -> {
-                                        startPosAtDrag = posState
-                                        targetSeekMs = posState
-                                        ActiveGestureKind.HORIZONTAL_SEEK
+                                        if (swipeSeekEnabledState) {
+                                            startPosAtDrag = posState
+                                            targetSeekMs = posState
+                                            ActiveGestureKind.HORIZONTAL_SEEK
+                                        } else {
+                                            ActiveGestureKind.NONE
+                                        }
                                     }
-                                    downX < widthPx * 0.5f -> ActiveGestureKind.BRIGHTNESS
-                                    else -> ActiveGestureKind.VOLUME
+                                    downX < widthPx * 0.5f -> {
+                                        if (brightnessEnabledState) ActiveGestureKind.BRIGHTNESS else ActiveGestureKind.NONE
+                                    }
+                                    else -> {
+                                        if (volumeEnabledState) ActiveGestureKind.VOLUME else ActiveGestureKind.NONE
+                                    }
                                 }
                             }
                         }
@@ -329,7 +387,7 @@ fun PlayerGesturesOverlay(
                         val upTime = lastEventUptime
                         val tapElapsed = upTime - downTime
                         if (tapElapsed < 320L) {
-                            if (lockedState) {
+                            if (lockedState || !doubleTapEnabledState) {
                                 onSingleTapState()
                                 onAnyInteractionState()
                             } else {
@@ -337,7 +395,8 @@ fun PlayerGesturesOverlay(
                                 if (upTime - lastTapMs < 270L && lastTapWasRight == tapRight) {
                                     singleTapJob?.cancel()
                                     lastTapMs = -10_000L
-                                    val delta = if (tapRight) 10_000L else -10_000L
+                                    val stepMs = skipStepState * 1000L
+                                    val delta = if (tapRight) stepMs else -stepMs
                                     onDoubleTapSeekState(delta)
                                     onAnyInteractionState()
                                     val prev = doubleTapBurst

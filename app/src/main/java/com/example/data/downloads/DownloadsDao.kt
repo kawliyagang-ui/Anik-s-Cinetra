@@ -64,4 +64,7 @@ interface DownloadsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSeriesHistory(history: SeriesWatchHistoryEntity)
+
+    @Query("DELETE FROM series_watch_history")
+    suspend fun clearAllSeriesHistory()
 }

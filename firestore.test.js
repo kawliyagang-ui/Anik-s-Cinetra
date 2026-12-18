@@ -530,7 +530,7 @@ test("Reviews allow valid per-author posting/editing and reject URLs or authorKe
   );
 });
 
-test("Fan Card profiles prohibit non-admin listing, allow admin listing, and validate v1.8.1 fields", async () => {
+test("Fan Card profiles prohibit non-admin listing, allow admin listing, and validate v1.8.2 fields", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const admDb = adminContext().firestore();
@@ -549,10 +549,20 @@ test("Fan Card profiles prohibit non-admin listing, allow admin listing, and val
       historyCount: 5,
       followedCount: 2,
       reviewsCount: 1,
+      cardColor: "deep_red",
+      avatarId: "cinema_reel",
       googleLinked: false,
       lastActiveAt: now,
       createdAt: now,
       updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    unauthDb.collection("profiles").doc("CT-7G8H9J").update({
+      cardColor: "royal_blue",
+      avatarId: "popcorn",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 

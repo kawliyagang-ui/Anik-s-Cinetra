@@ -22,16 +22,21 @@ data class SecurityPreferencesState(
     val appLockRecoveryHash: String = "",
     val restrictAdultEnabled: Boolean = true,
     val hasAdultRestrictionPin: Boolean = false,
+    val showPrivateZone: Boolean = false,
+    val lockPrivateZoneWithPin: Boolean = true,
+    val hasPrivateZonePin: Boolean = false,
     val lastBackgroundedAtMs: Long = 0L,
     val appLockAttempts: PinAttemptState = PinAttemptState(),
     val kidsPinAttempts: PinAttemptState = PinAttemptState(),
     val adultPinAttempts: PinAttemptState = PinAttemptState(),
+    val privateZonePinAttempts: PinAttemptState = PinAttemptState(),
 )
 
 enum class SecurityPinScope {
     APP_LOCK,
     KIDS_PROFILE,
     ADULT_RESTRICTION,
+    PRIVATE_ZONE,
 }
 
 class SecurityPreferencesStore(private val context: Context) {
@@ -46,6 +51,9 @@ class SecurityPreferencesStore(private val context: Context) {
             appLockRecoveryHash = prefs[KEY_APP_LOCK_RECOVERY_HASH].orEmpty(),
             restrictAdultEnabled = prefs[KEY_RESTRICT_ADULT_ENABLED] ?: true,
             hasAdultRestrictionPin = !prefs[KEY_ADULT_PIN_HASH].isNullOrBlank(),
+            showPrivateZone = prefs[KEY_SHOW_PRIVATE_ZONE] ?: false,
+            lockPrivateZoneWithPin = prefs[KEY_LOCK_PRIVATE_ZONE_PIN] ?: true,
+            hasPrivateZonePin = !prefs[KEY_PRIVATE_ZONE_PIN_HASH].isNullOrBlank(),
             lastBackgroundedAtMs = prefs[KEY_LAST_BACKGROUND_AT_MS] ?: 0L,
             appLockAttempts = PinAttemptState(
                 failedAttempts = prefs[KEY_APP_LOCK_FAILS] ?: 0,
@@ -58,6 +66,10 @@ class SecurityPreferencesStore(private val context: Context) {
             adultPinAttempts = PinAttemptState(
                 failedAttempts = prefs[KEY_ADULT_FAILS] ?: 0,
                 lockedUntilEpochMs = prefs[KEY_ADULT_LOCK_UNTIL] ?: 0L,
+            ),
+            privateZonePinAttempts = PinAttemptState(
+                failedAttempts = prefs[KEY_PRIVATE_ZONE_FAILS] ?: 0,
+                lockedUntilEpochMs = prefs[KEY_PRIVATE_ZONE_LOCK_UNTIL] ?: 0L,
             ),
         )
     }
@@ -169,6 +181,47 @@ class SecurityPreferencesStore(private val context: Context) {
             prefs[KEY_ADULT_LOCK_UNTIL] = 0L
             prefs.remove(KEY_ADULT_PIN_HASH)
             prefs.remove(KEY_ADULT_PIN_SALT)
+            prefs[KEY_SHOW_PRIVATE_ZONE] = false
+            prefs[KEY_PRIVATE_ZONE_FAILS] = 0
+            prefs[KEY_PRIVATE_ZONE_LOCK_UNTIL] = 0L
+            prefs.remove(KEY_PRIVATE_ZONE_PIN_HASH)
+            prefs.remove(KEY_PRIVATE_ZONE_PIN_SALT)
+        }
+    }
+
+    suspend fun setShowPrivateZone(enabled: Boolean) {
+        context.securityPrefsDataStore.edit { prefs ->
+            prefs[KEY_SHOW_PRIVATE_ZONE] = enabled
+        }
+    }
+
+    suspend fun setLockPrivateZoneWithPin(enabled: Boolean) {
+        context.securityPrefsDataStore.edit { prefs ->
+            prefs[KEY_LOCK_PRIVATE_ZONE_PIN] = enabled
+        }
+    }
+
+    suspend fun setPrivateZonePin(pin: String): Boolean {
+        if (!PinSecurityHelper.isValidFourDigitPin(pin)) return false
+        val salt = PinSecurityHelper.generateSaltHex()
+        val hash = PinSecurityHelper.hashPin(pin, salt)
+        context.securityPrefsDataStore.edit { prefs ->
+            prefs[KEY_PRIVATE_ZONE_PIN_SALT] = salt
+            prefs[KEY_PRIVATE_ZONE_PIN_HASH] = hash
+            prefs[KEY_LOCK_PRIVATE_ZONE_PIN] = true
+            prefs[KEY_PRIVATE_ZONE_FAILS] = 0
+            prefs[KEY_PRIVATE_ZONE_LOCK_UNTIL] = 0L
+        }
+        return true
+    }
+
+    suspend fun removePrivateZonePin() {
+        context.securityPrefsDataStore.edit { prefs ->
+            prefs.remove(KEY_PRIVATE_ZONE_PIN_HASH)
+            prefs.remove(KEY_PRIVATE_ZONE_PIN_SALT)
+            prefs[KEY_LOCK_PRIVATE_ZONE_PIN] = false
+            prefs[KEY_PRIVATE_ZONE_FAILS] = 0
+            prefs[KEY_PRIVATE_ZONE_LOCK_UNTIL] = 0L
         }
     }
 
@@ -217,6 +270,7 @@ class SecurityPreferencesStore(private val context: Context) {
             SecurityPinScope.APP_LOCK -> Tuple4(KEY_APP_LOCK_PIN_HASH, KEY_APP_LOCK_PIN_SALT, KEY_APP_LOCK_FAILS, KEY_APP_LOCK_LOCK_UNTIL)
             SecurityPinScope.KIDS_PROFILE -> Tuple4(KEY_KIDS_PIN_HASH, KEY_KIDS_PIN_SALT, KEY_KIDS_FAILS, KEY_KIDS_LOCK_UNTIL)
             SecurityPinScope.ADULT_RESTRICTION -> Tuple4(KEY_ADULT_PIN_HASH, KEY_ADULT_PIN_SALT, KEY_ADULT_FAILS, KEY_ADULT_LOCK_UNTIL)
+            SecurityPinScope.PRIVATE_ZONE -> Tuple4(KEY_PRIVATE_ZONE_PIN_HASH, KEY_PRIVATE_ZONE_PIN_SALT, KEY_PRIVATE_ZONE_FAILS, KEY_PRIVATE_ZONE_LOCK_UNTIL)
         }
         val attemptState = PinAttemptState(
             failedAttempts = prefs[failsKey] ?: 0,
@@ -265,5 +319,12 @@ class SecurityPreferencesStore(private val context: Context) {
         val KEY_ADULT_PIN_SALT = stringPreferencesKey("adult_pin_salt")
         val KEY_ADULT_FAILS = intPreferencesKey("adult_fails")
         val KEY_ADULT_LOCK_UNTIL = longPreferencesKey("adult_lock_until")
+
+        val KEY_SHOW_PRIVATE_ZONE = booleanPreferencesKey("show_private_zone")
+        val KEY_LOCK_PRIVATE_ZONE_PIN = booleanPreferencesKey("lock_private_zone_pin")
+        val KEY_PRIVATE_ZONE_PIN_HASH = stringPreferencesKey("private_zone_pin_hash")
+        val KEY_PRIVATE_ZONE_PIN_SALT = stringPreferencesKey("private_zone_pin_salt")
+        val KEY_PRIVATE_ZONE_FAILS = intPreferencesKey("private_zone_fails")
+        val KEY_PRIVATE_ZONE_LOCK_UNTIL = longPreferencesKey("private_zone_lock_until")
     }
 }

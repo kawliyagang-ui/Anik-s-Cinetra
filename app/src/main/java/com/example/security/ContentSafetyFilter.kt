@@ -119,4 +119,27 @@ object ContentSafetyFilter {
         kidsProfileEnabled: Boolean,
         restrictAdultEnabled: Boolean,
     ): Boolean = isAdultTitle && !kidsProfileEnabled && !restrictAdultEnabled
+
+    fun isPrivateZoneAvailable(
+        showPrivateZone: Boolean,
+        kidsProfileEnabled: Boolean,
+    ): Boolean = showPrivateZone && !kidsProfileEnabled
+
+    fun shouldShowInPrivateZoneMovie(
+        movie: Movie,
+        showPrivateZone: Boolean,
+        kidsProfileEnabled: Boolean,
+    ): Boolean = isPrivateZoneAvailable(showPrivateZone, kidsProfileEnabled) && isMovieAdult(movie)
+
+    fun shouldShowInPrivateZoneTv(
+        series: TvSeries,
+        showPrivateZone: Boolean,
+        kidsProfileEnabled: Boolean,
+    ): Boolean = isPrivateZoneAvailable(showPrivateZone, kidsProfileEnabled) && isTvAdult(series)
+
+    fun shouldShowInPrivateZoneDto(
+        dto: TmdbMediaDto,
+        showPrivateZone: Boolean,
+        kidsProfileEnabled: Boolean,
+    ): Boolean = isPrivateZoneAvailable(showPrivateZone, kidsProfileEnabled) && isDtoAdult(dto)
 }

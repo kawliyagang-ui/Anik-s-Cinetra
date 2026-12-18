@@ -42,11 +42,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +77,8 @@ import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraColors
 import com.cinetra.shared.theme.CinetraTheme
 import java.util.Locale
+
+val LocalCompactChipsEnabled = staticCompositionLocalOf { false }
 
 /**
  * Global reusable Luxury Red Glassmorphism + Frosted Glass background.
@@ -327,6 +331,7 @@ fun GlassChip(
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
     testTag: String? = null,
+    compact: Boolean = LocalCompactChipsEnabled.current,
 ) {
     val palette = CinetraTheme.palette
     val shape = RoundedCornerShape(999.dp)
@@ -349,12 +354,16 @@ fun GlassChip(
 
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(shape)
             .background(bgBrush)
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(
+                horizontal = if (compact) 10.dp else 14.dp,
+                vertical = if (compact) 5.dp else 8.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Row(

@@ -41,6 +41,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.example.profile.FanCardColorTheme
+import java.io.File
+import java.io.FileOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -67,6 +73,10 @@ data class LocalFanProfileState(
     val googleDisplayName: String? = null,
     val lastSyncedMs: Long = 0L,
     val syncStatusMessage: String = "",
+    val cardColor: String = FanCardColorTheme.DEEP_RED.key,
+    val avatarId: String = "cinema_reel",
+    val localAvatarPhotoPath: String? = null,
+    val createdAtMs: Long = 0L,
 )
 
 /**
@@ -77,6 +87,8 @@ object CinetraProfileCodec {
     private val ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val random = SecureRandom()
 
+    const val MAX_DEVICES = 4
+
     fun generateProfileId(): String = buildString(9) {
         append("CT-")
         repeat(6) {
@@ -86,6 +98,19 @@ object CinetraProfileCodec {
 
     fun isValidProfileId(profileId: String): Boolean =
         Regex("^CT-[A-Z0-9]{6}$").matches(profileId.trim().uppercase())
+
+    fun capDevices(
+        existing: List<FanDeviceInfo>,
+        currentDevice: FanDeviceInfo,
+        maxDevices: Int = MAX_DEVICES,
+    ): List<FanDeviceInfo> {
+        val merged = existing
+            .filterNot { it.deviceId == currentDevice.deviceId }
+            .sortedByDescending { it.lastActiveMs }
+        return (listOf(currentDevice) + merged)
+            .distinctBy { it.deviceId }
+            .take(maxDevices.coerceAtLeast(1))
+    }
 
     fun mergeWatchlist(
         local: List<UserMediaEntry>,
@@ -299,6 +324,7 @@ class ProfileAndSyncRepository(
 
     val profileStateFlow: Flow<LocalFanProfileState> = context.fanProfileDataStore.data.map { prefs ->
         val user = runCatching { auth.currentUser }.getOrNull()
+        val photoPath = prefs[KEY_LOCAL_AVATAR_PATH]?.takeIf { it.isNotBlank() && File(it).exists() }
         LocalFanProfileState(
             profileId = prefs[KEY_PROFILE_ID].orEmpty(),
             displayName = prefs[KEY_DISPLAY_NAME] ?: "Cinetra Fan",
@@ -311,6 +337,10 @@ class ProfileAndSyncRepository(
             googleEmail = user?.email ?: prefs[KEY_GOOGLE_EMAIL]?.takeIf { it.isNotBlank() },
             googleDisplayName = user?.displayName ?: prefs[KEY_GOOGLE_NAME]?.takeIf { it.isNotBlank() },
             lastSyncedMs = prefs[KEY_LAST_SYNCED_MS] ?: 0L,
+            cardColor = FanCardColorTheme.fromKey(prefs[KEY_CARD_COLOR]).key,
+            avatarId = prefs[KEY_AVATAR_ID]?.takeIf { it.isNotBlank() } ?: "cinema_reel",
+            localAvatarPhotoPath = photoPath,
+            createdAtMs = prefs[KEY_CREATED_AT_MS] ?: 0L,
         )
     }
 
@@ -323,19 +353,18 @@ class ProfileAndSyncRepository(
         val existingId = currentPrefs[KEY_PROFILE_ID].orEmpty()
         val deviceId = currentPrefs[KEY_DEVICE_ID].orEmpty().ifBlank { UUID.randomUUID().toString().take(12) }
         val deviceName = defaultDeviceLabel()
-        val currentDevice = FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = System.currentTimeMillis())
+        val nowMs = System.currentTimeMillis()
+        val currentDevice = FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = nowMs)
 
         if (CinetraProfileCodec.isValidProfileId(existingId)) {
-            val activeDevices = decodeDevices(currentPrefs[KEY_DEVICES_JSON]).let { list ->
-                val idx = list.indexOfFirst { it.deviceId == deviceId }
-                if (idx >= 0) {
-                    list.mapIndexed { i, d -> if (i == idx) currentDevice else d }
-                } else {
-                    (list + currentDevice).take(10)
-                }
-            }
+            val activeDevices = CinetraProfileCodec.capDevices(
+                existing = decodeDevices(currentPrefs[KEY_DEVICES_JSON]),
+                currentDevice = currentDevice,
+                maxDevices = CinetraProfileCodec.MAX_DEVICES,
+            )
             context.fanProfileDataStore.edit { p ->
                 if (p[KEY_DEVICE_ID].isNullOrBlank()) p[KEY_DEVICE_ID] = deviceId
+                if ((p[KEY_CREATED_AT_MS] ?: 0L) <= 0L) p[KEY_CREATED_AT_MS] = nowMs
                 p[KEY_DEVICE_NAME] = deviceName
                 p[KEY_DEVICES_JSON] = encodeDevices(activeDevices)
             }
@@ -346,6 +375,8 @@ class ProfileAndSyncRepository(
                 watchlistCount = watchlistCount,
                 historyCount = historyCount,
                 followedCount = followedCount,
+                cardColor = FanCardColorTheme.fromKey(currentPrefs[KEY_CARD_COLOR]).key,
+                avatarId = currentPrefs[KEY_AVATAR_ID]?.takeIf { it.isNotBlank() } ?: "cinema_reel",
             )
             return profileStateFlow.first()
         }
@@ -354,7 +385,6 @@ class ProfileAndSyncRepository(
         val plainPin = PinSecurityHelper.generateSixDigitPin()
         val salt = PinSecurityHelper.generateSaltHex()
         val hash = PinSecurityHelper.hashPin(plainPin, salt)
-        val nowMs = System.currentTimeMillis()
 
         context.fanProfileDataStore.edit { prefs ->
             prefs[KEY_PROFILE_ID] = generatedId
@@ -366,33 +396,47 @@ class ProfileAndSyncRepository(
             prefs[KEY_DEVICES_JSON] = encodeDevices(listOf(currentDevice))
             prefs[KEY_PENDING_REVEAL_PIN] = plainPin
             prefs[KEY_FIRST_MODAL_ACK] = false
+            prefs[KEY_CREATED_AT_MS] = nowMs
+            prefs[KEY_CARD_COLOR] = FanCardColorTheme.DEEP_RED.key
+            prefs[KEY_AVATAR_ID] = "cinema_reel"
         }
 
-        runCatching {
-            val payload = hashMapOf<String, Any?>(
-                "profileId" to generatedId,
-                "ctId" to generatedId,
-                "displayName" to "Cinetra Fan",
-                "pinHash" to hash,
-                "pinSalt" to salt,
-                "devices" to listOf(
-                    mapOf("deviceId" to deviceId, "deviceName" to deviceName, "lastActiveMs" to currentDevice.lastActiveMs)
-                ),
-                "deviceCount" to 1,
-                "watchlistCount" to watchlistCount,
-                "historyCount" to historyCount,
-                "followedCount" to followedCount,
-                "reviewsCount" to 0,
-                "googleLinked" to (auth.currentUser != null),
-                "lastActiveAt" to FieldValue.serverTimestamp(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            auth.currentUser?.uid?.let { payload["authUid"] = it }
-            firestore.collection("profiles").document(generatedId).set(payload).await()
+        val basePayload = hashMapOf<String, Any?>(
+            "profileId" to generatedId,
+            "ctId" to generatedId,
+            "displayName" to "Cinetra Fan",
+            "pinHash" to hash,
+            "pinSalt" to salt,
+            "devices" to listOf(
+                mapOf("deviceId" to deviceId, "deviceName" to deviceName, "lastActiveMs" to currentDevice.lastActiveMs)
+            ),
+            "deviceCount" to 1,
+            "watchlistCount" to watchlistCount,
+            "historyCount" to historyCount,
+            "followedCount" to followedCount,
+            "reviewsCount" to 0,
+            "googleLinked" to (auth.currentUser != null),
+            "lastActiveAt" to FieldValue.serverTimestamp(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        auth.currentUser?.uid?.let { basePayload["authUid"] = it }
+
+        val payloadWithVisuals = HashMap(basePayload).apply {
+            put("cardColor", FanCardColorTheme.DEEP_RED.key)
+            put("avatarId", "cinema_reel")
+        }
+
+        val created = runCatching {
+            firestore.collection("profiles").document(generatedId).set(payloadWithVisuals).await()
+        }.recoverCatching {
+            // Fallback for environments before updated firestore.rules are deployed
+            firestore.collection("profiles").document(generatedId).set(basePayload).await()
+        }
+        if (created.isSuccess) {
             context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
-        }.onFailure { err ->
-            Log.w(TAG, "Deferred Firestore profile creation: ${err.message}")
+        } else {
+            Log.w(TAG, "Deferred Firestore profile creation: ${created.exceptionOrNull()?.message}")
         }
 
         return profileStateFlow.first()
@@ -405,61 +449,81 @@ class ProfileAndSyncRepository(
         watchlistCount: Int,
         historyCount: Int,
         followedCount: Int,
+        cardColor: String,
+        avatarId: String,
     ) {
         val prefs = context.fanProfileDataStore.data.first()
         val lastPingMs = prefs[KEY_LAST_ACTIVE_PING_MS] ?: 0L
         val nowMs = System.currentTimeMillis()
         if (!ActivePingThrottlePolicy.shouldUpdateLastActive(lastPingMs, nowMs)) return
 
-        runCatching {
-            val updateMap = hashMapOf<String, Any>(
-                "ctId" to profileId,
-                "displayName" to displayName.take(40),
-                "devices" to devices.take(10).map {
-                    mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
-                },
-                "deviceCount" to devices.size.coerceAtLeast(1),
-                "watchlistCount" to watchlistCount.coerceAtLeast(0),
-                "historyCount" to historyCount.coerceAtLeast(0),
-                "followedCount" to followedCount.coerceAtLeast(0),
-                "googleLinked" to (auth.currentUser != null),
-                "lastActiveAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            auth.currentUser?.uid?.let { updateMap["authUid"] = it }
-            firestore.collection("profiles").document(profileId).update(updateMap).await()
+        val cappedDevices = devices.take(CinetraProfileCodec.MAX_DEVICES)
+        val baseUpdate = hashMapOf<String, Any>(
+            "ctId" to profileId,
+            "displayName" to displayName.take(40),
+            "devices" to cappedDevices.map {
+                mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+            },
+            "deviceCount" to cappedDevices.size.coerceAtLeast(1),
+            "watchlistCount" to watchlistCount.coerceAtLeast(0),
+            "historyCount" to historyCount.coerceAtLeast(0),
+            "followedCount" to followedCount.coerceAtLeast(0),
+            "googleLinked" to (auth.currentUser != null),
+            "lastActiveAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        auth.currentUser?.uid?.let { baseUpdate["authUid"] = it }
+        val updateWithVisuals = HashMap(baseUpdate).apply {
+            put("cardColor", cardColor)
+            put("avatarId", avatarId)
+        }
+
+        val updated = runCatching {
+            firestore.collection("profiles").document(profileId).update(updateWithVisuals).await()
+        }.recoverCatching {
+            firestore.collection("profiles").document(profileId).update(baseUpdate).await()
+        }
+        if (updated.isSuccess) {
             context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
-        }.onFailure { err ->
+        } else {
             // If offline creation hadn't synced to Firestore yet, create the remote doc now
             val pinHash = prefs[KEY_PROFILE_PIN_HASH].orEmpty()
             val pinSalt = prefs[KEY_PROFILE_PIN_SALT].orEmpty()
             if (pinHash.isNotBlank() && pinSalt.isNotBlank()) {
-                runCatching {
-                    val createMap = hashMapOf<String, Any>(
-                        "profileId" to profileId,
-                        "ctId" to profileId,
-                        "displayName" to displayName.take(40),
-                        "pinHash" to pinHash,
-                        "pinSalt" to pinSalt,
-                        "devices" to devices.take(10).map {
-                            mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
-                        },
-                        "deviceCount" to devices.size.coerceAtLeast(1),
-                        "watchlistCount" to watchlistCount.coerceAtLeast(0),
-                        "historyCount" to historyCount.coerceAtLeast(0),
-                        "followedCount" to followedCount.coerceAtLeast(0),
-                        "reviewsCount" to 0,
-                        "googleLinked" to (auth.currentUser != null),
-                        "lastActiveAt" to FieldValue.serverTimestamp(),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                    auth.currentUser?.uid?.let { createMap["authUid"] = it }
-                    firestore.collection("profiles").document(profileId).set(createMap).await()
+                val baseCreate = hashMapOf<String, Any>(
+                    "profileId" to profileId,
+                    "ctId" to profileId,
+                    "displayName" to displayName.take(40),
+                    "pinHash" to pinHash,
+                    "pinSalt" to pinSalt,
+                    "devices" to cappedDevices.map {
+                        mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+                    },
+                    "deviceCount" to cappedDevices.size.coerceAtLeast(1),
+                    "watchlistCount" to watchlistCount.coerceAtLeast(0),
+                    "historyCount" to historyCount.coerceAtLeast(0),
+                    "followedCount" to followedCount.coerceAtLeast(0),
+                    "reviewsCount" to 0,
+                    "googleLinked" to (auth.currentUser != null),
+                    "lastActiveAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                auth.currentUser?.uid?.let { baseCreate["authUid"] = it }
+                val createWithVisuals = HashMap(baseCreate).apply {
+                    put("cardColor", cardColor)
+                    put("avatarId", avatarId)
+                }
+                val created = runCatching {
+                    firestore.collection("profiles").document(profileId).set(createWithVisuals).await()
+                }.recoverCatching {
+                    firestore.collection("profiles").document(profileId).set(baseCreate).await()
+                }
+                if (created.isSuccess) {
                     context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
                 }
             } else {
-                Log.w(TAG, "Skipped remote lastActiveAt ping: ${err.message}")
+                Log.w(TAG, "Skipped remote lastActiveAt ping: ${updated.exceptionOrNull()?.message}")
             }
         }
     }
@@ -561,8 +625,15 @@ class ProfileAndSyncRepository(
         val deviceId = currentPrefs[KEY_DEVICE_ID].orEmpty().ifBlank { UUID.randomUUID().toString().take(12) }
         val deviceName = defaultDeviceLabel()
         val nowMs = System.currentTimeMillis()
-        val updatedDevices = (remote.devices.filterNot { it.deviceId == deviceId } +
-            FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = nowMs)).take(10)
+        val currentDevice = FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = nowMs)
+        val updatedDevices = CinetraProfileCodec.capDevices(
+            existing = remote.devices,
+            currentDevice = currentDevice,
+            maxDevices = CinetraProfileCodec.MAX_DEVICES,
+        )
+        val restoredColor = FanCardColorTheme.fromKey(remote.cardColor).key
+        val restoredAvatar = remote.avatarId.takeIf { it.isNotBlank() } ?: "cinema_reel"
+        val restoredCreatedAtMs = remote.createdAt?.seconds?.times(1000L) ?: nowMs
 
         context.fanProfileDataStore.edit { p ->
             p[KEY_PROFILE_ID] = normalizedId
@@ -572,6 +643,9 @@ class ProfileAndSyncRepository(
             p[KEY_DEVICE_ID] = deviceId
             p[KEY_DEVICE_NAME] = deviceName
             p[KEY_DEVICES_JSON] = encodeDevices(updatedDevices)
+            p[KEY_CARD_COLOR] = restoredColor
+            p[KEY_AVATAR_ID] = restoredAvatar
+            p[KEY_CREATED_AT_MS] = restoredCreatedAtMs
             p.remove(KEY_PENDING_REVEAL_PIN)
             p[KEY_FIRST_MODAL_ACK] = true
         }
@@ -591,6 +665,92 @@ class ProfileAndSyncRepository(
                 ).await()
         }
         profileStateFlow.first()
+    }
+
+    suspend fun updateCardColor(theme: FanCardColorTheme): Result<Unit> = runCatching {
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_CARD_COLOR] = theme.key
+        }
+        if (CinetraProfileCodec.isValidProfileId(profileId)) {
+            runCatching {
+                firestore.collection("profiles").document(profileId)
+                    .update(mapOf("cardColor" to theme.key, "updatedAt" to FieldValue.serverTimestamp()))
+                    .await()
+            }.onFailure { err ->
+                Log.w(TAG, "Skipped remote cardColor sync (rules may need deploy): ${err.message}")
+            }
+        }
+        Unit
+    }
+
+    suspend fun updateAvatarId(avatarId: String): Result<Unit> = runCatching {
+        val cleaned = avatarId.trim().take(40).ifBlank { "cinema_reel" }
+        val prefs = context.fanProfileDataStore.data.first()
+        val profileId = prefs[KEY_PROFILE_ID].orEmpty()
+        context.fanProfileDataStore.edit { p ->
+            p[KEY_AVATAR_ID] = cleaned
+            p.remove(KEY_LOCAL_AVATAR_PATH)
+        }
+        File(context.filesDir, "avatars/fan_avatar.png").delete()
+        if (CinetraProfileCodec.isValidProfileId(profileId)) {
+            runCatching {
+                firestore.collection("profiles").document(profileId)
+                    .update(mapOf("avatarId" to cleaned, "updatedAt" to FieldValue.serverTimestamp()))
+                    .await()
+            }.onFailure { err ->
+                Log.w(TAG, "Skipped remote avatarId sync (rules may need deploy): ${err.message}")
+            }
+        }
+        Unit
+    }
+
+    suspend fun saveLocalAvatarPhoto(sourceUri: Uri): Result<String> = runCatching {
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, boundsOpts)
+            }
+            var sampleSize = 1
+            while (boundsOpts.outWidth / sampleSize > 512 && boundsOpts.outHeight / sampleSize > 512) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, decodeOpts)
+            } ?: throw IllegalStateException("Could not read selected photo.")
+
+            val side = minOf(decoded.width, decoded.height)
+            val left = ((decoded.width - side) / 2).coerceAtLeast(0)
+            val top = ((decoded.height - side) / 2).coerceAtLeast(0)
+            val square = Bitmap.createBitmap(decoded, left, top, side, side)
+            val scaled = Bitmap.createScaledBitmap(square, 256, 256, true)
+
+            val avatarDir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val outFile = File(avatarDir, "fan_avatar_${System.currentTimeMillis()}.png")
+            avatarDir.listFiles()?.forEach { old -> if (old.name.startsWith("fan_avatar")) old.delete() }
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.PNG, 92, fos)
+            }
+            if (square !== decoded) decoded.recycle()
+            if (scaled !== square) square.recycle()
+            scaled.recycle()
+
+            context.fanProfileDataStore.edit { p ->
+                p[KEY_LOCAL_AVATAR_PATH] = outFile.absolutePath
+            }
+            outFile.absolutePath
+        }
+    }
+
+    suspend fun clearLocalAvatarPhoto() {
+        val prefs = context.fanProfileDataStore.data.first()
+        val path = prefs[KEY_LOCAL_AVATAR_PATH]
+        if (!path.isNullOrBlank()) {
+            runCatching { File(path).delete() }
+        }
+        context.fanProfileDataStore.edit { p -> p.remove(KEY_LOCAL_AVATAR_PATH) }
     }
 
     suspend fun removeDevice(targetDeviceId: String): Result<Unit> = runCatching {
@@ -625,7 +785,7 @@ class ProfileAndSyncRepository(
         val remote = snap.toObject(CinetraFanProfile::class.java) ?: return@runCatching
         if (remote.devices.isNotEmpty()) {
             context.fanProfileDataStore.edit { p ->
-                p[KEY_DEVICES_JSON] = encodeDevices(remote.devices)
+                p[KEY_DEVICES_JSON] = encodeDevices(remote.devices.sortedByDescending { it.lastActiveMs }.take(CinetraProfileCodec.MAX_DEVICES))
             }
         }
     }
@@ -845,5 +1005,9 @@ class ProfileAndSyncRepository(
         val KEY_GOOGLE_NAME = stringPreferencesKey("sync_google_name")
         val KEY_LAST_SYNCED_MS = longPreferencesKey("sync_last_synced_ms")
         val KEY_LAST_ACTIVE_PING_MS = longPreferencesKey("fan_last_active_ping_ms")
+        val KEY_CARD_COLOR = stringPreferencesKey("fan_card_color")
+        val KEY_AVATAR_ID = stringPreferencesKey("fan_avatar_id")
+        val KEY_LOCAL_AVATAR_PATH = stringPreferencesKey("fan_local_avatar_path")
+        val KEY_CREATED_AT_MS = longPreferencesKey("fan_created_at_ms")
     }
 }

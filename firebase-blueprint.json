@@ -349,6 +349,8 @@
         "historyCount": { "type": "integer" },
         "followedCount": { "type": "integer" },
         "reviewsCount": { "type": "integer" },
+        "cardColor": { "type": "string" },
+        "avatarId": { "type": "string" },
         "authUid": { "type": "string" },
         "googleLinked": { "type": "boolean" },
         "lastActiveAt": { "type": "string", "format": "date-time" },

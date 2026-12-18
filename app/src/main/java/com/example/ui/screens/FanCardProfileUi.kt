@@ -490,7 +490,7 @@ fun SettingsFanAndSyncSection(
 }
 
 @Composable
-private fun RestoreFanProfileDialog(
+fun RestoreFanProfileDialog(
     onRestore: suspend (String, String) -> Result<LocalFanProfileState>,
     onDismiss: () -> Unit,
 ) {
@@ -553,7 +553,7 @@ private fun RestoreFanProfileDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FanDevicesSheet(
+fun FanDevicesSheet(
     profile: LocalFanProfileState,
     onRemoveDevice: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -571,7 +571,7 @@ private fun FanDevicesSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Active Devices (${profile.devices.size})",
+                text = "Active Devices (${profile.devices.size} / 4 Max)",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = palette.textPrimary,

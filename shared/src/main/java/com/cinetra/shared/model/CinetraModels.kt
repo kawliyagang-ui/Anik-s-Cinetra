@@ -399,6 +399,8 @@ data class CinetraFanProfile(
     val historyCount: Int = 0,
     val followedCount: Int = 0,
     val reviewsCount: Int = 0,
+    val cardColor: String = "deep_red",
+    val avatarId: String = "cinema_reel",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val lastActiveAt: Timestamp? = null,

@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -58,14 +60,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinetra.shared.ui.CinetraGlassBackground
+import com.cinetra.shared.ui.LocalCompactChipsEnabled
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +99,7 @@ import com.cinetra.shared.ui.OfflineBanner
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
 import com.cinetra.shared.util.observeNetworkConnected
+import com.example.data.AppUiPreferencesStore
 import com.example.data.CinetraMainRepository
 import com.example.data.HomeCatalogCacheStore
 import com.example.data.HomeLayoutPreferencesStore
@@ -146,7 +152,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.screens.ActivePlayerRequest
 import com.example.ui.screens.AdminMultiServerEmbedPlayer
 import com.example.ui.screens.AppearanceAndThemeScreen
+import com.example.ui.screens.AppTourDialog
 import com.example.ui.screens.CatalogBrowseScreen
+import com.example.ui.screens.DetailsLayoutCustomizeSheet
 import com.example.ui.screens.FirstOpenFanCardDialog
 import com.example.ui.screens.HomeLayoutCustomizeSheet
 import com.example.ui.screens.HomeScreen
@@ -158,6 +166,7 @@ import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.MyDownloadsScreen
 import com.example.ui.screens.New24HoursScreen
 import com.example.ui.screens.NotificationsSheet
+import com.example.ui.screens.PrivateZoneScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartLinkAdGateScreen
@@ -336,6 +345,7 @@ private fun CinetraMainShell(
                     followedSeriesStore = FollowedSeriesStore(app.applicationContext),
                     reviewsRepository = ReviewsRepository(db),
                     profileAndSyncRepository = ProfileAndSyncRepository(app.applicationContext, db),
+                    appUiPreferencesStore = AppUiPreferencesStore(app.applicationContext),
                     onFollowedSeriesSync = { hasShows ->
                         FollowedSeriesWorkScheduler.sync(app.applicationContext, hasShows)
                     },
@@ -357,6 +367,7 @@ private fun CinetraMainShell(
     val securityState by viewModel.securityState.collectAsStateWithLifecycle()
     val fanProfileState by viewModel.fanProfileState.collectAsStateWithLifecycle()
     val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
+    val appUiPrefs by viewModel.appUiPrefs.collectAsStateWithLifecycle()
     val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
@@ -373,7 +384,10 @@ private fun CinetraMainShell(
     var showLocalLibrary by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var showNew24HoursScreen by remember { mutableStateOf(false) }
+    var showPrivateZoneScreen by remember { mutableStateOf(false) }
     var showHomeLayoutSheet by remember { mutableStateOf(false) }
+    var showDetailsLayoutSheet by remember { mutableStateOf(false) }
+    var showAppTourDialog by remember { mutableStateOf(false) }
     var showPlayerSettings by remember { mutableStateOf(false) }
     var showAppearanceSettings by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
@@ -381,6 +395,7 @@ private fun CinetraMainShell(
     var showSecurityPolicy by remember { mutableStateOf(false) }
     var activePlayer by remember { mutableStateOf<ActivePlayerRequest?>(null) }
     var activeUniversalPlayer by remember { mutableStateOf<UniversalPlaybackItem?>(null) }
+    var miniPlayerSession by remember { mutableStateOf<Pair<UniversalPlaybackItem, Long>?>(null) }
     var activeAdGate by remember { mutableStateOf<ActiveAdGateRequest?>(null) }
     var isCheckingAdGate by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
@@ -393,6 +408,7 @@ private fun CinetraMainShell(
             showLocalLibrary = false
             showSearchScreen = false
             showNew24HoursScreen = false
+            showPrivateZoneScreen = false
             showPlayerSettings = false
             showAppearanceSettings = false
             showPrivacyPolicy = false
@@ -410,6 +426,7 @@ private fun CinetraMainShell(
         showLocalLibrary = false
         showSearchScreen = false
         showNew24HoursScreen = false
+        showPrivateZoneScreen = false
         showPlayerSettings = false
         showAppearanceSettings = false
         showPrivacyPolicy = false
@@ -659,6 +676,7 @@ private fun CinetraMainShell(
             onSwitchToEmbedServer = { srv ->
                 val current = activeUniversalPlayer
                 activeUniversalPlayer = null
+                miniPlayerSession = null
                 if (current != null) {
                     val idx = current.serverOptions.indexOfFirst { it.url == srv.url }.coerceAtLeast(0)
                     activePlayer = ActivePlayerRequest(
@@ -670,7 +688,16 @@ private fun CinetraMainShell(
                     )
                 }
             },
-            onExit = { activeUniversalPlayer = null },
+            onMinimizeToMiniPlayer = if (playerSettings.miniPlayerEnabled) {
+                { minimizedItem, posMs ->
+                    miniPlayerSession = minimizedItem to posMs
+                    activeUniversalPlayer = null
+                }
+            } else null,
+            onExit = {
+                miniPlayerSession = null
+                activeUniversalPlayer = null
+            },
         )
         return
     }
@@ -721,23 +748,84 @@ private fun CinetraMainShell(
         showDownloadsScreen ||
         showLocalLibrary ||
         showNew24HoursScreen ||
+        showPrivateZoneScreen ||
         showPlayerSettings ||
         showAppearanceSettings ||
         showPrivacyPolicy ||
         showTermsAndConditions ||
         showSecurityPolicy
 
+    CompositionLocalProvider(LocalCompactChipsEnabled provides appUiPrefs.compactChipsEnabled) {
     CinetraGlassBackground {
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!isSubScreenOpen) {
+                val miniSession = miniPlayerSession?.takeIf { playerSettings.miniPlayerEnabled }
+                if (!isSubScreenOpen || miniSession != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (miniSession != null) {
+                            val (miniItem, miniPosMs) = miniSession
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (palette.isDark) Color(0xF01C0C14) else Color.White.copy(alpha = 0.96f))
+                                    .border(1.dp, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        miniPlayerSession = null
+                                        activeUniversalPlayer = miniItem.copy(initialPositionMs = miniPosMs)
+                                    }
+                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                    .testTag("mini_player_bar"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = miniItem.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Tap to resume player",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.accentBright,
+                                        maxLines = 1,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        miniPlayerSession = null
+                                        activeUniversalPlayer = miniItem.copy(initialPositionMs = miniPosMs)
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("mini_player_resume"),
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Resume playback", tint = palette.accentBright)
+                                }
+                                IconButton(
+                                    onClick = { miniPlayerSession = null },
+                                    modifier = Modifier.size(48.dp).testTag("mini_player_close"),
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close mini player", tint = palette.textSecondary)
+                                }
+                            }
+                        }
+                        if (!isSubScreenOpen) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -802,6 +890,7 @@ private fun CinetraMainShell(
                                                 showDownloadsScreen = false
                                                 showSearchScreen = false
                                                 showNew24HoursScreen = false
+                                                showPrivateZoneScreen = false
                                                 activeBrowseDestination = null
                                                 showPrivacyPolicy = false
                                                 showTermsAndConditions = false
@@ -858,6 +947,8 @@ private fun CinetraMainShell(
                                     }
                                 }
                             }
+                        }
+                    }
                         }
                     }
                 }
@@ -959,6 +1050,14 @@ private fun CinetraMainShell(
                     )
                 }
 
+                showPrivateZoneScreen -> {
+                    PrivateZoneScreen(
+                        viewModel = viewModel,
+                        onOpenMovie = openMovie,
+                        onBack = { showPrivateZoneScreen = false },
+                    )
+                }
+
                 showSearchScreen -> {
                     StandaloneSearchScreen(
                         viewModel = viewModel,
@@ -1030,6 +1129,7 @@ private fun CinetraMainShell(
                         onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
                         onOpenNew24Hours = { showNew24HoursScreen = true },
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
+                        onOpenPrivateZone = { showPrivateZoneScreen = true },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -1064,10 +1164,14 @@ private fun CinetraMainShell(
                         onCheckForUpdates = { checkForAppUpdate(true) },
                         isCheckingForUpdates = isCheckingForUpdates,
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
+                        onOpenDetailsLayoutCustomize = { showDetailsLayoutSheet = true },
+                        onOpenAppTour = { showAppTourDialog = true },
+                        onOpenPrivateZone = { showPrivateZoneScreen = true },
                     )
                 }
             }
         }
+    }
     }
 }
 
@@ -1079,6 +1183,28 @@ private fun CinetraMainShell(
             onSelectPosterSize = viewModel::setPosterSizePreference,
             onResetDefault = viewModel::resetHomeLayoutToDefault,
             onDismiss = { showHomeLayoutSheet = false },
+        )
+    }
+
+    if (showDetailsLayoutSheet) {
+        DetailsLayoutCustomizeSheet(
+            layoutPrefs = appUiPrefs.detailsLayout,
+            onMoveSection = viewModel::moveDetailsSection,
+            onToggleSection = viewModel::setDetailsSectionVisibility,
+            onSelectTvDefaultTab = viewModel::setDetailsTvDefaultTab,
+            onSelectPosterSize = viewModel::setDetailsPosterSize,
+            onResetDefault = viewModel::resetDetailsLayoutToDefault,
+            onDismiss = { showDetailsLayoutSheet = false },
+        )
+    }
+
+    if (showAppTourDialog) {
+        AppTourDialog(
+            onFinished = {
+                viewModel.markAppTourCompleted()
+                showAppTourDialog = false
+            },
+            onDismiss = { showAppTourDialog = false },
         )
     }
 

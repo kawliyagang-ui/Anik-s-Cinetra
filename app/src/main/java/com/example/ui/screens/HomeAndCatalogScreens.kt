@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -176,6 +177,7 @@ fun HomeScreen(
     onHeroWatchClick: (Movie) -> Unit = onOpenMovie,
     onOpenNew24Hours: () -> Unit = {},
     onOpenHomeLayoutCustomize: () -> Unit = {},
+    onOpenPrivateZone: () -> Unit = {},
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.ensureHomeFreshness()
@@ -511,6 +513,21 @@ fun HomeScreen(
                         testTag = "home_visit_website_button",
                     )
                 }
+                if (ContentSafetyFilter.isPrivateZoneAvailable(
+                        showPrivateZone = securityState.showPrivateZone,
+                        kidsProfileEnabled = securityState.kidsProfileEnabled,
+                    )
+                ) {
+                    item(key = "chip_private_zone") {
+                        GlassChip(
+                            selected = false,
+                            onClick = onOpenPrivateZone,
+                            leadingIcon = Icons.Default.Lock,
+                            label = "Private Zone",
+                            testTag = "home_private_zone_chip",
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -593,6 +610,21 @@ fun HomeScreen(
                                             onOpenGenre(genre.id, genre.name)
                                         },
                                     )
+                                }
+                                if (ContentSafetyFilter.isPrivateZoneAvailable(
+                                        showPrivateZone = securityState.showPrivateZone,
+                                        kidsProfileEnabled = securityState.kidsProfileEnabled,
+                                    )
+                                ) {
+                                    item(key = "genre_private_zone") {
+                                        GenreSquareGlassTile(
+                                            label = "Private Zone",
+                                            icon = Icons.Outlined.Shield,
+                                            selected = false,
+                                            onClick = onOpenPrivateZone,
+                                            testTag = "home_genre_private_zone_tile",
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1811,6 +1843,7 @@ private fun GenreSquareGlassTile(
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
+    testTag: String? = null,
 ) {
     val palette = CinetraTheme.palette
     val shape = RoundedCornerShape(18.dp)
@@ -1834,6 +1867,7 @@ private fun GenreSquareGlassTile(
             .background(bgBrush)
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

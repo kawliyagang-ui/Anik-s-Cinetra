@@ -250,11 +250,13 @@ internal fun CinemaTopBar(
 @Composable
 internal fun CinemaCenterTransport(
     isPlaying: Boolean,
+    skipStepSeconds: Int = 10,
     onRewind10: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onForward10: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val safeSkip = skipStepSeconds.coerceAtLeast(1)
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -262,8 +264,8 @@ internal fun CinemaCenterTransport(
     ) {
         CinemaSkipButton(
             icon = Icons.Default.Replay10,
-            label = "-10s",
-            contentDescription = "Rewind 10 seconds",
+            label = "-${safeSkip}s",
+            contentDescription = "Rewind $safeSkip seconds",
             testTag = "universal_player_rewind_10",
             onClick = onRewind10,
         )
@@ -275,8 +277,8 @@ internal fun CinemaCenterTransport(
 
         CinemaSkipButton(
             icon = Icons.Default.Forward10,
-            label = "+10s",
-            contentDescription = "Forward 10 seconds",
+            label = "+${safeSkip}s",
+            contentDescription = "Forward $safeSkip seconds",
             testTag = "universal_player_forward_10",
             onClick = onForward10,
         )
@@ -388,6 +390,7 @@ internal fun CinemaBottomControlsPanel(
     sleepTimerMinutes: Int?,
     isLandscape: Boolean,
     canEnterPip: Boolean,
+    showTimeLeft: Boolean = true,
     nextPlaylistItem: UniversalPlaybackItem?,
     onScrubStart: (Long) -> Unit,
     onScrubUpdate: (Long) -> Unit,
@@ -490,7 +493,7 @@ internal fun CinemaBottomControlsPanel(
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
-                if (hasValidDuration) {
+                if (hasValidDuration && showTimeLeft) {
                     Text(
                         text = "−${formatDurationMs(remainingMs)}",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),

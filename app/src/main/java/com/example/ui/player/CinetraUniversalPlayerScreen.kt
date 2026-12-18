@@ -113,6 +113,7 @@ fun CinetraUniversalPlayerScreen(
     onUpdateDefaultScaleMode: (VideoScaleMode) -> Unit = {},
     onUpdateDataSaver: (Boolean) -> Unit = {},
     onSwitchToEmbedServer: ((PlaybackServerOption) -> Unit)? = null,
+    onMinimizeToMiniPlayer: ((UniversalPlaybackItem, Long) -> Unit)? = null,
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -159,11 +160,11 @@ fun CinetraUniversalPlayerScreen(
     var isLandscape by remember(settings.orientationPreference) {
         mutableStateOf(settings.orientationPreference == ScreenOrientationPref.LANDSCAPE)
     }
-    var useAutoSensor by remember(settings.orientationPreference) {
-        mutableStateOf(settings.orientationPreference == ScreenOrientationPref.AUTO_SENSOR)
+    var useAutoSensor by remember(settings.orientationPreference, settings.rotationLockEnabled) {
+        mutableStateOf(!settings.rotationLockEnabled && settings.orientationPreference == ScreenOrientationPref.AUTO_SENSOR)
     }
 
-    val canEnterPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null
+    val canEnterPip = settings.pipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null
     val enterPip: () -> Unit = {
         if (canEnterPip && activity != null) {
             hudInteractionNonce++
@@ -204,7 +205,7 @@ fun CinetraUniversalPlayerScreen(
             item = item,
             initialSubtitleDelayMs = initialSubtitleDelayMs,
             initialSubtitleStyle = settings.subtitleStyle,
-            autoPlay = true,
+            autoPlay = settings.autoplayOnOpen,
         )
     }
 
@@ -252,22 +253,22 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
-    LaunchedEffect(useAutoSensor, isLandscape) {
+    LaunchedEffect(useAutoSensor, isLandscape, settings.rotationLockEnabled) {
         controller.setLongPressSpeedActive(false)
         activity?.requestedOrientation = when {
-            useAutoSensor -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            useAutoSensor && !settings.rotationLockEnabled -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             isLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
-    // Lifecycle safety observer
+    // Lifecycle safety observer (respects Background Play and PiP)
     DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 controller.setLongPressSpeedActive(false)
                 controller.onLifecyclePause()
-                if (!isInPipMode) {
+                if (!isInPipMode && !latestSettings.backgroundPlayEnabled) {
                     controller.pause()
                 }
             }
@@ -281,11 +282,11 @@ fun CinetraUniversalPlayerScreen(
 
     // Pre-Android 12 PiP auto-enter on home swipe when playing
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        DisposableEffect(activity, uiState.isPlaying) {
+        DisposableEffect(activity, uiState.isPlaying, settings.pipEnabled) {
             val act = activity
             if (act != null && act is androidx.activity.ComponentActivity) {
                 val hintListener = Runnable {
-                    if (uiState.isPlaying) {
+                    if (latestSettings.pipEnabled && uiState.isPlaying) {
                         controller.setLongPressSpeedActive(false)
                         runCatching {
                             act.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
@@ -323,6 +324,15 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
+    val exitOrMinimize: () -> Unit = {
+        controller.setLongPressSpeedActive(false)
+        controller.saveProgressNow()
+        if (settings.miniPlayerEnabled && uiState.isPlaying && onMinimizeToMiniPlayer != null) {
+            onMinimizeToMiniPlayer(item, uiState.currentPositionMs)
+        }
+        onExit()
+    }
+
     BackHandler {
         when {
             activeDialog != ActivePlayerDialog.NONE -> {
@@ -333,15 +343,11 @@ fun CinetraUniversalPlayerScreen(
                 controlsVisible = !controlsVisible
                 hudInteractionNonce++
             }
-            else -> {
-                controller.setLongPressSpeedActive(false)
-                controller.saveProgressNow()
-                onExit()
-            }
+            else -> exitOrMinimize()
         }
     }
 
-    val pipModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+    val pipModifier = if (settings.pipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
         Modifier.onGloballyPositioned { coords ->
             val builder = PictureInPictureParams.Builder()
             val w = uiState.videoWidth
@@ -355,7 +361,7 @@ fun CinetraUniversalPlayerScreen(
             val rect = coords.boundsInWindow().toAndroidRectF().toRect()
             if (!rect.isEmpty) builder.setSourceRectHint(rect)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                builder.setAutoEnterEnabled(uiState.isPlaying && uiState.fatalErrorTitle == null)
+                builder.setAutoEnterEnabled(settings.pipEnabled && uiState.isPlaying && uiState.fatalErrorTitle == null)
             }
             runCatching { activity.setPictureInPictureParams(builder.build()) }
         }
@@ -421,6 +427,13 @@ fun CinetraUniversalPlayerScreen(
                 isTimelineScrubbing = isScrubbing,
                 longPressSpeed = settings.longPressSpeed,
                 isLongPressActive = uiState.isLongPressBoostActive,
+                skipStepSeconds = settings.skipStepSeconds,
+                brightnessGestureEnabled = settings.gestureBrightnessEnabled,
+                volumeGestureEnabled = settings.gestureVolumeEnabled,
+                swipeSeekGestureEnabled = settings.gestureSwipeSeekEnabled,
+                doubleTapSkipGestureEnabled = settings.gestureDoubleTapSkipEnabled,
+                holdSpeedGestureEnabled = settings.gestureHoldSpeedEnabled,
+                pinchZoomGestureEnabled = settings.gesturePinchZoomEnabled,
                 currentPositionMs = uiState.currentPositionMs,
                 durationMs = uiState.durationMs,
                 initialBrightness = initialBrightness,
@@ -443,6 +456,10 @@ fun CinetraUniversalPlayerScreen(
                 },
                 onSwipeSeekCommit = { target ->
                     controller.seekTo(target)
+                    hudInteractionNonce++
+                },
+                onPinchZoomToggle = { zoomIn ->
+                    controller.setScaleMode(if (zoomIn) VideoScaleMode.ZOOM else VideoScaleMode.FIT)
                     hudInteractionNonce++
                 },
                 onAnyInteraction = { hudInteractionNonce++ },
@@ -550,11 +567,7 @@ fun CinetraUniversalPlayerScreen(
                     item = item,
                     uiState = uiState,
                     canEnterPip = canEnterPip,
-                    onBack = {
-                        controller.setLongPressSpeedActive(false)
-                        controller.saveProgressNow()
-                        onExit()
-                    },
+                    onBack = exitOrMinimize,
                     onEnterPip = enterPip,
                     onOpenSettings = {
                         hudInteractionNonce++
@@ -564,11 +577,13 @@ fun CinetraUniversalPlayerScreen(
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
+                val stepMs = settings.skipStepSeconds.coerceAtLeast(1) * 1000L
                 CinemaCenterTransport(
                     isPlaying = uiState.isPlaying,
+                    skipStepSeconds = settings.skipStepSeconds,
                     onRewind10 = {
                         hudInteractionNonce++
-                        controller.seekBy(-10_000L)
+                        controller.seekBy(-stepMs)
                     },
                     onTogglePlayPause = {
                         hudInteractionNonce++
@@ -576,7 +591,7 @@ fun CinetraUniversalPlayerScreen(
                     },
                     onForward10 = {
                         hudInteractionNonce++
-                        controller.seekBy(10_000L)
+                        controller.seekBy(stepMs)
                     },
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -589,6 +604,7 @@ fun CinetraUniversalPlayerScreen(
                     sleepTimerMinutes = sleepTimerMinutes,
                     isLandscape = isLandscape,
                     canEnterPip = canEnterPip,
+                    showTimeLeft = settings.showTimeLeft,
                     nextPlaylistItem = nextPlaylistItem,
                     onScrubStart = { pos ->
                         hudInteractionNonce++
