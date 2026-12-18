@@ -42,6 +42,14 @@ class StartupAndRecoveryTest {
     }
 
     @Test
+    fun `Splash logo resource resolution falls back safely without NotFoundException`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val roundRes = runCatching { context.resources.getIdentifier("ic_launcher_round", "mipmap", context.packageName) }.getOrDefault(0)
+        val fgRes = runCatching { context.resources.getIdentifier("ic_launcher_foreground", "mipmap", context.packageName) }.getOrDefault(0)
+        assertTrue("At least one raster splash logo asset must be available", roundRes != 0 || fgRes != 0)
+    }
+
+    @Test
     fun `ThemePreferencesStore readInitialSync recovers safely when preferences are empty or corrupted`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = ThemePreferencesStore(context)

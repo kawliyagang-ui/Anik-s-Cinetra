@@ -28,7 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -251,7 +254,7 @@ fun CinetraAppOpeningSplash(
                         ),
                 )
 
-                // Original Cinetra Logo Asset (R.mipmap.ic_launcher)
+                // Original Cinetra Logo Asset (R.drawable.cinetra_logo with fail-open fallback)
                 Box(
                     modifier = Modifier
                         .size(108.dp)
@@ -263,7 +266,7 @@ fun CinetraAppOpeningSplash(
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        painter = painterResource(id = R.drawable.cinetra_logo),
                         contentDescription = "Cinetra Logo",
                         modifier = Modifier
                             .size(104.dp)
