@@ -1,5 +1,7 @@
 package com.cinetra.admin.data
 
+import com.cinetra.admin.viewmodel.AdminFanCardUserItem
+import com.cinetra.admin.viewmodel.FanCardUsersLogic
 import com.cinetra.shared.model.AdminRecord
 import com.cinetra.shared.model.AppNotification
 import com.cinetra.shared.model.AppSettings
@@ -108,6 +110,43 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
     fun observeDownloadLinks(): Flow<List<DownloadLink>> = observeAll("download_links", DownloadLink::class.java)
     fun observeUsers(): Flow<List<UserProfile>> = observeAll("users", UserProfile::class.java)
     fun observeNotifications(): Flow<List<AppNotification>> = observeAll("notifications", AppNotification::class.java)
+
+    fun observeFanCardUsers(): Flow<List<AdminFanCardUserItem>> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection("profiles")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.map { doc ->
+                        val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
+                        FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                    }
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, "profiles")
+                    throw error
+                }
+        )
+    }
+
+    suspend fun fetchFanCardUsersOnce(): Result<List<AdminFanCardUserItem>> {
+        return try {
+            requireAdminUid()
+            val snap = db.collection("profiles").get().await()
+            val list = snap.documents.map { doc ->
+                val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
+                FanCardUsersLogic.mapRawDocument(doc.id, raw)
+            }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "profiles")
+            Result.failure(e)
+        }
+    }
 
     fun observeAppSettings(): Flow<AppSettings> = flow {
         val uid = requireAdminUid()

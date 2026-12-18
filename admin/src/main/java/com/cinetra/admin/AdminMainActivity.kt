@@ -145,6 +145,7 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
         )
         is AdminVerificationState.Authorized -> {
             var currentTab by remember { mutableStateOf(AdminTab.DASHBOARD) }
+            var consoleSubTab by remember { mutableStateOf("Homepage") }
             val snackbarHostState = remember { SnackbarHostState() }
 
             LaunchedEffect(toastMessage) {
@@ -194,11 +195,21 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
                         .padding(innerPadding),
                 ) {
                     when (currentTab) {
-                        AdminTab.DASHBOARD -> AdminDashboardScreen(viewModel)
+                        AdminTab.DASHBOARD -> AdminDashboardScreen(
+                            viewModel = viewModel,
+                            onOpenFanCardUsers = {
+                                consoleSubTab = "Fan Users"
+                                currentTab = AdminTab.CONSOLE
+                            },
+                        )
                         AdminTab.MOVIES -> AdminMoviesScreen(viewModel)
                         AdminTab.TV -> AdminTvSeriesScreen(viewModel)
                         AdminTab.LINKS -> AdminLinksScreen(viewModel)
-                        AdminTab.CONSOLE -> AdminConsoleHubScreen(viewModel)
+                        AdminTab.CONSOLE -> AdminConsoleHubScreen(
+                            viewModel = viewModel,
+                            selectedSubTab = consoleSubTab,
+                            onSelectSubTab = { consoleSubTab = it },
+                        )
                     }
                 }
             }

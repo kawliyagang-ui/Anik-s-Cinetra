@@ -3,6 +3,7 @@ package com.example.security
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.tmdb.TmdbMediaDto
+import com.example.data.ActivePingThrottlePolicy
 import com.example.viewmodel.AppLockTimeoutPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,5 +120,25 @@ class SecurityAndSafetyPoliciesTest {
         assertTrue(ContentSafetyFilter.shouldShowAdultBadge(isAdultTitle = true, kidsProfileEnabled = false, restrictAdultEnabled = false))
         assertFalse(ContentSafetyFilter.shouldShowAdultBadge(isAdultTitle = true, kidsProfileEnabled = false, restrictAdultEnabled = true))
         assertFalse(ContentSafetyFilter.shouldShowAdultBadge(isAdultTitle = true, kidsProfileEnabled = true, restrictAdultEnabled = false))
+    }
+
+    @Test
+    fun `ActivePingThrottlePolicy limits lastActiveAt pings to at most once per hour`() {
+        val t0 = 10_000_000L
+        assertTrue(ActivePingThrottlePolicy.shouldUpdateLastActive(0L, t0))
+        assertTrue(ActivePingThrottlePolicy.shouldUpdateLastActive(-1L, t0))
+        assertFalse(ActivePingThrottlePolicy.shouldUpdateLastActive(t0, t0 + 1_000L))
+        assertFalse(
+            ActivePingThrottlePolicy.shouldUpdateLastActive(
+                lastPingMs = t0,
+                nowMs = t0 + ActivePingThrottlePolicy.ACTIVE_PING_THROTTLE_MS - 1L,
+            ),
+        )
+        assertTrue(
+            ActivePingThrottlePolicy.shouldUpdateLastActive(
+                lastPingMs = t0,
+                nowMs = t0 + ActivePingThrottlePolicy.ACTIVE_PING_THROTTLE_MS,
+            ),
+        )
     }
 }

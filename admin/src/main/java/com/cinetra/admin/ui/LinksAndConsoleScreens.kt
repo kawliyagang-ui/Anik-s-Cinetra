@@ -279,9 +279,12 @@ fun AdminLinksScreen(viewModel: AdminViewModel) {
 }
 
 @Composable
-fun AdminConsoleHubScreen(viewModel: AdminViewModel) {
-    var subTab by remember { mutableStateOf("Homepage") }
-    val subTabs = listOf("Homepage", "Categories", "Users", "Alerts", "Settings")
+fun AdminConsoleHubScreen(
+    viewModel: AdminViewModel,
+    selectedSubTab: String = "Homepage",
+    onSelectSubTab: (String) -> Unit = {},
+) {
+    val subTabs = listOf("Homepage", "Categories", "Users", "Fan Users", "Alerts", "Settings")
 
     Column(
         modifier = Modifier
@@ -301,21 +304,23 @@ fun AdminConsoleHubScreen(viewModel: AdminViewModel) {
         ) {
             items(subTabs, key = { it }) { t ->
                 FilterChip(
-                    selected = subTab == t,
-                    onClick = { subTab = t },
+                    selected = selectedSubTab == t,
+                    onClick = { onSelectSubTab(t) },
                     label = { Text(t) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = CinetraColors.Crimson,
                         selectedLabelColor = Color.White,
                     ),
+                    modifier = Modifier.testTag("admin_console_tab_${t.lowercase().replace(' ', '_')}"),
                 )
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        when (subTab) {
+        when (selectedSubTab) {
             "Homepage" -> HomepageManagerPane(viewModel)
             "Categories" -> CategoriesGenresPane(viewModel)
             "Users" -> UsersManagerPane(viewModel)
+            "Fan Users" -> FanCardUsersPane(viewModel)
             "Alerts" -> NotificationsManagerPane(viewModel)
             "Settings" -> AppSettingsPane(viewModel)
         }

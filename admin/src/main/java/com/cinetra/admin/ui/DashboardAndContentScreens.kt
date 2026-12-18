@@ -104,11 +104,15 @@ import com.cinetra.shared.util.UiState
 import java.util.Locale
 
 @Composable
-fun AdminDashboardScreen(viewModel: AdminViewModel) {
+fun AdminDashboardScreen(
+    viewModel: AdminViewModel,
+    onOpenFanCardUsers: () -> Unit = {},
+) {
     val moviesState by viewModel.movies.collectAsStateWithLifecycle()
     val tvState by viewModel.tvSeries.collectAsStateWithLifecycle()
     val episodesState by viewModel.episodes.collectAsStateWithLifecycle()
     val usersState by viewModel.users.collectAsStateWithLifecycle()
+    val fanCardUsersState by viewModel.fanCardUsers.collectAsStateWithLifecycle()
     val watchState by viewModel.watchLinks.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadLinks.collectAsStateWithLifecycle()
 
@@ -116,6 +120,7 @@ fun AdminDashboardScreen(viewModel: AdminViewModel) {
     val tvList = (tvState as? UiState.Success)?.data.orEmpty()
     val episodes = (episodesState as? UiState.Success)?.data.orEmpty()
     val users = (usersState as? UiState.Success)?.data.orEmpty()
+    val fanCardUsersCount = (fanCardUsersState as? UiState.Success)?.data?.size
     val watchLinks = (watchState as? UiState.Success)?.data.orEmpty()
     val downloadLinks = (downloadState as? UiState.Success)?.data.orEmpty()
 
@@ -140,8 +145,17 @@ fun AdminDashboardScreen(viewModel: AdminViewModel) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("Episodes", episodes.size.toString(), Icons.AutoMirrored.Filled.PlaylistPlay, Modifier.weight(1f))
-                StatCard("Users", users.size.toString(), Icons.Default.People, Modifier.weight(1f))
+                StatCard("Signed Users", users.size.toString(), Icons.Default.People, Modifier.weight(1f))
             }
+        }
+        item {
+            StatCard(
+                label = "Fan Card Users (Tap to inspect)",
+                value = fanCardUsersCount?.toString() ?: "—",
+                icon = Icons.Default.People,
+                modifier = Modifier.fillMaxWidth().testTag("admin_dashboard_fan_users_card"),
+                onClick = onOpenFanCardUsers,
+            )
         }
 
         item {
@@ -222,8 +236,14 @@ fun AdminDashboardScreen(viewModel: AdminViewModel) {
 }
 
 @Composable
-private fun StatCard(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
-    GlassCard(modifier = modifier) {
+private fun StatCard(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    GlassCard(modifier = modifier, onClick = onClick) {
         Icon(icon, contentDescription = null, tint = CinetraColors.CrimsonBright, modifier = Modifier.size(22.dp))
         Spacer(modifier = Modifier.height(6.dp))
         Text(value, style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)

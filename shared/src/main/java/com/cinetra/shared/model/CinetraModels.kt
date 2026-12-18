@@ -387,17 +387,21 @@ data class FanDeviceInfo(
 data class CinetraFanProfile(
     @DocumentId val id: String = "",
     val profileId: String = "",
+    val ctId: String = "",
     val displayName: String = "Cinetra Fan",
     val pinHash: String = "",
     val pinSalt: String = "",
     val authUid: String? = null,
+    val googleLinked: Boolean? = null,
     val devices: List<FanDeviceInfo> = emptyList(),
+    val deviceCount: Int = 0,
     val watchlistCount: Int = 0,
     val historyCount: Int = 0,
     val followedCount: Int = 0,
     val reviewsCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
 )
 
 @Keep

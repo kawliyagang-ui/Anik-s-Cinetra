@@ -530,21 +530,27 @@ test("Reviews allow valid per-author posting/editing and reject URLs or authorKe
   );
 });
 
-test("Fan Card profiles prohibit listing and allow single-doc fetch by valid CT-XXXXXX ID", async () => {
+test("Fan Card profiles prohibit non-admin listing, allow admin listing, and validate v1.8.1 fields", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const admDb = adminContext().firestore();
   const now = new Date(Date.now() - 2000);
 
   await assertSucceeds(
     unauthDb.collection("profiles").doc("CT-7G8H9J").set({
       profileId: "CT-7G8H9J",
+      ctId: "CT-7G8H9J",
       displayName: "Cinetra Fan",
       pinHash: "0123456789abcdef0123456789abcdef",
       pinSalt: "abcdef1234567890",
       devices: [{ deviceId: "dev1", deviceName: "Pixel 8", lastActiveMs: Date.now() - 2000 }],
+      deviceCount: 1,
       watchlistCount: 3,
       historyCount: 5,
       followedCount: 2,
       reviewsCount: 1,
+      googleLinked: false,
+      lastActiveAt: now,
       createdAt: now,
       updatedAt: now,
     })
@@ -552,6 +558,8 @@ test("Fan Card profiles prohibit listing and allow single-doc fetch by valid CT-
 
   await assertSucceeds(unauthDb.collection("profiles").doc("CT-7G8H9J").get());
   await assertFails(unauthDb.collection("profiles").get());
+  await assertFails(aliceDb.collection("profiles").get());
+  await assertSucceeds(admDb.collection("profiles").get());
 });
 
 test("Cinetra Cloud Sync library is strictly scoped to signed-in owner", async () => {

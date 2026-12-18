@@ -23,13 +23,18 @@ import com.cinetra.shared.tmdb.TmdbRepository
 import com.cinetra.shared.util.UiState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -79,6 +84,64 @@ class AdminViewModel(
     val downloadLinks: StateFlow<UiState<List<DownloadLink>>> = repository.observeDownloadLinks().toState("download_links")
     val users: StateFlow<UiState<List<UserProfile>>> = repository.observeUsers().toState("users")
     val notifications: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications().toState("notifications")
+
+    private val _isRefreshingFanCardUsers = MutableStateFlow(false)
+    val isRefreshingFanCardUsers: StateFlow<Boolean> = _isRefreshingFanCardUsers.asStateFlow()
+
+    private val _fanCardUsersRefreshError = MutableStateFlow<String?>(null)
+    val fanCardUsersRefreshError: StateFlow<String?> = _fanCardUsersRefreshError.asStateFlow()
+
+    private val _manualFanCardUsers = MutableStateFlow<List<AdminFanCardUserItem>?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val fanCardUsers: StateFlow<UiState<List<AdminFanCardUserItem>>> = verificationState
+        .flatMapLatest { state ->
+            if (state !is AdminVerificationState.Authorized) {
+                flowOf<UiState<List<AdminFanCardUserItem>>>(
+                    UiState.Error("Access denied: administrator privileges required.")
+                )
+            } else {
+                repository.observeFanCardUsers()
+                    .onEach { _manualFanCardUsers.value = null }
+                    .map<List<AdminFanCardUserItem>, UiState<List<AdminFanCardUserItem>>> { UiState.Success(it) }
+                    .catch { e ->
+                        val fe = unwrapOrThrow(e, "profiles")
+                        emit(UiState.Error((fe ?: e).message ?: "Failed to load Fan Card users"))
+                    }
+            }
+        }
+        .combine(_manualFanCardUsers) { streamState, manualList ->
+            if (manualList != null && verificationState.value is AdminVerificationState.Authorized) {
+                UiState.Success(manualList)
+            } else {
+                streamState
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    fun refreshFanCardUsers() {
+        if (verificationState.value !is AdminVerificationState.Authorized) {
+            _fanCardUsersRefreshError.value = "Access denied: administrator sign-in required."
+            return
+        }
+        if (_isRefreshingFanCardUsers.value) return
+        viewModelScope.launch {
+            _isRefreshingFanCardUsers.value = true
+            _fanCardUsersRefreshError.value = null
+            try {
+                repository.fetchFanCardUsersOnce()
+                    .onSuccess { list ->
+                        _manualFanCardUsers.value = list
+                    }
+                    .onFailure { err ->
+                        _fanCardUsersRefreshError.value = err.localizedMessage ?: "Failed to refresh Fan Card users."
+                    }
+            } finally {
+                _isRefreshingFanCardUsers.value = false
+            }
+        }
+    }
+
     val appSettings: StateFlow<AppSettings> = repository.observeAppSettings()
         .catch { e ->
             unwrapOrThrow(e, "app_settings")

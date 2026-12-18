@@ -279,6 +279,18 @@ object CinetraProfileCodec {
     }
 }
 
+object ActivePingThrottlePolicy {
+    const val ACTIVE_PING_THROTTLE_MS = 3_600_000L
+
+    fun shouldUpdateLastActive(
+        lastPingMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (lastPingMs <= 0L) return true
+        return (nowMs - lastPingMs) >= ACTIVE_PING_THROTTLE_MS
+    }
+}
+
 class ProfileAndSyncRepository(
     private val context: Context,
     private val firestore: FirebaseFirestore,
@@ -314,13 +326,27 @@ class ProfileAndSyncRepository(
         val currentDevice = FanDeviceInfo(deviceId = deviceId, deviceName = deviceName, lastActiveMs = System.currentTimeMillis())
 
         if (CinetraProfileCodec.isValidProfileId(existingId)) {
-            if (currentPrefs[KEY_DEVICE_ID].isNullOrBlank()) {
-                context.fanProfileDataStore.edit { p ->
-                    p[KEY_DEVICE_ID] = deviceId
-                    p[KEY_DEVICE_NAME] = deviceName
-                    p[KEY_DEVICES_JSON] = encodeDevices(listOf(currentDevice))
+            val activeDevices = decodeDevices(currentPrefs[KEY_DEVICES_JSON]).let { list ->
+                val idx = list.indexOfFirst { it.deviceId == deviceId }
+                if (idx >= 0) {
+                    list.mapIndexed { i, d -> if (i == idx) currentDevice else d }
+                } else {
+                    (list + currentDevice).take(10)
                 }
             }
+            context.fanProfileDataStore.edit { p ->
+                if (p[KEY_DEVICE_ID].isNullOrBlank()) p[KEY_DEVICE_ID] = deviceId
+                p[KEY_DEVICE_NAME] = deviceName
+                p[KEY_DEVICES_JSON] = encodeDevices(activeDevices)
+            }
+            touchLastActiveIfDue(
+                profileId = existingId,
+                displayName = currentPrefs[KEY_DISPLAY_NAME].orEmpty().ifBlank { "Cinetra Fan" },
+                devices = activeDevices,
+                watchlistCount = watchlistCount,
+                historyCount = historyCount,
+                followedCount = followedCount,
+            )
             return profileStateFlow.first()
         }
 
@@ -328,6 +354,7 @@ class ProfileAndSyncRepository(
         val plainPin = PinSecurityHelper.generateSixDigitPin()
         val salt = PinSecurityHelper.generateSaltHex()
         val hash = PinSecurityHelper.hashPin(plainPin, salt)
+        val nowMs = System.currentTimeMillis()
 
         context.fanProfileDataStore.edit { prefs ->
             prefs[KEY_PROFILE_ID] = generatedId
@@ -344,26 +371,97 @@ class ProfileAndSyncRepository(
         runCatching {
             val payload = hashMapOf<String, Any?>(
                 "profileId" to generatedId,
+                "ctId" to generatedId,
                 "displayName" to "Cinetra Fan",
                 "pinHash" to hash,
                 "pinSalt" to salt,
                 "devices" to listOf(
                     mapOf("deviceId" to deviceId, "deviceName" to deviceName, "lastActiveMs" to currentDevice.lastActiveMs)
                 ),
+                "deviceCount" to 1,
                 "watchlistCount" to watchlistCount,
                 "historyCount" to historyCount,
                 "followedCount" to followedCount,
                 "reviewsCount" to 0,
+                "googleLinked" to (auth.currentUser != null),
+                "lastActiveAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             auth.currentUser?.uid?.let { payload["authUid"] = it }
             firestore.collection("profiles").document(generatedId).set(payload).await()
+            context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
         }.onFailure { err ->
             Log.w(TAG, "Deferred Firestore profile creation: ${err.message}")
         }
 
         return profileStateFlow.first()
+    }
+
+    private suspend fun touchLastActiveIfDue(
+        profileId: String,
+        displayName: String,
+        devices: List<FanDeviceInfo>,
+        watchlistCount: Int,
+        historyCount: Int,
+        followedCount: Int,
+    ) {
+        val prefs = context.fanProfileDataStore.data.first()
+        val lastPingMs = prefs[KEY_LAST_ACTIVE_PING_MS] ?: 0L
+        val nowMs = System.currentTimeMillis()
+        if (!ActivePingThrottlePolicy.shouldUpdateLastActive(lastPingMs, nowMs)) return
+
+        runCatching {
+            val updateMap = hashMapOf<String, Any>(
+                "ctId" to profileId,
+                "displayName" to displayName.take(40),
+                "devices" to devices.take(10).map {
+                    mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+                },
+                "deviceCount" to devices.size.coerceAtLeast(1),
+                "watchlistCount" to watchlistCount.coerceAtLeast(0),
+                "historyCount" to historyCount.coerceAtLeast(0),
+                "followedCount" to followedCount.coerceAtLeast(0),
+                "googleLinked" to (auth.currentUser != null),
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            auth.currentUser?.uid?.let { updateMap["authUid"] = it }
+            firestore.collection("profiles").document(profileId).update(updateMap).await()
+            context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
+        }.onFailure { err ->
+            // If offline creation hadn't synced to Firestore yet, create the remote doc now
+            val pinHash = prefs[KEY_PROFILE_PIN_HASH].orEmpty()
+            val pinSalt = prefs[KEY_PROFILE_PIN_SALT].orEmpty()
+            if (pinHash.isNotBlank() && pinSalt.isNotBlank()) {
+                runCatching {
+                    val createMap = hashMapOf<String, Any>(
+                        "profileId" to profileId,
+                        "ctId" to profileId,
+                        "displayName" to displayName.take(40),
+                        "pinHash" to pinHash,
+                        "pinSalt" to pinSalt,
+                        "devices" to devices.take(10).map {
+                            mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
+                        },
+                        "deviceCount" to devices.size.coerceAtLeast(1),
+                        "watchlistCount" to watchlistCount.coerceAtLeast(0),
+                        "historyCount" to historyCount.coerceAtLeast(0),
+                        "followedCount" to followedCount.coerceAtLeast(0),
+                        "reviewsCount" to 0,
+                        "googleLinked" to (auth.currentUser != null),
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    auth.currentUser?.uid?.let { createMap["authUid"] = it }
+                    firestore.collection("profiles").document(profileId).set(createMap).await()
+                    context.fanProfileDataStore.edit { p -> p[KEY_LAST_ACTIVE_PING_MS] = nowMs }
+                }
+            } else {
+                Log.w(TAG, "Skipped remote lastActiveAt ping: ${err.message}")
+            }
+        }
     }
 
     suspend fun acknowledgeFirstFanCardReveal() {
@@ -482,9 +580,12 @@ class ProfileAndSyncRepository(
             firestore.collection("profiles").document(normalizedId)
                 .update(
                     mapOf(
+                        "ctId" to normalizedId,
                         "devices" to updatedDevices.map {
                             mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
                         },
+                        "deviceCount" to updatedDevices.size,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -507,6 +608,7 @@ class ProfileAndSyncRepository(
                             "devices" to remaining.map {
                                 mapOf("deviceId" to it.deviceId, "deviceName" to it.deviceName, "lastActiveMs" to it.lastActiveMs)
                             },
+                            "deviceCount" to remaining.size,
                             "updatedAt" to FieldValue.serverTimestamp(),
                         )
                     ).await()
@@ -543,6 +645,8 @@ class ProfileAndSyncRepository(
                         "watchlistCount" to watchlistCount,
                         "historyCount" to historyCount,
                         "followedCount" to followedCount,
+                        "googleLinked" to (auth.currentUser != null),
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -574,10 +678,25 @@ class ProfileAndSyncRepository(
             val user = authResult.user
                 ?: return Result.failure(IllegalStateException("Google Sign-In did not return a user."))
 
+            val prefs = context.fanProfileDataStore.data.first()
+            val profileId = prefs[KEY_PROFILE_ID].orEmpty()
             context.fanProfileDataStore.edit { p ->
                 p[KEY_GOOGLE_UID] = user.uid
                 p[KEY_GOOGLE_EMAIL] = user.email.orEmpty()
                 p[KEY_GOOGLE_NAME] = user.displayName.orEmpty()
+            }
+            if (CinetraProfileCodec.isValidProfileId(profileId)) {
+                runCatching {
+                    firestore.collection("profiles").document(profileId)
+                        .update(
+                            mapOf(
+                                "authUid" to user.uid,
+                                "googleLinked" to true,
+                                "lastActiveAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                }
             }
             Result.success(user.email ?: user.displayName ?: "Signed in")
         } catch (e: GetCredentialCancellationException) {
@@ -591,6 +710,19 @@ class ProfileAndSyncRepository(
 
     suspend fun signOutGoogle(activityContext: Context) {
         withContext(NonCancellable) {
+            val prefs = runCatching { context.fanProfileDataStore.data.first() }.getOrNull()
+            val profileId = prefs?.get(KEY_PROFILE_ID).orEmpty()
+            if (CinetraProfileCodec.isValidProfileId(profileId)) {
+                runCatching {
+                    firestore.collection("profiles").document(profileId)
+                        .update(
+                            mapOf(
+                                "googleLinked" to false,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                }
+            }
             runCatching { auth.signOut() }
             runCatching {
                 CredentialManager.create(activityContext).clearCredentialState(ClearCredentialStateRequest())
@@ -712,5 +844,6 @@ class ProfileAndSyncRepository(
         val KEY_GOOGLE_EMAIL = stringPreferencesKey("sync_google_email")
         val KEY_GOOGLE_NAME = stringPreferencesKey("sync_google_name")
         val KEY_LAST_SYNCED_MS = longPreferencesKey("sync_last_synced_ms")
+        val KEY_LAST_ACTIVE_PING_MS = longPreferencesKey("fan_last_active_ping_ms")
     }
 }
