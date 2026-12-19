@@ -7,7 +7,7 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:0177b253c53a5f4929b6b8",
+        "mobilesdk_app_id": "1:815090682121:android:6177b255c55a9f49296bd8",
         "android_client_info": {
           "package_name": "com.cinetra.admin"
         }
@@ -18,7 +18,7 @@
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.admin",
-            "certificate_hash": "3f1a7d8c40b8d83a8c2f05a952988f09514f5"
+            "certificate_hash": "3f1afd3dc46b86853a8c2fb5a9529898f09514f5"
           }
         },
         {
@@ -26,7 +26,7 @@
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.admin",
-            "certificate_hash": "c2794792a2d270e30f51436aa2ea0f9d6c2a032"
+            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
           }
         },
         {
@@ -52,7 +52,7 @@
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:ee754e079eea5e7b296bd8",
+        "mobilesdk_app_id": "1:815090682121:android:ee754e679eea5e7b296bd8",
         "android_client_info": {
           "package_name": "com.cinetra.app"
         }
@@ -63,7 +63,7 @@
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.app",
-            "certificate_hash": "c2794792a2d270e30f51436aa2ea0f9d6c2a032"
+            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
           }
         },
         {
@@ -71,7 +71,7 @@
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.app",
-            "certificate_hash": "3f1a7d8c40b8d83a8c2f05a952988f09514f5"
+            "certificate_hash": "3f1afd3dc46b86853a8c2fb5a9529898f09514f5"
           }
         },
         {
