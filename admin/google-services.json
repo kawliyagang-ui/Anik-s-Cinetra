@@ -14,28 +14,28 @@
       },
       "oauth_client": [
         {
-          "client_id": "815090682121-jsialsj5j3biqkaa45igdain0b7aj88n1.apps.googleusercontent.com",
+          "client_id": "815090682121-jmialsj5j58qkaa45lqdain6b7aj86n1.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.admin",
-            "certificate_hash": "c27947932ad270e75bf51436aa2edb9fd602ac32"
+            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
           }
         },
         {
-          "client_id": "815090682121-bu6n8jkafpnt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyC05gmuMAppkS65wTrAyTdU_E8wWTUsgS"
+          "current_key": "AIzaSyC05qwuhApqkS65wIrAyTxU_E8wvTUsgS"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "815090682121-bu6n8jkafpnt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
@@ -44,35 +44,35 @@
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:4d6f61b3ebf0e8f896bdb8",
+        "mobilesdk_app_id": "1:815090682121:android:fbbe4a0bf5c9a5b8296bd8",
         "android_client_info": {
           "package_name": "com.cinetra.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "815090682121-7m8aap8l8l6l2mls2c4h51a9rq1j0a3v.apps.googleusercontent.com",
+          "client_id": "815090682121-4mffq0q2q6l0k2g7f1f6f3c8g2f1f6f3.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.cinetra.app",
-            "certificate_hash": "c27947932ad270e75bf51436aa2edb9fd602ac32"
+            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
           }
         },
         {
-          "client_id": "815090682121-bu6n8jkafpnt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyC05gmuMAppkS65wTrAyTdU_E8wWTUsgS"
+          "current_key": "AIzaSyC05qwuhApqkS65wIrAyTxU_E8wvTUsgS"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "815090682121-bu6n8jkafpnt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
