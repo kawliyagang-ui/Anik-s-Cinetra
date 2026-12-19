@@ -22,7 +22,7 @@
           }
         },
         {
-          "client_id": "815090682121-bu6n8jkafpm t9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
@@ -35,7 +35,7 @@
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "815090682121-bu6n8jkafpm t9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
@@ -44,22 +44,22 @@
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:8a31a0c3f74db7a4296bd8",
+        "mobilesdk_app_id": "1:815090682121:android:fbbe4a0bf5c9a5b8296bd8",
         "android_client_info": {
-          "package_name": "com.aistudio.cinetraecosystem.pxqvmt"
+          "package_name": "com.cinetra.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "815090682121-4mff6f3f6f3f6f3f6f3f6f3f6f3f6f3.apps.googleusercontent.com",
+          "client_id": "815090682121-4mffq0q2q6l0k2g7f1f6f3c8g2f1f6f3.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.aistudio.cinetraecosystem.pxqvmt",
+            "package_name": "com.cinetra.app",
             "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
           }
         },
         {
-          "client_id": "815090682121-bu6n8jkafpm t9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
@@ -72,7 +72,7 @@
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "815090682121-bu6n8jkafpm t9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
