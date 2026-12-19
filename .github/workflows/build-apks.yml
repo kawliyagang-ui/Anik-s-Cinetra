@@ -24,17 +24,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure debug keystore
-        env:
-          KS_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+      - name: Verify repo debug keystore
         run: |
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > debug.keystore
-          fi
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+            echo "ERROR: Repo debug.keystore is missing; refusing to generate a random keystore."
+            exit 1
           fi
           ls -la debug.keystore
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:"
 
       - name: Create .env file for TMDB
         run: |
@@ -45,6 +42,33 @@ jobs:
 
       - name: Build Cinetra Admin APK
         run: ./gradlew :admin:assembleDebug --stacktrace
+
+      - name: Verify APK signing certificates
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found under Android SDK build-tools."
+            exit 1
+          fi
+          # Both fingerprints are registered in Firebase for com.cinetra.app and com.cinetra.admin:
+          # - 3f1afd3dc46b86853a8c2fb5a9529898f09514f5 (GitHub main repo debug.keystore)
+          # - c27947892ad270e15bf51436aa2eab9fd602ad32 (Studio workspace debug.keystore)
+          EXPECTED_REPO_SHA1="3f1afd3dc46b86853a8c2fb5a9529898f09514f5"
+          EXPECTED_ALT_SHA1="c27947892ad270e15bf51436aa2eab9fd602ad32"
+          KEYSTORE_SHA1="$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | awk -F'SHA1:' '/SHA1:/{gsub(/[[:space:]:]/,"",$2); print tolower($2); exit}')"
+          APP_SHA1="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F'SHA-1 digest:' '/SHA-1 digest:/{gsub(/[[:space:]:]/,"",$2); print tolower($2); exit}')"
+          ADMIN_SHA1="$("$APKSIGNER" verify --print-certs admin/build/outputs/apk/debug/admin-debug.apk | awk -F'SHA-1 digest:' '/SHA-1 digest:/{gsub(/[[:space:]:]/,"",$2); print tolower($2); exit}')"
+          echo "debug.keystore SHA-1 : $KEYSTORE_SHA1"
+          echo "app-debug.apk  SHA-1 : $APP_SHA1"
+          echo "admin-debug.apk SHA-1: $ADMIN_SHA1"
+          if [ "$KEYSTORE_SHA1" != "$EXPECTED_REPO_SHA1" ] && [ "$KEYSTORE_SHA1" != "$EXPECTED_ALT_SHA1" ]; then
+            echo "ERROR: debug.keystore SHA-1 ($KEYSTORE_SHA1) does not match Firebase-registered fingerprints ($EXPECTED_REPO_SHA1 / $EXPECTED_ALT_SHA1)."
+            exit 1
+          fi
+          if [ "$APP_SHA1" != "$KEYSTORE_SHA1" ] || [ "$ADMIN_SHA1" != "$KEYSTORE_SHA1" ]; then
+            echo "ERROR: APK cert SHA-1 mismatch! app=$APP_SHA1 admin=$ADMIN_SHA1 keystore=$KEYSTORE_SHA1"
+            exit 1
+          fi
 
       - name: Rename and collect APKs
         run: |
