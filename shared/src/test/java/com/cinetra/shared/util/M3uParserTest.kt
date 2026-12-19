@@ -178,4 +178,31 @@ class M3uParserTest {
                 .map { it.id },
         )
     }
+
+    @Test
+    fun mapChannelsFromRawChunkHandlesFallbackKeysAndJsonString() {
+        val rawFallback = mapOf(
+            "channels" to listOf(
+                mapOf(
+                    "title" to "Alt Live",
+                    "url" to "https://example.invalid/alt.m3u8",
+                    "logo" to "https://example.invalid/alt.png",
+                    "group" to "Rugby",
+                )
+            )
+        )
+        val parsedFallback = M3uParser.mapChannelsFromRawChunk(rawFallback)
+        assertEquals(1, parsedFallback.size)
+        assertEquals("Alt Live", parsedFallback[0].name)
+        assertEquals("Rugby", parsedFallback[0].groupTitle)
+        assertEquals("https://example.invalid/alt.m3u8", parsedFallback[0].streamUrl)
+
+        val rawJson = mapOf(
+            "channels" to """[{"name":"Json Stream","streamUrl":"https://example.invalid/json.m3u8","groupTitle":"Cricket"}]"""
+        )
+        val parsedJson = M3uParser.mapChannelsFromRawChunk(rawJson)
+        assertEquals(1, parsedJson.size)
+        assertEquals("Json Stream", parsedJson[0].name)
+        assertEquals("Cricket", parsedJson[0].groupTitle)
+    }
 }

@@ -2,9 +2,9 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,20 +32,27 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,12 +73,13 @@ import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.util.M3uParser
-import com.cinetra.shared.util.UiState
 import com.example.R
 import com.example.data.LiveSportsFavoritesStore
 import com.example.data.LiveSportsRepository
+import com.example.data.LiveSportsUiState
 import com.example.player.UniversalPlaybackItem
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 
 /**
  * Strictly read-only Live Sports screen for the main Cinetra app.
@@ -84,23 +94,56 @@ fun LiveSportsScreen(
     val context = LocalContext.current
     val palette = CinetraTheme.palette
 
-    val db = remember {
+    val databaseId = remember {
+        runCatching { context.getString(R.string.firestore_database_id).trim() }.getOrDefault("")
+    }
+    val db = remember(databaseId) {
         runCatching {
-            val dbId = context.getString(R.string.firestore_database_id).trim()
-            if (dbId.isNotEmpty()) FirebaseFirestore.getInstance(dbId) else null
+            if (databaseId.isNotEmpty()) FirebaseFirestore.getInstance(databaseId) else null
         }.getOrNull()
     }
-    val repository = remember(db) { LiveSportsRepository(db, context) }
+    val repository = remember(db, databaseId) { LiveSportsRepository(db, context, databaseId) }
     val favStore = remember { LiveSportsFavoritesStore(context) }
 
-    val channelsState by repository.observeLiveSportsState().collectAsState(initial = UiState.Loading)
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    var channelsState by remember(repository) {
+        mutableStateOf<LiveSportsUiState>(
+            LiveSportsUiState.Loading(cachedChannels = repository.loadCachedChannels())
+        )
+    }
+
+    LaunchedEffect(repository, refreshTrigger) {
+        channelsState = LiveSportsUiState.Loading(cachedChannels = repository.loadCachedChannels())
+        var resolved: LiveSportsUiState? = null
+        try {
+            resolved = repository.loadLiveSports()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            resolved = LiveSportsUiState.Error(
+                message = e.localizedMessage ?: "Unable to load Live Sports right now.",
+                cachedChannels = repository.loadCachedChannels(),
+            )
+        } finally {
+            channelsState = resolved ?: LiveSportsUiState.Error(
+                message = "Loading interrupted. Tap Retry.",
+                cachedChannels = repository.loadCachedChannels(),
+            )
+        }
+    }
+
     val favorites by favStore.favorites.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedGroup by remember { mutableStateOf("All") }
     var showFavoritesOnly by remember { mutableStateOf(false) }
 
-    val allChannels = (channelsState as? UiState.Success)?.data.orEmpty()
+    val allChannels = when (val st = channelsState) {
+        is LiveSportsUiState.Loading -> st.cachedChannels
+        is LiveSportsUiState.Success -> st.channels
+        is LiveSportsUiState.Error -> st.cachedChannels
+    }
+
     val groups = remember(allChannels) {
         listOf("All") + allChannels.map { it.groupTitle.ifBlank { M3uParser.DEFAULT_GROUP } }.distinct().sorted()
     }
@@ -156,26 +199,105 @@ fun LiveSportsScreen(
                     )
                     Text(
                         text = when (channelsState) {
-                            UiState.Loading -> "Loading channels..."
-                            is UiState.Error -> "Unable to refresh"
-                            is UiState.Success -> "${allChannels.size} channel${if (allChannels.size == 1) "" else "s"} available"
+                            is LiveSportsUiState.Loading ->
+                                if (allChannels.isNotEmpty()) "Refreshing ${allChannels.size} channels..."
+                                else "Loading channels..."
+                            is LiveSportsUiState.Error ->
+                                if (allChannels.isNotEmpty()) "${allChannels.size} saved • Refresh failed"
+                                else "Unable to load channels"
+                            is LiveSportsUiState.Success ->
+                                "${allChannels.size} channel${if (allChannels.size == 1) "" else "s"} available"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
                 }
             }
-            IconButton(
-                onClick = { showFavoritesOnly = !showFavoritesOnly },
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { refreshTrigger++ },
+                    enabled = channelsState !is LiveSportsUiState.Loading,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("live_sports_refresh_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Refresh channels",
+                        tint = if (channelsState is LiveSportsUiState.Loading) palette.textSecondary.copy(alpha = 0.4f) else palette.accentBright,
+                    )
+                }
+                IconButton(
+                    onClick = { showFavoritesOnly = !showFavoritesOnly },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("filter_favorites_button"),
+                ) {
+                    Icon(
+                        imageVector = if (showFavoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = "Show favorites only",
+                        tint = if (showFavoritesOnly) palette.accentBright else palette.textSecondary,
+                    )
+                }
+            }
+        }
+
+        if (channelsState is LiveSportsUiState.Loading && allChannels.isNotEmpty()) {
+            LinearProgressIndicator(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("filter_favorites_button"),
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = palette.accentBright,
+                trackColor = palette.glassSurface,
+            )
+        }
+
+        if (channelsState is LiveSportsUiState.Error && allChannels.isNotEmpty()) {
+            val errState = channelsState as LiveSportsUiState.Error
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("live_sports_cached_error_banner"),
+                accentBorder = true,
             ) {
-                Icon(
-                    imageVector = if (showFavoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = "Show favorites only",
-                    tint = if (showFavoritesOnly) palette.accentBright else palette.textSecondary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = "Refresh error",
+                        tint = palette.roseError,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Showing saved channels",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            text = errState.message,
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { refreshTrigger++ },
+                        border = BorderStroke(1.dp, palette.accentBright),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("live_sports_retry_button"),
+                    ) {
+                        Text("Retry", color = palette.accentBright)
+                    }
+                }
             }
         }
 
@@ -221,43 +343,201 @@ fun LiveSportsScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
             }
-        }
 
-        when (val state = channelsState) {
-            UiState.Loading -> {
+            if (filteredChannels.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("live_sports_loading"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = palette.accentBright)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Loading Live Sports...", color = palette.textSecondary)
-                    }
-                }
-            }
-
-            is UiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("live_sports_error"),
+                        .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyStateView(
-                        title = "Unable to Load Live Sports",
-                        subtitle = state.message,
-                        icon = Icons.Filled.ErrorOutline,
+                        title = if (showFavoritesOnly) "No Favorite Channels" else "No Matching Channels",
+                        subtitle = if (showFavoritesOnly) {
+                            "Tap the heart icon on any channel to save it here."
+                        } else {
+                            "Try another search query or group filter."
+                        },
+                        icon = Icons.Filled.Search,
                     )
                 }
-            }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("live_sports_channels_list"),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filteredChannels, key = { it.id }) { channel ->
+                        val isFav = favorites.contains(channel.id)
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("channel_card_${channel.id}"),
+                            onClick = {
+                                val playbackItem = UniversalPlaybackItem(
+                                    playbackId = channel.id,
+                                    uri = Uri.parse(channel.streamUrl),
+                                    title = channel.name,
+                                    subtitle = channel.groupTitle,
+                                    posterUrl = channel.logoUrl,
+                                    isLocalOffline = false,
+                                    mediaType = "live_sports",
+                                )
+                                onPlayChannel(playbackItem)
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (channel.logoUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = channel.logoUrl,
+                                        contentDescription = channel.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.surfaceVariant),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            tint = palette.accentBright,
+                                        )
+                                    }
+                                }
 
-            is UiState.Success -> {
-                if (allChannels.isEmpty()) {
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = channel.name,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Surface(
+                                        color = palette.accent.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(4.dp),
+                                    ) {
+                                        Text(
+                                            text = channel.groupTitle,
+                                            color = palette.accentBright,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { favStore.toggleFavorite(channel.id) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("fav_button_${channel.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                        contentDescription = if (isFav) "Remove favorite" else "Add favorite",
+                                        tint = if (isFav) palette.accentBright else palette.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            when (val state = channelsState) {
+                is LiveSportsUiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("live_sports_loading"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = palette.accentBright)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("Loading Live Sports...", color = palette.textSecondary)
+                        }
+                    }
+                }
+
+                is LiveSportsUiState.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("live_sports_error"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            accentBorder = true,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp, horizontal = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = "Error",
+                                    tint = palette.roseError,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                                Text(
+                                    text = "Unable to Load Live Sports",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = state.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Button(
+                                    onClick = { refreshTrigger++ },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accentBright,
+                                        contentColor = palette.onAccent,
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_sports_retry_button"),
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is LiveSportsUiState.Success -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -265,125 +545,43 @@ fun LiveSportsScreen(
                             .testTag("live_sports_empty"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        EmptyStateView(
-                            title = "No live sports channels yet",
-                            subtitle = "Published channels will appear here automatically.",
-                            icon = Icons.Filled.LiveTv,
-                        )
-                    }
-                } else if (filteredChannels.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        EmptyStateView(
-                            title = if (showFavoritesOnly) "No Favorite Channels" else "No Matching Channels",
-                            subtitle = if (showFavoritesOnly) {
-                                "Tap the heart icon on any channel to save it here."
-                            } else {
-                                "Try another search query or group filter."
-                            },
-                            icon = Icons.Filled.Search,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .testTag("live_sports_channels_list"),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(filteredChannels, key = { it.id }) { channel ->
-                            val isFav = favorites.contains(channel.id)
-                            GlassCard(
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("channel_card_${channel.id}"),
-                                onClick = {
-                                    val playbackItem = UniversalPlaybackItem(
-                                        playbackId = channel.id,
-                                        uri = Uri.parse(channel.streamUrl),
-                                        title = channel.name,
-                                        subtitle = channel.groupTitle,
-                                        posterUrl = channel.logoUrl,
-                                        isLocalOffline = false,
-                                        mediaType = "live_sports",
-                                    )
-                                    onPlayChannel(playbackItem)
-                                },
+                                    .padding(vertical = 18.dp, horizontal = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                Icon(
+                                    imageVector = Icons.Filled.LiveTv,
+                                    contentDescription = null,
+                                    tint = palette.accentBright,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                                Text(
+                                    text = "এখনো কোনো চ্যানেল নেই • No channels yet",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = "Published channels will appear here automatically.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                                OutlinedButton(
+                                    onClick = { refreshTrigger++ },
+                                    border = BorderStroke(1.dp, palette.accentBright),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_sports_empty_retry_button"),
                                 ) {
-                                    if (channel.logoUrl.isNotBlank()) {
-                                        AsyncImage(
-                                            model = channel.logoUrl,
-                                            contentDescription = channel.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(palette.surfaceVariant),
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(palette.surfaceVariant),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = null,
-                                                tint = palette.accentBright,
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = channel.name,
-                                            color = palette.textPrimary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Surface(
-                                            color = palette.accent.copy(alpha = 0.2f),
-                                            shape = RoundedCornerShape(4.dp),
-                                        ) {
-                                            Text(
-                                                text = channel.groupTitle,
-                                                color = palette.accentBright,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = { favStore.toggleFavorite(channel.id) },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("fav_button_${channel.id}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                            contentDescription = if (isFav) "Remove favorite" else "Add favorite",
-                                            tint = if (isFav) palette.accentBright else palette.textSecondary,
-                                        )
-                                    }
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = palette.accentBright)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Refresh", color = palette.accentBright)
                                 }
                             }
                         }

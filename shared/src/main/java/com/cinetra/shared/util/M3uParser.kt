@@ -250,25 +250,62 @@ object M3uParser {
 
     /**
      * Reads channel entries safely from a raw Firestore chunk document map.
+     * Supports Admin's primary schema (`channels`, `streamUrl`, `name`, `id`, `logoUrl`, `groupTitle`)
+     * as well as defensive fallback keys (`url`/`stream_url`, `logo`/`tvgLogo`, `group`/`category`).
      */
     fun mapChannelsFromRawChunk(raw: Map<String, Any?>): List<LiveSportsChannel> {
-        val list = raw["channels"] as? List<*> ?: return emptyList()
-        return list.mapNotNull { item ->
+        val rawChannels = raw["channels"]
+        val items: List<*> = when (rawChannels) {
+            is List<*> -> rawChannels
+            is String -> parseJsonArrayToMapList(rawChannels)
+            else -> emptyList<Any?>()
+        }
+        if (items.isEmpty()) return emptyList()
+        return items.mapNotNull { item ->
             val map = item as? Map<*, *> ?: return@mapNotNull null
-            val streamUrl = (map["streamUrl"] as? String)?.trim().orEmpty()
-            val name = (map["name"] as? String)?.trim().orEmpty()
+            val streamUrl = firstNonBlankString(map, "streamUrl", "url", "stream_url")
+            val name = firstNonBlankString(map, "name", "title", "channelName")
             if (name.isBlank() || !isValidStreamUrl(streamUrl)) return@mapNotNull null
-            val id = (map["id"] as? String)?.trim().orEmpty().ifBlank { buildChannelId(name, streamUrl) }
-            val logoUrl = sanitizeLogoUrl((map["logoUrl"] as? String).orEmpty())
-            val groupTitle = (map["groupTitle"] as? String)?.trim().orEmpty().ifBlank { DEFAULT_GROUP }
+            val id = firstNonBlankString(map, "id").ifBlank { buildChannelId(name, streamUrl) }
+            val logoUrl = sanitizeLogoUrl(firstNonBlankString(map, "logoUrl", "logo", "tvgLogo"))
+            val groupTitle = firstNonBlankString(map, "groupTitle", "group", "category")
+                .ifBlank { DEFAULT_GROUP }
+                .take(MAX_GROUP_LENGTH)
             LiveSportsChannel(
                 id = id,
-                name = name,
+                name = name.take(MAX_NAME_LENGTH),
                 logoUrl = logoUrl,
                 groupTitle = groupTitle,
-                streamUrl = streamUrl,
+                streamUrl = streamUrl.take(MAX_URL_LENGTH),
             )
         }
+    }
+
+    private fun firstNonBlankString(map: Map<*, *>, vararg keys: String): String {
+        for (key in keys) {
+            val value = (map[key] as? String)?.trim()
+            if (!value.isNullOrBlank()) return value
+        }
+        return ""
+    }
+
+    private fun parseJsonArrayToMapList(json: String): List<Map<String, Any?>> {
+        val trimmed = json.trim()
+        if (!trimmed.startsWith("[")) return emptyList()
+        return runCatching {
+            val moshi = com.squareup.moshi.Moshi.Builder().build()
+            val mapType = com.squareup.moshi.Types.newParameterizedType(
+                Map::class.java,
+                String::class.java,
+                Any::class.java,
+            )
+            val listType = com.squareup.moshi.Types.newParameterizedType(
+                List::class.java,
+                mapType,
+            )
+            val adapter = moshi.adapter<List<Map<String, Any?>>>(listType)
+            adapter.fromJson(trimmed).orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     /**

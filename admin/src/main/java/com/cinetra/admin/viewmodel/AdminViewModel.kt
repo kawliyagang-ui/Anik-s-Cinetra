@@ -291,7 +291,7 @@ class AdminViewModel(
                             connectTimeout = 10_000
                             readTimeout = 12_000
                             instanceFollowRedirects = true
-                            setRequestProperty("User-Agent", "CinetraAdmin/1.8.7")
+                            setRequestProperty("User-Agent", "CinetraAdmin/1.8.8")
                         }
                         try {
                             val code = conn.responseCode
