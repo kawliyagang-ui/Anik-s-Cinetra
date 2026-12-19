@@ -74,15 +74,17 @@ import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.GlassChip
-import com.cinetra.shared.ui.GlassSearchBar
 import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.ReleaseEligibilityGate
 import com.cinetra.shared.util.UiState
 import com.example.search.SearchMediaFilter
+import com.example.search.SearchQuickTagsPolicy
 import com.example.search.SearchRankableItem
 import com.example.search.SmartSearchRanker
+import com.example.ui.search.DStyleSearchBarCard
+import com.example.ui.search.rememberVoiceSearchController
 import com.example.security.ContentSafetyFilter
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
@@ -760,6 +762,8 @@ fun StandaloneSearchScreen(
     genreFilter: String?,
     onGenreFilterChange: (String?) -> Unit,
     gridState: LazyGridState = rememberLazyGridState(),
+    autoFocus: Boolean = false,
+    onAutoFocusConsumed: () -> Unit = {},
     onOpenMovie: (Movie) -> Unit,
     onOpenTv: (TvSeries) -> Unit,
     onBack: () -> Unit,
@@ -776,10 +780,27 @@ fun StandaloneSearchScreen(
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val securityState by viewModel.securityState.collectAsStateWithLifecycle()
 
+    val voiceController = rememberVoiceSearchController(
+        onResult = { spokenQuery ->
+            focusManager.clearFocus()
+            onGenreFilterChange(null)
+            viewModel.updateSearchQuery(spokenQuery, immediate = true, commitToHistory = true)
+        },
+        onMessage = { message ->
+            viewModel.showMessage(message)
+        },
+    )
+
     LaunchedEffect(Unit) {
-        // Keep ViewModel mediaFilter aligned with remembered parent tab state, then auto-focus input.
+        // Keep ViewModel mediaFilter aligned with remembered parent tab state.
         viewModel.updateSearchMediaFilter(SearchMediaFilter.fromLegacy(filterType))
-        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            runCatching { focusRequester.requestFocus() }
+            onAutoFocusConsumed()
+        }
     }
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
@@ -843,7 +864,8 @@ fun StandaloneSearchScreen(
         val localMovieMatches = viewModel.filterMoviesForSafety(
             if (currentChip != null) {
                 firestoreMovies.filter { m ->
-                    currentChip.label.equals("Bangla", true) ||
+                    SearchQuickTagsPolicy.isTrendingChip(currentChip) ||
+                        currentChip.label.equals("Bangla", true) ||
                         m.genres.any { it.equals(currentChip.label, ignoreCase = true) }
                 }
             } else {
@@ -882,7 +904,8 @@ fun StandaloneSearchScreen(
         val localTvMatches = viewModel.filterTvForSafety(
             if (currentChip != null) {
                 firestoreTv.filter { s ->
-                    currentChip.label.equals("Bangla", true) ||
+                    SearchQuickTagsPolicy.isTrendingChip(currentChip) ||
+                        currentChip.label.equals("Bangla", true) ||
                         s.genres.any { it.equals(currentChip.label, ignoreCase = true) }
                 }
             } else {
@@ -1038,21 +1061,33 @@ fun StandaloneSearchScreen(
             }
         }
 
-        GlassSearchBar(
+        DStyleSearchBarCard(
             query = searchState.query,
+            activeChip = searchState.activeChip,
+            isListening = voiceController.isListening,
+            activeVoiceLocale = voiceController.activeLocale,
+            focusRequester = focusRequester,
             onQueryChange = { viewModel.updateSearchQuery(it) },
-            onClear = {
-                onGenreFilterChange(null)
-                viewModel.clearSearchState()
-            },
             onSearch = {
                 focusManager.clearFocus()
                 viewModel.updateSearchQuery(searchState.query, immediate = true, commitToHistory = true)
             },
-            placeholder = "Search movies, TV, people, or Bangla...",
+            onClear = {
+                voiceController.stop()
+                onGenreFilterChange(null)
+                viewModel.clearSearchState()
+            },
+            onVoiceClick = {
+                focusManager.clearFocus()
+                voiceController.toggle()
+            },
+            onTagClick = { tag ->
+                voiceController.stop()
+                focusManager.clearFocus()
+                onGenreFilterChange(null)
+                viewModel.searchByQuickChip(tag.chip)
+            },
             modifier = Modifier.fillMaxWidth(),
-            testTag = "search_input",
-            focusRequester = focusRequester,
         )
 
         if (searchState.isLoading) {
@@ -1124,17 +1159,6 @@ fun StandaloneSearchScreen(
                                 onClearAll = { viewModel.clearSearchHistory() },
                             )
                         }
-                    }
-
-                    item(key = "quick_genres", span = { GridItemSpan(maxLineSpan) }) {
-                        PopularGenreChipsRow(
-                            activeChip = searchState.activeChip,
-                            onChipClick = { chip ->
-                                focusManager.clearFocus()
-                                onGenreFilterChange(null)
-                                viewModel.searchByQuickChip(chip)
-                            },
-                        )
                     }
 
                     if (trendingQueryTitles.isNotEmpty()) {

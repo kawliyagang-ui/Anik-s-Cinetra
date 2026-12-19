@@ -126,8 +126,11 @@ class CinetraDownloadManager(
         .build()
 
     init {
-        notificationHelper.ensureChannel()
-        applyConnectionsSetting()
+        scope.launch {
+            kotlinx.coroutines.delay(com.example.ui.splash.StartupDeferralPolicy.FIRST_FRAME_IDLE_DELAY_MS)
+            runCatching { notificationHelper.ensureChannel() }
+            runCatching { applyConnectionsSetting() }
+        }
         startQueueWorker()
     }
 

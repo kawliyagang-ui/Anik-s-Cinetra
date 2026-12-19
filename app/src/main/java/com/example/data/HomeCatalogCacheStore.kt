@@ -6,7 +6,6 @@ import com.cinetra.shared.tmdb.TmdbMediaDto
 import com.cinetra.shared.util.HomeCacheFreshnessPolicy
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +46,7 @@ class HomeCatalogCacheStore(private val context: Context) {
     }
 
     private val moshi: Moshi by lazy {
-        Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
-            .build()
+        Moshi.Builder().build()
     }
 
     private val adapter by lazy {

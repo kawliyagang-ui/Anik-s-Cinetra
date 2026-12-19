@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +80,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -140,6 +143,8 @@ import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.UiState
+import com.example.data.ContinueWatchingItem
+import com.example.data.ContinueWatchingKind
 import com.example.data.New24HourEntry
 import com.example.security.ContentSafetyFilter
 import com.example.ui.tour.TourAnchorKey
@@ -187,6 +192,7 @@ fun HomeScreen(
     onOpenHomeLayoutCustomize: () -> Unit = {},
     onOpenPrivateZone: () -> Unit = {},
     onOpenLiveSports: () -> Unit = {},
+    onContinueWatchingClick: (ContinueWatchingItem) -> Unit = {},
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.ensureHomeFreshness()
@@ -206,7 +212,9 @@ fun HomeScreen(
     val newIn24Hours by viewModel.newIn24Hours.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val continueWatchingItems by viewModel.continueWatchingItems.collectAsStateWithLifecycle()
     var quickActionTarget by remember { mutableStateOf<PosterQuickActionTarget?>(null) }
+    var continueWatchingRemoveTarget by remember { mutableStateOf<ContinueWatchingItem?>(null) }
     val posterWidth = homeLayout.posterSize.widthDp.dp
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
@@ -609,7 +617,19 @@ fun HomeScreen(
         // Ordered Sections customized by user (with Admin visibility flags respected)
         val effectiveSettings = settings.normalized()
         val sectionKeys = homeLayout.sectionOrder.filter { it !in homeLayout.hiddenSections }
+        val heroShownAbove = "hero" in sectionKeys && effectiveSettings.heroEnabled
         var renderedCatalogSectionsCount = 0
+
+        if (!heroShownAbove && continueWatchingItems.isNotEmpty()) {
+            item(key = "sec_continue_watching_top") {
+                ContinueWatchingHomeSection(
+                    items = continueWatchingItems,
+                    onItemClick = onContinueWatchingClick,
+                    onRemoveClick = { item -> viewModel.removeContinueWatchingEntry(item) },
+                    onItemLongClick = { item -> continueWatchingRemoveTarget = item },
+                )
+            }
+        }
 
         sectionKeys.forEach { sectionKey ->
             when (sectionKey) {
@@ -655,6 +675,16 @@ fun HomeScreen(
                             onWatchClick = { movie -> onHeroWatchClick(movie) },
                             onDetailsClick = { movie -> onOpenMovie(movie) },
                         )
+                    }
+                    if (continueWatchingItems.isNotEmpty()) {
+                        item(key = "sec_continue_watching") {
+                            ContinueWatchingHomeSection(
+                                items = continueWatchingItems,
+                                onItemClick = onContinueWatchingClick,
+                                onRemoveClick = { item -> viewModel.removeContinueWatchingEntry(item) },
+                                onItemLongClick = { item -> continueWatchingRemoveTarget = item },
+                            )
+                        }
                     }
                 }
 
@@ -1384,6 +1414,54 @@ fun HomeScreen(
             }
         }
     }
+    }
+
+    continueWatchingRemoveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { continueWatchingRemoveTarget = null },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = "Remove from Continue Watching?",
+                    color = palette.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (target.kind == ContinueWatchingKind.BUILT_IN_PLAYER) {
+                        "\"${target.title}\" will be hidden from Continue Watching on Home. Your downloaded file and resume progress in Downloads stay safe."
+                    } else {
+                        "\"${target.title}\" will be removed from Continue Watching on Home."
+                    },
+                    color = palette.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.removeContinueWatchingEntry(target)
+                        continueWatchingRemoveTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                    modifier = Modifier.testTag("continue_watching_confirm_remove_button"),
+                ) {
+                    Text("Remove", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { continueWatchingRemoveTarget = null },
+                ) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            },
+        )
     }
 
     quickActionTarget?.let { target ->
@@ -3132,3 +3210,201 @@ fun SearchScreen(
         }
     }
 }
+
+@Composable
+private fun ContinueWatchingHomeSection(
+    items: List<ContinueWatchingItem>,
+    onItemClick: (ContinueWatchingItem) -> Unit,
+    onRemoveClick: (ContinueWatchingItem) -> Unit,
+    onItemLongClick: (ContinueWatchingItem) -> Unit,
+) {
+    if (items.isEmpty()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp)
+            .testTag("home_continue_watching_section"),
+    ) {
+        HomeSectionHeader(
+            title = "Continue Watching • দেখতে থাকুন",
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { it.dedupeKey }) { item ->
+                ContinueWatchingHomeCard(
+                    item = item,
+                    onClick = { onItemClick(item) },
+                    onRemoveClick = { onRemoveClick(item) },
+                    onLongClick = { onItemLongClick(item) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ContinueWatchingHomeCard(
+    item: ContinueWatchingItem,
+    onClick: () -> Unit,
+    onRemoveClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val isBuiltIn = item.kind == ContinueWatchingKind.BUILT_IN_PLAYER
+
+    Column(
+        modifier = Modifier
+            .width(136.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .testTag("continue_watching_card_${item.dedupeKey}"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(186.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.surfaceVariant)
+                .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+        ) {
+            if (item.posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = SharedR.drawable.img_hero_fallback),
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+
+            // Bottom readability gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                        )
+                    ),
+            )
+
+            // Top-right X remove button (48.dp touch target around crisp 24.dp visual circle)
+            IconButton(
+                onClick = onRemoveClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .testTag("continue_watching_remove_${item.dedupeKey}"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Remove from Continue Watching",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            // Bottom overlay: built-in progress bar + remaining time OR neutral WATCH pill (no fake progress)
+            if (isBuiltIn) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    item.remainingLabel?.takeIf { it.isNotBlank() }?.let { rem ->
+                        Text(
+                            text = rem,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accentBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { item.progressFraction.coerceIn(0.02f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = palette.accentBright,
+                        trackColor = Color.White.copy(alpha = 0.25f),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, palette.accentBright.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "WATCH",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.subtitle.isNotBlank()) {
+            Text(
+                text = item.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+

@@ -39,6 +39,10 @@ import com.example.data.CachedHomeCatalogSnapshot
 import com.example.data.CinetraMainRepository
 import com.example.data.CinetraProfileCodec
 import com.example.data.ConnectionsPerFileOption
+import com.example.data.ContinueWatchingItem
+import com.example.data.ContinueWatchingKind
+import com.example.data.ContinueWatchingPolicy
+import com.example.data.EmbedWatchHistoryEntry
 import com.example.data.DownloadLocationMode
 import com.example.data.HomeCatalogCacheStore
 import com.example.data.HomeLayoutPreferences
@@ -334,6 +338,7 @@ class MainViewModel(
     private val profileAndSyncRepository: ProfileAndSyncRepository? = null,
     private val onFollowedSeriesSync: (Boolean) -> Unit = {},
     private val appUiPreferencesStore: AppUiPreferencesStore? = null,
+    private val initialThemeSnapshotOverride: AppThemeState? = null,
 ) : ViewModel() {
 
     private companion object {
@@ -408,14 +413,14 @@ class MainViewModel(
     val adUnlockUntilMs: StateFlow<Long> = localLibrary.adUnlockUntilMs
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = localLibrary.getAdUnlockUntilSync(),
         )
 
     val notificationPromptShown: StateFlow<Boolean> = localLibrary.notificationPromptShown
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = localLibrary.isNotificationPromptCompletedSync(),
         )
 
@@ -457,7 +462,7 @@ class MainViewModel(
             if (_appSettingsLoaded.value) {
                 appSettings.value
             } else {
-                val fetched = withTimeoutOrNull(4_000L) {
+                val fetched = withTimeoutOrNull(2_500L) {
                     repository.fetchAppSettingsOnce()
                 }
                 if (fetched != null) {
@@ -528,11 +533,83 @@ class MainViewModel(
     val playerSettings: StateFlow<PlayerSettingsState> = playerSettingsStore.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PlayerSettingsState())
 
+    val embedWatchHistory: StateFlow<List<EmbedWatchHistoryEntry>> = localLibrary.embedWatchHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val dismissedContinueWatching: StateFlow<Map<String, Long>> = localLibrary.dismissedContinueWatching
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    val continueWatchingItems: StateFlow<List<ContinueWatchingItem>> = combine(
+        completedDownloads,
+        embedWatchHistory,
+        dismissedContinueWatching,
+    ) { downloads, embeds, dismissed ->
+        ContinueWatchingPolicy.mergeAndBuild(
+            downloads = downloads,
+            embedHistory = embeds,
+            dismissedAtByKey = dismissed,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    fun recordEmbedWatch(
+        mediaType: String,
+        contentId: String,
+        seriesId: String?,
+        tmdbId: Long?,
+        anilistId: Long?,
+        title: String,
+        subtitle: String,
+        posterUrl: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        embedUrl: String,
+    ) {
+        if (title.isBlank() || embedUrl.isBlank()) return
+        val key = ContinueWatchingPolicy.buildDedupeKey(
+            mediaType = mediaType,
+            contentId = contentId,
+            seriesId = seriesId,
+            tmdbId = tmdbId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+        )
+        val entry = EmbedWatchHistoryEntry(
+            entryKey = key,
+            mediaType = mediaType,
+            contentId = contentId,
+            seriesId = seriesId,
+            tmdbId = tmdbId,
+            anilistId = anilistId,
+            title = title,
+            subtitle = subtitle,
+            posterUrl = posterUrl,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            embedUrl = embedUrl,
+            lastWatchedAtMs = System.currentTimeMillis(),
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { localLibrary.recordEmbedWatch(entry) }
+        }
+    }
+
+    fun removeContinueWatchingEntry(item: ContinueWatchingItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                localLibrary.removeContinueWatchingEntry(
+                    dedupeKey = item.dedupeKey,
+                    kind = item.kind,
+                )
+            }
+        }
+    }
+
     val perFileSubtitleDelays: StateFlow<Map<String, Long>> =
         playerSettingsStore.perFileSubtitleDelays
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
-    private val initialThemeSnapshot: AppThemeState = themePreferencesStore.readInitialSync()
+    private val initialThemeSnapshot: AppThemeState =
+        initialThemeSnapshotOverride ?: themePreferencesStore.readInitialSync()
     val themeState: StateFlow<AppThemeState> = themePreferencesStore.themeState
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialThemeSnapshot)
 
@@ -878,8 +955,8 @@ class MainViewModel(
                         cached.popularMovies.isNotEmpty()
                 )
                 val decision = StartupDeferralPolicy.resolveHomeBootstrapDecision(
-                    hasFreshCache = hasCachedItems && lookup != null && !lookup.isExpired,
-                    hasStaleCache = hasCachedItems && lookup != null && lookup.isExpired,
+                    hasFreshCache = hasCachedItems && !lookup.isExpired,
+                    hasStaleCache = hasCachedItems && lookup.isExpired,
                 )
                 when (decision) {
                     HomeBootstrapDecision.RENDER_CACHE_IDLE -> {
@@ -1847,7 +1924,8 @@ class MainViewModel(
         val tvGenreId = chip.genreId?.let { BrowseGenreMapper.tvGenreIdFor(it, chip.label) }
 
         val fetchMovies = mediaFilter != SearchMediaFilter.TV
-        val fetchTv = mediaFilter != SearchMediaFilter.MOVIES && (chip.languageCode != null || tvGenreId != null)
+        val isTrendingChip = chip.id == com.example.search.SearchQuickTagsPolicy.TRENDING_CHIP_ID
+        val fetchTv = mediaFilter != SearchMediaFilter.MOVIES && (isTrendingChip || chip.languageCode != null || tvGenreId != null)
 
         val movieDeferred = if (fetchMovies) {
             async {

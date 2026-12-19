@@ -78,11 +78,11 @@ object StartupDeferralPolicy {
 }
 
 object CinetraAnimationPolicy {
-    const val MIN_SPLASH_DURATION_MS = 550L
-    const val MAX_SPLASH_DURATION_MS = 850L
-    const val HARD_MAX_SPLASH_DURATION_MS = 1_200L
-    const val FADE_OUT_DURATION_MS = 220L
-    const val POLL_INTERVAL_MS = 25L
+    const val MIN_SPLASH_DURATION_MS = 280L
+    const val MAX_SPLASH_DURATION_MS = 600L
+    const val HARD_MAX_SPLASH_DURATION_MS = 900L
+    const val FADE_OUT_DURATION_MS = 180L
+    const val POLL_INTERVAL_MS = 20L
 
     /**
      * Returns true when the splash should begin fading out and dismiss.
@@ -130,8 +130,8 @@ object CinetraAnimationPolicy {
  * - Uses the app's ORIGINAL Cinetra logo asset (R.drawable.cinetra_logo — safe raster drawable)
  * - Scaled & faded in with a radiant gold ring glow (no expensive offscreen blur pass)
  * - "CINETRA" letters slide/fade up + "STREAMING ELEVATED" tagline + subtle shimmer sweep
- * - Dismisses as soon as Home first frame is ready after 550ms min (~770ms incl. 220ms fade);
- *   1.2s hard safety cap; tap to skip instantly; never waits for network/profile/tour/update checks
+ * - Dismisses as soon as Home first frame is ready after 280ms min (~460ms incl. 180ms fade);
+ *   900ms hard safety cap; tap to skip instantly; never waits for network/profile/tour/update checks
  * - Respects system reduced-motion settings
  */
 @Composable
@@ -175,68 +175,68 @@ fun CinetraAppOpeningSplash(
     LaunchedEffect(Unit) {
         val startMs = SystemClock.elapsedRealtime()
 
-        // Phase 1 (0ms - 320ms): Logo fades and scales in briskly
+        // Phase 1 (0ms - 210ms): Logo fades and scales in briskly
         launch {
             logoAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
             )
         }
         launch {
             logoScale.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
             )
         }
 
-        // Phase 2 (50ms - 520ms): Gold radiating ring glow expands
+        // Phase 2 (30ms - 340ms): Gold radiating ring glow expands
         launch {
-            delay(50)
+            delay(30)
             ringAlpha.animateTo(
                 targetValue = 0.88f,
-                animationSpec = tween(durationMillis = 190, easing = LinearEasing),
+                animationSpec = tween(durationMillis = 130, easing = LinearEasing),
             )
             ringScale.animateTo(
-                targetValue = 1.28f,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                targetValue = 1.26f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
             )
             ringAlpha.animateTo(
                 targetValue = 0.3f,
-                animationSpec = tween(durationMillis = 180, easing = LinearEasing),
+                animationSpec = tween(durationMillis = 110, easing = LinearEasing),
             )
         }
 
-        // Phase 3 (110ms - 420ms): "CINETRA" letters slide up and fade in
+        // Phase 3 (60ms - 260ms): "CINETRA" letters slide up and fade in
         launch {
-            delay(110)
+            delay(60)
             textAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
             )
         }
         launch {
-            delay(110)
+            delay(60)
             textOffsetY.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
             )
         }
 
-        // Phase 4 (220ms - 480ms): Tagline appears
+        // Phase 4 (110ms - 260ms): Tagline appears
         launch {
-            delay(220)
+            delay(110)
             taglineAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
             )
         }
 
-        // Phase 5 (240ms - 580ms): Subtle shimmer light sweep across logo
+        // Phase 5 (120ms - 340ms): Subtle shimmer light sweep across logo
         launch {
-            delay(240)
+            delay(120)
             shimmerOffset.animateTo(
                 targetValue = 140f,
-                animationSpec = tween(durationMillis = 340, easing = LinearEasing),
+                animationSpec = tween(durationMillis = 220, easing = LinearEasing),
             )
         }
 

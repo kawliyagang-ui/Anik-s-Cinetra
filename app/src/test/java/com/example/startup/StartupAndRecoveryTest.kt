@@ -29,10 +29,10 @@ class StartupAndRecoveryTest {
     @Test
     fun `CinetraAnimationPolicy uses short splash timings and safe reduced motion check`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(550L, CinetraAnimationPolicy.MIN_SPLASH_DURATION_MS)
-        assertEquals(850L, CinetraAnimationPolicy.MAX_SPLASH_DURATION_MS)
-        assertEquals(1_200L, CinetraAnimationPolicy.HARD_MAX_SPLASH_DURATION_MS)
-        assertEquals(220L, CinetraAnimationPolicy.FADE_OUT_DURATION_MS)
+        assertEquals(280L, CinetraAnimationPolicy.MIN_SPLASH_DURATION_MS)
+        assertEquals(600L, CinetraAnimationPolicy.MAX_SPLASH_DURATION_MS)
+        assertEquals(900L, CinetraAnimationPolicy.HARD_MAX_SPLASH_DURATION_MS)
+        assertEquals(180L, CinetraAnimationPolicy.FADE_OUT_DURATION_MS)
 
         // Must run safely without throwing on any Android version
         val reducedMotion = CinetraAnimationPolicy.isReducedMotionEnabled(context)
@@ -51,28 +51,28 @@ class StartupAndRecoveryTest {
         assertFalse(
             CinetraAnimationPolicy.shouldDismissSplash(
                 homeReady = true,
-                elapsedMs = 300L,
+                elapsedMs = 150L,
                 reducedMotion = false,
             )
         )
         assertTrue(
             CinetraAnimationPolicy.shouldDismissSplash(
                 homeReady = true,
-                elapsedMs = 550L,
+                elapsedMs = 280L,
                 reducedMotion = false,
             )
         )
         assertFalse(
             CinetraAnimationPolicy.shouldDismissSplash(
                 homeReady = false,
-                elapsedMs = 600L,
+                elapsedMs = 400L,
                 reducedMotion = false,
             )
         )
         assertTrue(
             CinetraAnimationPolicy.shouldDismissSplash(
                 homeReady = false,
-                elapsedMs = 1_200L,
+                elapsedMs = 900L,
                 reducedMotion = false,
             )
         )

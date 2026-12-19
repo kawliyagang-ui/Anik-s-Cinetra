@@ -187,10 +187,15 @@ import com.example.ui.screens.StandaloneSearchScreen
 import com.example.ui.screens.TvSeriesDetailScreen
 import com.example.ui.screens.TvShowsScreen
 import com.example.ui.security.AppLockOverlay
+import com.example.data.ContinueWatchingItem
+import com.example.data.ContinueWatchingKind
+import com.example.viewmodel.AdGateLaunchPolicy
+import com.example.viewmodel.AdGateTapAction
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.runtime.withFrameNanos
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -204,7 +209,8 @@ private enum class MainTab(
 ) {
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
     MOVIES("Movies", Icons.Filled.Movie, Icons.Outlined.Movie, "nav_movies"),
-    TV("TV Shows", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_tv"),
+    TV("TV", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_tv"),
+    SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
     DOWNLOADS("Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
@@ -265,6 +271,7 @@ class MainActivity : ComponentActivity() {
                     CinetraMainRoot(
                         isInPipMode = isInPipModeState,
                         themePreferencesStore = themeStore,
+                        initialTheme = initialTheme,
                         openDownloadsSignal = openDownloadsSignal,
                         notificationDeepLinkTarget = notificationDeepLinkTarget,
                         notificationDeepLinkSignal = notificationDeepLinkSignal,
@@ -310,6 +317,7 @@ class MainActivity : ComponentActivity() {
 fun CinetraMainRoot(
     isInPipMode: Boolean = false,
     themePreferencesStore: ThemePreferencesStore? = null,
+    initialTheme: AppThemeState? = null,
     openDownloadsSignal: Int = 0,
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
@@ -338,6 +346,7 @@ fun CinetraMainRoot(
                 isInPipMode = isInPipMode,
                 isOpeningSplashVisible = splashOpeningVisible,
                 themePreferencesStore = resolvedThemeStore,
+                initialTheme = initialTheme,
                 openDownloadsSignal = openDownloadsSignal,
                 notificationDeepLinkTarget = notificationDeepLinkTarget,
                 notificationDeepLinkSignal = notificationDeepLinkSignal,
@@ -360,6 +369,7 @@ private fun CinetraMainShell(
     isInPipMode: Boolean,
     isOpeningSplashVisible: Boolean = false,
     themePreferencesStore: ThemePreferencesStore,
+    initialTheme: AppThemeState? = null,
     openDownloadsSignal: Int = 0,
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
@@ -401,6 +411,7 @@ private fun CinetraMainShell(
                     onFollowedSeriesSync = { hasShows ->
                         FollowedSeriesWorkScheduler.sync(app.applicationContext, hasShows)
                     },
+                    initialThemeSnapshotOverride = initialTheme,
                 )
             }
         },
@@ -436,6 +447,7 @@ private fun CinetraMainShell(
     var showDownloadsScreen by remember { mutableStateOf(false) }
     var showLocalLibrary by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
+    var searchAutoFocusPending by remember { mutableStateOf(false) }
     var showNew24HoursScreen by remember { mutableStateOf(false) }
     var showLiveSportsScreen by remember { mutableStateOf(false) }
     var showPrivateZoneScreen by remember { mutableStateOf(false) }
@@ -455,6 +467,7 @@ private fun CinetraMainShell(
     var miniPlayerSession by remember { mutableStateOf<Pair<UniversalPlaybackItem, Long>?>(null) }
     var activeAdGate by remember { mutableStateOf<ActiveAdGateRequest?>(null) }
     var isCheckingAdGate by remember { mutableStateOf(false) }
+    val insideApprovedAdGateCallback = remember { AtomicBoolean(false) }
     var showNotifications by remember { mutableStateOf(false) }
 
     LaunchedEffect(openDownloadsSignal) {
@@ -644,37 +657,85 @@ private fun CinetraMainShell(
         }
     }
 
+    val invokeApprovedAction: (() -> Unit) -> Unit = { action ->
+        insideApprovedAdGateCallback.set(true)
+        try {
+            action()
+        } catch (err: Exception) {
+            viewModel.showMessage(err.localizedMessage ?: "Unable to open player right now.")
+        } finally {
+            insideApprovedAdGateCallback.set(false)
+        }
+    }
+
     val runWithAdGate: (() -> Unit) -> Unit = { action ->
-        if (!isCheckingAdGate) {
-            scope.launch {
-                isCheckingAdGate = true
-                try {
-                    val gateCheck = viewModel.checkAdGateForAction()
-                    if (gateCheck.requiresGate && gateCheck.smartLinkUrl.isNotBlank()) {
+        when (
+            AdGateLaunchPolicy.resolveTap(
+                isChecking = isCheckingAdGate,
+                insideApprovedCallback = insideApprovedAdGateCallback.get(),
+            )
+        ) {
+            AdGateTapAction.RUN_DIRECT_ALREADY_APPROVED -> {
+                invokeApprovedAction(action)
+            }
+            AdGateTapAction.IGNORE_BUSY_WITH_FEEDBACK -> {
+                viewModel.showMessage("Checking stream access… please wait")
+            }
+            AdGateTapAction.START_CHECK -> {
+                scope.launch {
+                    isCheckingAdGate = true
+                    var pendingGateUrl: String? = null
+                    try {
+                        val gateCheck = viewModel.checkAdGateForAction()
+                        if (gateCheck.requiresGate && gateCheck.smartLinkUrl.isNotBlank()) {
+                            pendingGateUrl = gateCheck.smartLinkUrl
+                        }
+                    } catch (e: CancellationException) {
+                        isCheckingAdGate = false
+                        throw e
+                    } catch (_: Exception) {
+                        val fallbackSettings = viewModel.appSettings.value
+                        val fallbackLink = fallbackSettings.adSmartLink.trim()
+                        if (fallbackSettings.adGateEnabled && fallbackLink.isNotBlank()) {
+                            pendingGateUrl = fallbackLink
+                        }
+                    } finally {
+                        isCheckingAdGate = false
+                    }
+
+                    if (!pendingGateUrl.isNullOrBlank()) {
                         activeAdGate = ActiveAdGateRequest(
-                            smartLinkUrl = gateCheck.smartLinkUrl,
+                            smartLinkUrl = pendingGateUrl,
                             onProceed = action,
                         )
                     } else {
-                        action()
+                        invokeApprovedAction(action)
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    val fallbackSettings = viewModel.appSettings.value
-                    val fallbackLink = fallbackSettings.adSmartLink.trim()
-                    if (fallbackSettings.adGateEnabled && fallbackLink.isNotBlank()) {
-                        activeAdGate = ActiveAdGateRequest(
-                            smartLinkUrl = fallbackLink,
-                            onProceed = action,
-                        )
-                    } else {
-                        action()
-                    }
-                } finally {
-                    isCheckingAdGate = false
                 }
             }
+        }
+    }
+
+    val openEmbedPlayerWithHistory: (ActivePlayerRequest) -> Unit = { req ->
+        runWithAdGate {
+            viewModel.recordEmbedWatch(
+                mediaType = req.mediaType,
+                contentId = req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
+                seriesId = req.seriesId,
+                tmdbId = req.tmdbId ?: req.seriesTmdbId,
+                anilistId = req.anilistId ?: req.seriesAnilistId,
+                title = req.title,
+                subtitle = if (req.mediaType == "episode" && req.seasonNumber != null && req.episodeNumber != null) {
+                    "S${req.seasonNumber} • E${req.episodeNumber}"
+                } else {
+                    req.subtitle
+                },
+                posterUrl = req.posterUrl,
+                seasonNumber = req.seasonNumber,
+                episodeNumber = req.episodeNumber,
+                embedUrl = req.embedUrl,
+            )
+            activePlayer = req
         }
     }
 
@@ -727,7 +788,7 @@ private fun CinetraMainShell(
                 val proceed = adGateReq.onProceed
                 viewModel.markAdUnlocked()
                 activeAdGate = null
-                proceed()
+                invokeApprovedAction(proceed)
             },
         )
         return
@@ -957,7 +1018,7 @@ private fun CinetraMainShell(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         val navShape = RoundedCornerShape(28.dp)
@@ -1000,7 +1061,7 @@ private fun CinetraMainShell(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1020,6 +1081,7 @@ private fun CinetraMainShell(
                                                 showLocalLibrary = false
                                                 showDownloadsScreen = false
                                                 showSearchScreen = false
+                                                searchAutoFocusPending = false
                                                 showNew24HoursScreen = false
                                                 showLiveSportsScreen = false
                                                 showPrivateZoneScreen = false
@@ -1029,7 +1091,7 @@ private fun CinetraMainShell(
                                                 showSecurityPolicy = false
                                                 currentTab = tab
                                             }
-                                            .padding(vertical = 6.dp, horizontal = 2.dp)
+                                            .padding(vertical = 6.dp, horizontal = 1.dp)
                                             .then(
                                                 when (tab) {
                                                     MainTab.SETTINGS -> Modifier.tourAnchor(TourAnchorKey.HOME_BOTTOM_SETTINGS)
@@ -1039,7 +1101,7 @@ private fun CinetraMainShell(
                                             )
                                             .testTag(tab.tag),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         if (tab == MainTab.DOWNLOADS && downloadsBadgeCount > 0) {
                                             BadgedBox(
@@ -1048,7 +1110,7 @@ private fun CinetraMainShell(
                                                         Text(
                                                             text = downloadsBadgeCount.coerceAtMost(99).toString(),
                                                             color = palette.onAccent,
-                                                            fontSize = 9.sp,
+                                                            fontSize = 8.sp,
                                                         )
                                                     }
                                                 },
@@ -1057,7 +1119,7 @@ private fun CinetraMainShell(
                                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                     contentDescription = tab.label,
                                                     tint = tint,
-                                                    modifier = Modifier.size(22.dp),
+                                                    modifier = Modifier.size(20.dp),
                                                 )
                                             }
                                         } else {
@@ -1065,20 +1127,22 @@ private fun CinetraMainShell(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                 contentDescription = tab.label,
                                                 tint = tint,
-                                                modifier = Modifier.size(22.dp),
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         }
                                         Text(
                                             text = tab.label,
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
+                                            letterSpacing = (-0.2).sp,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                             color = tint,
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .width(if (selected) 20.dp else 0.dp)
+                                                .width(if (selected) 16.dp else 0.dp)
                                                 .height(2.5.dp)
                                                 .clip(CircleShape)
                                                 .background(if (selected) activeColor else Color.Transparent),
@@ -1174,7 +1238,7 @@ private fun CinetraMainShell(
                     MovieDetailScreen(
                         movie = selectedMovie!!,
                         viewModel = viewModel,
-                        onOpenPlayer = { req -> runWithAdGate { activePlayer = req } },
+                        onOpenPlayer = openEmbedPlayerWithHistory,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedMovie = null },
                         onRequireAdGate = runWithAdGate,
@@ -1187,7 +1251,7 @@ private fun CinetraMainShell(
                     TvSeriesDetailScreen(
                         series = selectedTv!!,
                         viewModel = viewModel,
-                        onOpenPlayer = { req -> runWithAdGate { activePlayer = req } },
+                        onOpenPlayer = openEmbedPlayerWithHistory,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedTv = null },
                         onRequireAdGate = runWithAdGate,
@@ -1212,9 +1276,14 @@ private fun CinetraMainShell(
                         genreFilter = searchGenreFilter,
                         onGenreFilterChange = { searchGenreFilter = it },
                         gridState = searchGridState,
+                        autoFocus = searchAutoFocusPending,
+                        onAutoFocusConsumed = { searchAutoFocusPending = false },
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
-                        onBack = { showSearchScreen = false },
+                        onBack = {
+                            showSearchScreen = false
+                            currentTab = MainTab.HOME
+                        },
                     )
                 }
 
@@ -1271,12 +1340,62 @@ private fun CinetraMainShell(
                                 genreName = genreName,
                             )
                         },
-                        onOpenSearchTab = { showSearchScreen = true },
+                        onOpenSearchTab = {
+                            showSearchScreen = false
+                            searchAutoFocusPending = true
+                            currentTab = MainTab.SEARCH
+                        },
                         onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
                         onOpenNew24Hours = { showNew24HoursScreen = true },
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                         onOpenPrivateZone = { showPrivateZoneScreen = true },
                         onOpenLiveSports = { showLiveSportsScreen = true },
+                        onContinueWatchingClick = { item: ContinueWatchingItem ->
+                            if (item.kind == ContinueWatchingKind.BUILT_IN_PLAYER && !item.downloadId.isNullOrBlank()) {
+                                val entity = allDownloads.firstOrNull { it.id == item.downloadId }
+                                if (entity != null) {
+                                    val playlist = if (entity.mediaType == "episode" && !entity.seriesId.isNullOrBlank()) {
+                                        allDownloads.filter {
+                                            it.isCompletedPlayable && it.mediaType == "episode" && it.seriesId == entity.seriesId
+                                        }.sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
+                                    } else {
+                                        listOf(entity)
+                                    }
+                                    launchOfflineDownloadPlayer(entity, playlist.ifEmpty { listOf(entity) })
+                                } else {
+                                    viewModel.showMessage("Offline file is no longer available.")
+                                }
+                            } else {
+                                val embedUrl = item.embedUrl
+                                if (!embedUrl.isNullOrBlank()) {
+                                    openEmbedPlayerWithHistory(
+                                        ActivePlayerRequest(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            embedUrl = embedUrl,
+                                            mediaType = item.mediaType,
+                                            contentId = item.contentId,
+                                            seriesId = item.seriesId,
+                                            seasonNumber = item.seasonNumber,
+                                            episodeNumber = item.episodeNumber,
+                                            posterUrl = item.posterUrl,
+                                            tmdbId = item.tmdbId,
+                                            anilistId = item.anilistId,
+                                        )
+                                    )
+                                } else if (item.mediaType == "episode") {
+                                    val tv = (tvState as? UiState.Success)?.data?.firstOrNull {
+                                        it.id == item.seriesId || (item.tmdbId != null && it.tmdbId == item.tmdbId)
+                                    }
+                                    if (tv != null) openTv(tv) else viewModel.showMessage("Open series details to watch again.")
+                                } else {
+                                    val mv = (moviesState as? UiState.Success)?.data?.firstOrNull {
+                                        it.id == item.contentId || (item.tmdbId != null && it.tmdbId == item.tmdbId)
+                                    }
+                                    if (mv != null) openMovie(mv) else viewModel.showMessage("Open movie details to watch again.")
+                                }
+                            }
+                        },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -1287,6 +1406,20 @@ private fun CinetraMainShell(
                     MainTab.TV -> TvShowsScreen(
                         viewModel = viewModel,
                         onOpenTv = openTv,
+                    )
+
+                    MainTab.SEARCH -> StandaloneSearchScreen(
+                        viewModel = viewModel,
+                        filterType = searchFilterType,
+                        onFilterTypeChange = { searchFilterType = it },
+                        genreFilter = searchGenreFilter,
+                        onGenreFilterChange = { searchGenreFilter = it },
+                        gridState = searchGridState,
+                        autoFocus = searchAutoFocusPending,
+                        onAutoFocusConsumed = { searchAutoFocusPending = false },
+                        onOpenMovie = openMovie,
+                        onOpenTv = openTv,
+                        onBack = { currentTab = MainTab.HOME },
                     )
 
                     MainTab.DOWNLOADS -> MyDownloadsScreen(

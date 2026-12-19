@@ -100,7 +100,9 @@ import com.example.data.downloads.DownloadedMediaEntity
 import com.example.player.MediaFormatCatalog
 import com.example.player.UniversalPlaybackItem
 import com.example.ui.player.ExternalDownloadLauncher
+import com.example.viewmodel.AdGateLaunchPolicy
 import com.example.viewmodel.MainViewModel
+import com.example.viewmodel.WatchNowDecision
 import java.io.File
 import java.util.Locale
 
@@ -114,6 +116,14 @@ data class ActivePlayerRequest(
     val seriesAnilistId: Long? = null,
     val serverOptions: List<PlaybackServerOption> = emptyList(),
     val activeServerIndex: Int = 0,
+    val mediaType: String = "movie",
+    val contentId: String = "",
+    val seriesId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val posterUrl: String = "",
+    val tmdbId: Long? = null,
+    val anilistId: Long? = null,
 )
 
 internal fun isLikelyDirectStreamUrl(url: String, embedMode: Boolean): Boolean {
@@ -239,38 +249,37 @@ fun MovieDetailScreen(
 
     fun launchWatchNow() {
         val preferVidRift = providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled
-        if (preferVidRift) {
-            val vidriftUrl = ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
-            if (vidriftUrl != null) {
+        val vidriftUrl = ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
+        val hasAnilist = effectiveAnilistId != null && effectiveAnilistId > 0L
+        when (
+            val decision = AdGateLaunchPolicy.resolveMovieWatchNow(
+                preferVidRift = preferVidRift,
+                vidriftEnabled = providerSettings.vidrift_enabled,
+                vidriftUrl = vidriftUrl,
+                hasAnilistId = hasAnilist,
+                customWatchLinksCount = watchLinks.size,
+            )
+        ) {
+            is WatchNowDecision.OpenEmbed -> {
                 onOpenPlayer(
                     ActivePlayerRequest(
                         title = enrichedMovie.title,
-                        subtitle = if (effectiveAnilistId != null && effectiveAnilistId > 0L) "Anime Stream" else "VidRift HD Stream",
-                        embedUrl = vidriftUrl,
+                        subtitle = if (decision.isAnime) "Anime Stream" else "VidRift HD Stream",
+                        embedUrl = decision.embedUrl,
+                        mediaType = "movie",
+                        contentId = enrichedMovie.id,
+                        posterUrl = enrichedMovie.posterUrl,
+                        tmdbId = effectiveTmdbId,
+                        anilistId = effectiveAnilistId,
                     )
                 )
-            } else if (watchLinks.isNotEmpty()) {
+            }
+            WatchNowDecision.OpenCustomSheet -> {
                 showCustomWatchSheet = true
-            } else {
-                viewModel.showMessage("Cannot play movie: No valid TMDB or AniList ID is available.")
             }
-        } else if (watchLinks.isNotEmpty()) {
-            showCustomWatchSheet = true
-        } else if (providerSettings.vidrift_enabled) {
-            val vidriftUrl = ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
-            if (vidriftUrl != null) {
-                onOpenPlayer(
-                    ActivePlayerRequest(
-                        title = enrichedMovie.title,
-                        subtitle = "VidRift HD Stream",
-                        embedUrl = vidriftUrl,
-                    )
-                )
-            } else {
-                viewModel.showMessage("Cannot play movie: No valid TMDB or AniList ID is available.")
+            is WatchNowDecision.ShowUnavailable -> {
+                viewModel.showMessage(decision.message)
             }
-        } else {
-            viewModel.showMessage("Streaming is currently unavailable for this title.")
         }
     }
 
@@ -357,7 +366,7 @@ fun MovieDetailScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (canWatchNow) {
                                     GlassButton(
-                                        onClick = { onRequireAdGate { launchWatchNow() } },
+                                        onClick = { launchWatchNow() },
                                         accentGlow = true,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
@@ -571,17 +580,20 @@ fun MovieDetailScreen(
                     }
                 } else {
                     val embedIdx = serverOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
-                    onRequireAdGate {
-                        onOpenPlayer(
-                            ActivePlayerRequest(
-                                title = enrichedMovie.title,
-                                subtitle = serverOptions.getOrNull(embedIdx)?.label ?: "Authorized Server",
-                                embedUrl = url,
-                                serverOptions = serverOptions,
-                                activeServerIndex = embedIdx,
-                            )
+                    onOpenPlayer(
+                        ActivePlayerRequest(
+                            title = enrichedMovie.title,
+                            subtitle = serverOptions.getOrNull(embedIdx)?.label ?: "Authorized Server",
+                            embedUrl = url,
+                            serverOptions = serverOptions,
+                            activeServerIndex = embedIdx,
+                            mediaType = "movie",
+                            contentId = enrichedMovie.id,
+                            posterUrl = enrichedMovie.posterUrl,
+                            tmdbId = effectiveTmdbId,
+                            anilistId = effectiveAnilistId,
                         )
-                    }
+                    )
                 }
             },
         )
@@ -1032,30 +1044,35 @@ fun TvSeriesDetailScreen(
                                         if (epCanWatch) {
                                             GlassButton(
                                                 onClick = {
-                                                    if (providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled) {
-                                                        val embedUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
-                                                            tmdbId = effectiveTmdbId,
-                                                            seasonNumber = ep.seasonNumber,
-                                                            episodeNumber = ep.episodeNumber,
-                                                            anilistId = epAnilist,
-                                                        )
-                                                        if (embedUrl != null) {
-                                                            onOpenPlayer(
-                                                                ActivePlayerRequest(
-                                                                    title = series.title,
-                                                                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                                                    embedUrl = embedUrl,
-                                                                    episodes = episodesForSeason,
-                                                                    currentEpisodeId = ep.id,
-                                                                    seriesTmdbId = effectiveTmdbId,
-                                                                    seriesAnilistId = epAnilist,
-                                                                )
+                                                    val preferVidRift = providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled
+                                                    val embedUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
+                                                        tmdbId = effectiveTmdbId,
+                                                        seasonNumber = ep.seasonNumber,
+                                                        episodeNumber = ep.episodeNumber,
+                                                        anilistId = epAnilist,
+                                                    )
+                                                    if (preferVidRift && embedUrl != null) {
+                                                        onOpenPlayer(
+                                                            ActivePlayerRequest(
+                                                                title = series.title,
+                                                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                                                                embedUrl = embedUrl,
+                                                                episodes = episodesForSeason,
+                                                                currentEpisodeId = ep.id,
+                                                                seriesTmdbId = effectiveTmdbId,
+                                                                seriesAnilistId = epAnilist,
+                                                                mediaType = "episode",
+                                                                contentId = ep.id,
+                                                                seriesId = series.id,
+                                                                seasonNumber = ep.seasonNumber,
+                                                                episodeNumber = ep.episodeNumber,
+                                                                posterUrl = series.posterUrl.ifBlank { ep.thumbnailUrl },
+                                                                tmdbId = effectiveTmdbId,
+                                                                anilistId = epAnilist,
                                                             )
-                                                        } else {
-                                                            onRequireAdGate { watchTargetEpisode = ep }
-                                                        }
+                                                        )
                                                     } else {
-                                                        onRequireAdGate { watchTargetEpisode = ep }
+                                                        watchTargetEpisode = ep
                                                     }
                                                 },
                                                 accentGlow = true,
@@ -1173,6 +1190,14 @@ fun TvSeriesDetailScreen(
                         currentEpisodeId = targetEp.id,
                         seriesTmdbId = effectiveTmdbId,
                         seriesAnilistId = epAnilist,
+                        mediaType = "episode",
+                        contentId = targetEp.id,
+                        seriesId = series.id,
+                        seasonNumber = targetEp.seasonNumber,
+                        episodeNumber = targetEp.episodeNumber,
+                        posterUrl = series.posterUrl.ifBlank { targetEp.thumbnailUrl },
+                        tmdbId = effectiveTmdbId,
+                        anilistId = epAnilist,
                     )
                 )
             }
@@ -1185,25 +1210,27 @@ fun TvSeriesDetailScreen(
                     watchTargetEpisode = null
                     if (!embed || isLikelyDirectStreamUrl(url, embed)) {
                         val idx = epServerOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
-                        onOpenUniversalPlayer(
-                            UniversalPlaybackItem(
-                                playbackId = "stream_ep_${ep.id}",
-                                uri = Uri.parse(url),
-                                title = series.title,
-                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                posterUrl = ep.thumbnailUrl.ifBlank { series.posterUrl },
-                                isLocalOffline = false,
-                                mediaType = "episode",
-                                contentId = ep.id,
-                                seriesId = series.id,
-                                seriesTitle = series.title,
-                                seasonNumber = ep.seasonNumber,
-                                episodeNumber = ep.episodeNumber,
-                                knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
-                                serverOptions = epServerOptions,
-                                activeServerIndex = idx,
+                        onRequireAdGate {
+                            onOpenUniversalPlayer(
+                                UniversalPlaybackItem(
+                                    playbackId = "stream_ep_${ep.id}",
+                                    uri = Uri.parse(url),
+                                    title = series.title,
+                                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                                    posterUrl = ep.thumbnailUrl.ifBlank { series.posterUrl },
+                                    isLocalOffline = false,
+                                    mediaType = "episode",
+                                    contentId = ep.id,
+                                    seriesId = series.id,
+                                    seriesTitle = series.title,
+                                    seasonNumber = ep.seasonNumber,
+                                    episodeNumber = ep.episodeNumber,
+                                    knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+                                    serverOptions = epServerOptions,
+                                    activeServerIndex = idx,
+                                )
                             )
-                        )
+                        }
                     } else {
                         val embedIdx = epServerOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
                         onOpenPlayer(
@@ -1217,6 +1244,14 @@ fun TvSeriesDetailScreen(
                                 seriesAnilistId = epAnilist,
                                 serverOptions = epServerOptions,
                                 activeServerIndex = embedIdx,
+                                mediaType = "episode",
+                                contentId = ep.id,
+                                seriesId = series.id,
+                                seasonNumber = ep.seasonNumber,
+                                episodeNumber = ep.episodeNumber,
+                                posterUrl = series.posterUrl.ifBlank { ep.thumbnailUrl },
+                                tmdbId = effectiveTmdbId,
+                                anilistId = epAnilist,
                             )
                         )
                     }
