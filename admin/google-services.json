@@ -7,7 +7,44 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:09f4f6e8c5b2a1d3e4f5a6b7c8d9e0f1",
+        "mobilesdk_app_id": "1:815090682121:android:61776da3a63a0fcae2f26a",
+        "android_client_info": {
+          "package_name": "com.cinetra.admin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "815090682121-jmialsj5v9p86r1e7jofn0j7h9f0v2m5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.cinetra.admin",
+            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
+          }
+        },
+        {
+          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC05X0vT1N9f7Lk3J4M5N6O7P8Q9R0S1T2"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:815090682121:android:fbbe0c1a0b8b5d3c4e2f1a",
         "android_client_info": {
           "package_name": "com.cinetra.app"
         }
@@ -28,44 +65,7 @@
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyDqB8dF5ZxYqYwZxYqYwZxYqYwZxYqYwZxY"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
-        }
-      }
-    },
-    {
-      "client_info": {
-        "mobilesdk_app_id": "1:815090682121:android:1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d",
-        "android_client_info": {
-          "package_name": "com.cinetra.admin"
-        }
-      },
-      "oauth_client": [
-        {
-          "client_id": "815090682121-jmia7f8g9h0i1j2k3l4m5n6o7p8q9r0s.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.cinetra.admin",
-            "certificate_hash": "c27947892ad270e15bf51436aa2eab9fd602ad32"
-          }
-        },
-        {
-          "client_id": "815090682121-bu6n8jkafpmt9tjv2k6ioig8bkorg4js.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyDqB8dF5ZxYqYwZxYqYwZxYqYwZxYqYwZxY"
+          "current_key": "AIzaSyC05X0vT1N9f7Lk3J4M5N6O7P8Q9R0S1T2"
         }
       ],
       "services": {
