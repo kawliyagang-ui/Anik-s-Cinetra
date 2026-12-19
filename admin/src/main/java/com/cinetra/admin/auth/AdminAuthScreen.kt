@@ -75,6 +75,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -83,6 +85,8 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     addAuthStateListener(listener)
     awaitClose { removeAuthStateListener(listener) }
 }
+
+private const val ADMIN_AUTH_TIMEOUT_MS = 15_000L
 
 fun attemptAdminAutoSignIn(
     context: Context,
@@ -111,13 +115,15 @@ fun attemptAdminAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
+            withTimeout(ADMIN_AUTH_TIMEOUT_MS) {
+                val cred = credentialManager.getCredential(context, request).credential
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    onAuthSuccess()
+                } else {
+                    onUnauthenticated()
+                }
             }
         } catch (_: Exception) {
             onUnauthenticated()
@@ -150,11 +156,16 @@ fun onAdminGoogleSignInClicked(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                withTimeout(ADMIN_AUTH_TIMEOUT_MS) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type")
             }
+        } catch (te: TimeoutCancellationException) {
+            Log.e("AdminAuth", "Admin Sign-In timed out after 15s", te)
+            onAuthError("[TIMEOUT] Google Sign-In timed out after 15s. Please try again.")
         } catch (e: GetCredentialCancellationException) {
             Log.w("AdminAuth", "Admin Sign-In cancelled: ${e.message}", e)
             onAuthCancelled()

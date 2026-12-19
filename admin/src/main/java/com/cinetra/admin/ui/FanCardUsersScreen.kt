@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -41,7 +43,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,12 +68,11 @@ import com.cinetra.admin.viewmodel.AdminVerificationState
 import com.cinetra.admin.viewmodel.AdminViewModel
 import com.cinetra.admin.viewmodel.FanCardUserSortOrder
 import com.cinetra.admin.viewmodel.FanCardUsersLogic
+import com.cinetra.admin.viewmodel.FanUsersUiState
 import com.cinetra.shared.theme.CinetraColors
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
-import com.cinetra.shared.ui.LoadingView
 import com.cinetra.shared.ui.StatusPill
-import com.cinetra.shared.util.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -102,40 +103,51 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(16.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.GppBad,
                         contentDescription = "Access Denied",
                         tint = CinetraColors.RoseError,
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(48.dp),
                     )
                     Text(
                         text = if (currentUser == null) "Admin Sign-In Required" else "Access Denied",
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         color = CinetraColors.Chalk,
                     )
                     Text(
                         text = statusMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = CinetraColors.Ash,
+                        textAlign = TextAlign.Center,
                     )
+                    if (verification is AdminVerificationState.Unauthorized) {
+                        Button(
+                            onClick = { viewModel.verifyAccess(forceTokenRefresh = true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                            modifier = Modifier.testTag("admin_reverify_button"),
+                        ) {
+                            Text("Re-Verify Admin Privileges", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
         return
     }
 
-    val usersState by viewModel.fanCardUsers.collectAsStateWithLifecycle()
+    val fanUsersState by viewModel.fanUsersState.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshingFanCardUsers.collectAsStateWithLifecycle()
-    val refreshError by viewModel.fanCardUsersRefreshError.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf(FanCardUserSortOrder.NEWEST_FIRST) }
     var selectedUser by remember { mutableStateOf<AdminFanCardUserItem?>(null) }
     val focusManager = LocalFocusManager.current
 
-    val allUsers = (usersState as? UiState.Success)?.data.orEmpty()
+    val allUsers = (fanUsersState as? FanUsersUiState.Success)?.users.orEmpty()
     val filteredUsers = remember(allUsers, searchQuery, sortOrder) {
         FanCardUsersLogic.filterAndSort(
             users = allUsers,
@@ -155,7 +167,7 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -167,16 +179,17 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                         Text(
                             text = "Fan Card Users",
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             color = CinetraColors.Chalk,
                         )
                         Text(
-                            text = when (usersState) {
-                                UiState.Loading -> "Loading profiles..."
-                                is UiState.Error -> "Error loading profiles"
-                                is UiState.Success -> if (searchQuery.isBlank()) {
-                                    "Total Profiles: ${allUsers.size}"
+                            text = when (val st = fanUsersState) {
+                                FanUsersUiState.Loading -> "Loading profiles..."
+                                is FanUsersUiState.Error -> "Error loading profiles"
+                                is FanUsersUiState.Success -> if (searchQuery.isBlank()) {
+                                    "Total Profiles: ${st.users.size}"
                                 } else {
-                                    "Showing ${filteredUsers.size} of ${allUsers.size} profiles"
+                                    "Showing ${filteredUsers.size} of ${st.users.size} profiles"
                                 }
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -195,15 +208,19 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatusPill(
-                            label = when (usersState) {
-                                is UiState.Success -> "${allUsers.size} USERS"
-                                is UiState.Error -> "ERROR"
-                                UiState.Loading -> "LOADING"
+                            label = when (fanUsersState) {
+                                is FanUsersUiState.Success -> "${allUsers.size} USERS"
+                                is FanUsersUiState.Error -> "ERROR"
+                                FanUsersUiState.Loading -> "LOADING"
                             },
-                            color = if (usersState is UiState.Error) CinetraColors.RoseError else CinetraColors.GoldStar,
+                            color = when (fanUsersState) {
+                                is FanUsersUiState.Error -> CinetraColors.RoseError
+                                is FanUsersUiState.Success -> CinetraColors.GoldStar
+                                FanUsersUiState.Loading -> CinetraColors.Amber
+                            },
                         )
                         IconButton(
                             onClick = viewModel::refreshFanCardUsers,
@@ -212,7 +229,7 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh Fan Card users",
-                                tint = CinetraColors.Chalk,
+                                tint = CinetraColors.GoldStar,
                             )
                         }
                     }
@@ -221,12 +238,12 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search by name or CT-XXXXXX ID") },
+                    placeholder = { Text("Search by name, CT-XXXXXX, or document ID") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
-                            tint = CinetraColors.Ash,
+                            tint = CinetraColors.GoldStar,
                         )
                     },
                     trailingIcon = {
@@ -262,70 +279,99 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                             onClick = { sortOrder = order },
                             label = { Text(order.label) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CinetraColors.Crimson,
-                                selectedLabelColor = Color.White,
+                                selectedContainerColor = CinetraColors.GoldStar,
+                                selectedLabelColor = CinetraColors.Obsidian,
+                                containerColor = CinetraColors.Charcoal,
+                                labelColor = CinetraColors.Ash,
                             ),
                             modifier = Modifier.testTag("fan_users_sort_${order.name.lowercase()}"),
                         )
                     }
                 }
+            }
 
-                if (!refreshError.isNullOrBlank()) {
-                    GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            when (val state = fanUsersState) {
+                FanUsersUiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(Icons.Default.ErrorOutline, contentDescription = "Refresh error", tint = CinetraColors.RoseError)
+                            CircularProgressIndicator(
+                                color = CinetraColors.GoldStar,
+                                modifier = Modifier.size(44.dp),
+                            )
                             Text(
-                                text = refreshError.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinetraColors.RoseError,
-                                modifier = Modifier.weight(1f),
+                                text = "Loading Fan Card user profiles...",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = CinetraColors.Chalk,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Querying named database (max 15s timeout)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CinetraColors.Ash,
                             )
                         }
                     }
                 }
-            }
 
-            when (val state = usersState) {
-                UiState.Loading -> {
-                    LoadingView("Loading Fan Card users...")
-                }
-
-                is UiState.Error -> {
+                is FanUsersUiState.Error -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(16.dp),
+                            .padding(20.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        GlassCard(modifier = Modifier.widthIn(max = 460.dp), accentBorder = true) {
+                        GlassCard(
+                            modifier = Modifier.widthIn(max = 500.dp),
+                            accentBorder = true,
+                        ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(16.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ErrorOutline,
                                     contentDescription = "Load error",
                                     tint = CinetraColors.RoseError,
-                                    modifier = Modifier.size(38.dp),
+                                    modifier = Modifier.size(44.dp),
                                 )
-                                Text("Could Not Load Fan Card Users", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                                Text(state.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
-                                Button(
-                                    onClick = viewModel::refreshFanCardUsers,
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
-                                    modifier = Modifier.testTag("fan_users_retry_button"),
-                                ) {
-                                    Text("Retry", color = Color.White)
+                                Text(
+                                    text = "Could Not Load Fan Card Users",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinetraColors.Chalk,
+                                )
+                                Text(
+                                    text = state.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = CinetraColors.Ash,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (state.canRetry) {
+                                    Button(
+                                        onClick = viewModel::refreshFanCardUsers,
+                                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                                        modifier = Modifier.testTag("fan_users_retry_button"),
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Obsidian)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Retry Loading", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                is UiState.Success -> {
+                is FanUsersUiState.Success -> {
                     if (filteredUsers.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -465,7 +511,7 @@ private fun FanCardUserReadOnlyDetailDialog(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(Icons.Default.Badge, contentDescription = "Fan Card Profile", tint = CinetraColors.GoldStar)
                 Column {
@@ -473,6 +519,7 @@ private fun FanCardUserReadOnlyDetailDialog(
                         text = user.displayName,
                         color = CinetraColors.Chalk,
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -508,12 +555,13 @@ private fun FanCardUserReadOnlyDetailDialog(
                     Icon(
                         imageVector = Icons.Default.Devices,
                         contentDescription = "Devices list",
-                        tint = CinetraColors.Ash,
+                        tint = CinetraColors.GoldStar,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = "Devices (${user.devices.size})",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = CinetraColors.Chalk,
                     )
                 }
@@ -552,7 +600,7 @@ private fun FanCardUserReadOnlyDetailDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("fan_user_detail_close"),
             ) {
-                Text("Close", color = CinetraColors.Chalk)
+                Text("Close", color = CinetraColors.GoldStar, fontWeight = FontWeight.Bold)
             }
         },
     )

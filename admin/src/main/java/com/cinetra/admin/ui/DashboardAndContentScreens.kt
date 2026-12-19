@@ -136,16 +136,53 @@ fun AdminDashboardScreen(
             CinetraLogoBadge(title = "CINETRA ADMIN", subtitle = "BACKEND CONTROL CENTER")
         }
 
+        val syncErrors = listOfNotNull(
+            (moviesState as? UiState.Error)?.let { "Movies: ${it.message}" },
+            (tvState as? UiState.Error)?.let { "TV: ${it.message}" },
+            (episodesState as? UiState.Error)?.let { "Episodes: ${it.message}" },
+            (usersState as? UiState.Error)?.let { "Users: ${it.message}" },
+            (watchState as? UiState.Error)?.let { "Watch Links: ${it.message}" },
+            (downloadState as? UiState.Error)?.let { "Download Links: ${it.message}" },
+        )
+        if (syncErrors.isNotEmpty()) {
+            item(key = "dashboard_sync_errors_banner") {
+                GlassCard(modifier = Modifier.fillMaxWidth().testTag("dashboard_sync_error_card"), accentBorder = true) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CinetraColors.RoseError)
+                        Text("Data Synchronization Warning", style = MaterialTheme.typography.titleMedium, color = CinetraColors.RoseError, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    syncErrors.forEach { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = CinetraColors.Ash)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { viewModel.retryAllSync() },
+                        colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                        modifier = Modifier.fillMaxWidth().testTag("dashboard_retry_sync_button"),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Obsidian)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry Sync & Re-Verify Privileges", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         item {
+            val moviesVal = when (moviesState) { is UiState.Error -> "ERR"; UiState.Loading -> "…"; is UiState.Success -> movies.size.toString() }
+            val tvVal = when (tvState) { is UiState.Error -> "ERR"; UiState.Loading -> "…"; is UiState.Success -> tvList.size.toString() }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Total Movies", movies.size.toString(), Icons.Default.Movie, Modifier.weight(1f))
-                StatCard("TV Series", tvList.size.toString(), Icons.Default.LiveTv, Modifier.weight(1f))
+                StatCard("Total Movies", moviesVal, Icons.Default.Movie, Modifier.weight(1f))
+                StatCard("TV Series", tvVal, Icons.Default.LiveTv, Modifier.weight(1f))
             }
         }
         item {
+            val episodesVal = when (episodesState) { is UiState.Error -> "ERR"; UiState.Loading -> "…"; is UiState.Success -> episodes.size.toString() }
+            val usersVal = when (usersState) { is UiState.Error -> "ERR"; UiState.Loading -> "…"; is UiState.Success -> users.size.toString() }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Episodes", episodes.size.toString(), Icons.AutoMirrored.Filled.PlaylistPlay, Modifier.weight(1f))
-                StatCard("Signed Users", users.size.toString(), Icons.Default.People, Modifier.weight(1f))
+                StatCard("Episodes", episodesVal, Icons.AutoMirrored.Filled.PlaylistPlay, Modifier.weight(1f))
+                StatCard("Signed Users", usersVal, Icons.Default.People, Modifier.weight(1f))
             }
         }
         item {
@@ -172,23 +209,43 @@ fun AdminDashboardScreen(
             GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
                 Text("Content Statistics", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
                 Spacer(modifier = Modifier.height(8.dp))
+                val pubMoviesText = when (moviesState) {
+                    UiState.Loading -> "Loading…"
+                    is UiState.Error -> "Error (tap Retry above)"
+                    is UiState.Success -> "${movies.count { it.published }} / ${movies.size}"
+                }
+                val pubTvText = when (tvState) {
+                    UiState.Loading -> "Loading…"
+                    is UiState.Error -> "Error (tap Retry above)"
+                    is UiState.Success -> "${tvList.count { it.published }} / ${tvList.size}"
+                }
+                val watchLinksText = when (watchState) {
+                    UiState.Loading -> "Loading…"
+                    is UiState.Error -> "Error (tap Retry above)"
+                    is UiState.Success -> "${watchLinks.count { it.published }} published (${watchLinks.size} total)"
+                }
+                val downloadLinksText = when (downloadState) {
+                    UiState.Loading -> "Loading…"
+                    is UiState.Error -> "Error (tap Retry above)"
+                    is UiState.Success -> "${downloadLinks.count { it.published }} published (${downloadLinks.size} total)"
+                }
                 Text(
-                    text = "Published Movies: ${movies.count { it.published }} / ${movies.size}",
+                    text = "Published Movies: $pubMoviesText",
                     style = MaterialTheme.typography.bodyLarge,
                     color = CinetraColors.Ash,
                 )
                 Text(
-                    text = "Published TV Series: ${tvList.count { it.published }} / ${tvList.size}",
+                    text = "Published TV Series: $pubTvText",
                     style = MaterialTheme.typography.bodyLarge,
                     color = CinetraColors.Ash,
                 )
                 Text(
-                    text = "Streaming Watch Links: ${watchLinks.count { it.published }} published (${watchLinks.size} total)",
+                    text = "Streaming Watch Links: $watchLinksText",
                     style = MaterialTheme.typography.bodyLarge,
                     color = CinetraColors.Ash,
                 )
                 Text(
-                    text = "Download Sources: ${downloadLinks.count { it.published }} published (${downloadLinks.size} total)",
+                    text = "Download Sources: $downloadLinksText",
                     style = MaterialTheme.typography.bodyLarge,
                     color = CinetraColors.Ash,
                 )
@@ -198,22 +255,30 @@ fun AdminDashboardScreen(
         item {
             Text("Recently Added Movies", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
         }
-        if (movies.isEmpty()) {
-            item {
-                EmptyStateView("No Movies Yet", "Open the Movies tab to add or import from TMDB.")
+        when (val st = moviesState) {
+            UiState.Loading -> item {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar, modifier = Modifier.size(28.dp))
+                }
             }
-        } else {
-            items(movies.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(5), key = { it.id }) { m ->
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(m.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                            Text(m.releaseDate.ifBlank { "No release date" }, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+            is UiState.Error -> item {
+                Text("Could not load movies: ${st.message}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.RoseError)
+            }
+            is UiState.Success -> if (movies.isEmpty()) {
+                item { EmptyStateView("No Movies Yet", "Open the Movies tab to add or import from TMDB.") }
+            } else {
+                items(movies.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(5), key = { it.id }) { m ->
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(m.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                                Text(m.releaseDate.ifBlank { "No release date" }, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                            }
+                            StatusPill(
+                                label = if (m.published) "PUBLISHED" else "DRAFT",
+                                color = if (m.published) CinetraColors.Emerald else CinetraColors.Amber,
+                            )
                         }
-                        StatusPill(
-                            label = if (m.published) "PUBLISHED" else "DRAFT",
-                            color = if (m.published) CinetraColors.Emerald else CinetraColors.Amber,
-                        )
                     }
                 }
             }
@@ -222,22 +287,30 @@ fun AdminDashboardScreen(
         item {
             Text("Recently Added TV Series", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
         }
-        if (tvList.isEmpty()) {
-            item {
-                EmptyStateView("No TV Series Yet", "Open the TV Series tab to add or import from TMDB.", Icons.Default.LiveTv)
+        when (val st = tvState) {
+            UiState.Loading -> item {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar, modifier = Modifier.size(28.dp))
+                }
             }
-        } else {
-            items(tvList.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(5), key = { it.id }) { tv ->
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tv.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                            Text("${tv.seasonCount} seasons", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+            is UiState.Error -> item {
+                Text("Could not load TV series: ${st.message}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.RoseError)
+            }
+            is UiState.Success -> if (tvList.isEmpty()) {
+                item { EmptyStateView("No TV Series Yet", "Open the TV Series tab to add or import from TMDB.", Icons.Default.LiveTv) }
+            } else {
+                items(tvList.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(5), key = { it.id }) { tv ->
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tv.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                                Text("${tv.seasonCount} seasons", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                            }
+                            StatusPill(
+                                label = if (tv.published) "PUBLISHED" else "DRAFT",
+                                color = if (tv.published) CinetraColors.Emerald else CinetraColors.Amber,
+                            )
                         }
-                        StatusPill(
-                            label = if (tv.published) "PUBLISHED" else "DRAFT",
-                            color = if (tv.published) CinetraColors.Emerald else CinetraColors.Amber,
-                        )
                     }
                 }
             }
@@ -280,7 +353,12 @@ fun AdminMoviesScreen(viewModel: AdminViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Movies (${movies.size})", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
+            val moviesCountLabel = when (moviesState) {
+                is UiState.Error -> "ERR"
+                UiState.Loading -> "…"
+                is UiState.Success -> movies.size.toString()
+            }
+            Text("Movies ($moviesCountLabel)", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
             Button(
                 onClick = { editingMovie = Movie() },
                 colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
@@ -325,22 +403,55 @@ fun AdminMoviesScreen(viewModel: AdminViewModel) {
                 testTagPrefix = "movie",
             )
 
-            if (movies.isEmpty()) {
-                item(key = "movies_empty_state") {
-                    EmptyStateView("No Movies Added", "Tap Add Movie or search by movie name above.")
-                }
-            } else {
-                if (searchState.results.isNotEmpty() || searchState.hasSearched) {
-                    item(key = "movies_catalog_header") {
-                        Text(
-                            text = "Your Movies (${movies.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = CinetraColors.Ash,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
+            when (val st = moviesState) {
+                UiState.Loading -> {
+                    item(key = "movies_loading_state") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = CinetraColors.GoldStar)
+                        }
                     }
                 }
-                items(movies, key = { it.id }) { movie ->
+                is UiState.Error -> {
+                    item(key = "movies_error_state") {
+                        GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp),
+                            ) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CinetraColors.RoseError, modifier = Modifier.size(36.dp))
+                                Text("Failed to Load Movies", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, fontWeight = FontWeight.Bold)
+                                Text(st.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash, textAlign = TextAlign.Center)
+                                Button(
+                                    onClick = { viewModel.retryAllSync() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                                    modifier = Modifier.testTag("movies_retry_button"),
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Obsidian)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Loading", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                is UiState.Success -> {
+                    if (movies.isEmpty()) {
+                        item(key = "movies_empty_state") {
+                            EmptyStateView("No Movies Added", "Tap Add Movie or search by movie name above.")
+                        }
+                    } else {
+                        if (searchState.results.isNotEmpty() || searchState.hasSearched) {
+                            item(key = "movies_catalog_header") {
+                                Text(
+                                    text = "Your Movies (${movies.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CinetraColors.Ash,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                        }
+                        items(movies, key = { it.id }) { movie ->
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             TmdbThumbnailPoster(
@@ -375,6 +486,8 @@ fun AdminMoviesScreen(viewModel: AdminViewModel) {
                             }
                             IconButton(onClick = { viewModel.deleteMovie(movie.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+                            }
+                        }
                             }
                         }
                     }
@@ -559,7 +672,12 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("TV Series (${tvList.size})", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
+            val tvCountLabel = when (tvState) {
+                is UiState.Error -> "ERR"
+                UiState.Loading -> "…"
+                is UiState.Success -> tvList.size.toString()
+            }
+            Text("TV Series ($tvCountLabel)", style = MaterialTheme.typography.headlineMedium, color = CinetraColors.Chalk)
             Button(
                 onClick = { editingSeries = TvSeries() },
                 colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Crimson),
@@ -602,24 +720,65 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
                 testTagPrefix = "tv",
             )
 
-            if (tvList.isEmpty()) {
-                item(key = "tv_empty_state") {
-                    EmptyStateView("No TV Series Added", "Add a series manually or search by series name above.", Icons.Default.LiveTv)
-                }
-            } else {
-                if (searchState.results.isNotEmpty() || searchState.hasSearched) {
-                    item(key = "tv_catalog_header") {
-                        Text(
-                            text = "Your TV Series (${tvList.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = CinetraColors.Ash,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
+            when (val st = tvState) {
+                UiState.Loading -> {
+                    item(key = "tv_loading_state") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = CinetraColors.GoldStar)
+                        }
                     }
                 }
-                items(tvList, key = { it.id }) { series ->
-                    val sCount = allSeasons.count { it.seriesId == series.id }
-                    val eCount = allEpisodes.count { it.seriesId == series.id }
+                is UiState.Error -> {
+                    item(key = "tv_error_state") {
+                        GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp),
+                            ) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CinetraColors.RoseError, modifier = Modifier.size(36.dp))
+                                Text("Failed to Load TV Series", style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, fontWeight = FontWeight.Bold)
+                                Text(st.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash, textAlign = TextAlign.Center)
+                                Button(
+                                    onClick = { viewModel.retryAllSync() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                                    modifier = Modifier.testTag("tv_retry_button"),
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Obsidian)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Loading", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                is UiState.Success -> {
+                    if (tvList.isEmpty()) {
+                        item(key = "tv_empty_state") {
+                            EmptyStateView("No TV Series Added", "Add a series manually or search by series name above.", Icons.Default.LiveTv)
+                        }
+                    } else {
+                        if (searchState.results.isNotEmpty() || searchState.hasSearched) {
+                            item(key = "tv_catalog_header") {
+                                Text(
+                                    text = "Your TV Series (${tvList.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CinetraColors.Ash,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                        }
+                        items(tvList, key = { it.id }) { series ->
+                    val sLabel = when (seasonsState) {
+                        is UiState.Error -> "seasons ERR"
+                        UiState.Loading -> "… seasons"
+                        is UiState.Success -> "${allSeasons.count { it.seriesId == series.id }} seasons"
+                    }
+                    val eLabel = when (episodesState) {
+                        is UiState.Error -> "episodes ERR"
+                        UiState.Loading -> "… episodes"
+                        is UiState.Success -> "${allEpisodes.count { it.seriesId == series.id }} episodes"
+                    }
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             TmdbThumbnailPoster(
@@ -630,7 +789,7 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(series.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$sCount seasons • $eCount episodes", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                                Text("$sLabel • $eLabel", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 StatusPill(
                                     label = if (series.published) "PUBLISHED" else "DRAFT",
@@ -654,6 +813,8 @@ fun AdminTvSeriesScreen(viewModel: AdminViewModel) {
                             }
                             IconButton(onClick = { viewModel.deleteTvSeries(series.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+                            }
+                        }
                             }
                         }
                     }

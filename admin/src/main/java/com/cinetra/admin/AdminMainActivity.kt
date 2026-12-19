@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.cinetra.admin.auth.AdminAuthScreen
 import com.cinetra.admin.auth.UnauthorizedAdminScreen
+import com.cinetra.admin.auth.authStateFlow
 import com.cinetra.admin.data.CinetraAdminRepository
 import com.cinetra.admin.ui.AdminConsoleHubScreen
 import com.cinetra.admin.ui.AdminDashboardScreen
@@ -62,7 +63,6 @@ import com.cinetra.admin.viewmodel.AdminViewModel
 import com.cinetra.shared.theme.CinetraColors
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbRepository
-import com.cinetra.admin.auth.authStateFlow
 import com.cinetra.shared.ui.LoadingView
 import com.cinetra.shared.ui.OfflineBanner
 import com.cinetra.shared.util.observeNetworkConnected
@@ -147,7 +147,7 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
         is AdminVerificationState.Unauthorized -> UnauthorizedAdminScreen(
             email = email,
             reason = state.reason,
-            onRetryVerify = viewModel::verifyAccess,
+            onRetryVerify = { viewModel.verifyAccess(forceTokenRefresh = true) },
         )
         is AdminVerificationState.Authorized -> {
             var currentTab by remember { mutableStateOf(AdminTab.DASHBOARD) }
@@ -183,9 +183,9 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
                                 },
                                 label = { Text(tab.label, maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = CinetraColors.CrimsonBright,
-                                    selectedTextColor = CinetraColors.Chalk,
-                                    indicatorColor = CinetraColors.Crimson.copy(alpha = 0.22f),
+                                    selectedIconColor = CinetraColors.GoldStar,
+                                    selectedTextColor = CinetraColors.GoldStar,
+                                    indicatorColor = CinetraColors.GoldStar.copy(alpha = 0.18f),
                                     unselectedIconColor = CinetraColors.Ash,
                                     unselectedTextColor = CinetraColors.Ash,
                                 ),

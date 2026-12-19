@@ -34,6 +34,24 @@ enum class FanCardUserSortOrder(val label: String) {
     RECENTLY_ACTIVE("Recently Active"),
 }
 
+/**
+ * Explicit sealed UI state for Fan Card Users screen.
+ * Guaranteed to terminate in either [Success] or [Error] with a Retry button.
+ * Never remains in [Loading] indefinitely.
+ */
+sealed interface FanUsersUiState {
+    data object Loading : FanUsersUiState
+    data class Success(
+        val users: List<AdminFanCardUserItem>,
+        val loadedAtMs: Long = System.currentTimeMillis(),
+    ) : FanUsersUiState
+    data class Error(
+        val message: String,
+        val canRetry: Boolean = true,
+        val errorCode: String? = null,
+    ) : FanUsersUiState
+}
+
 object FanCardUsersLogic {
 
     fun mapRawDocument(docId: String, raw: Map<String, Any?>): AdminFanCardUserItem {
@@ -122,6 +140,27 @@ object FanCardUsersLogic {
     }
 
     fun formatCountOrDash(value: Int?): String = value?.toString() ?: "—"
+
+    fun resolveLoadResult(
+        result: Result<List<AdminFanCardUserItem>>,
+        loadedAtMs: Long = System.currentTimeMillis(),
+    ): FanUsersUiState {
+        return result.fold(
+            onSuccess = { FanUsersUiState.Success(users = it, loadedAtMs = loadedAtMs) },
+            onFailure = { err ->
+                val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Failed to load Fan Card users."
+                val code = if (message.startsWith("[")) {
+                    message.substringAfter("[").substringBefore("]")
+                } else null
+                FanUsersUiState.Error(
+                    message = message,
+                    canRetry = true,
+                    errorCode = code,
+                )
+            },
+        )
+    }
 
     private fun parseDevices(rawDevices: Any?): List<AdminFanDeviceSummary> {
         val list = rawDevices as? List<*> ?: return emptyList()

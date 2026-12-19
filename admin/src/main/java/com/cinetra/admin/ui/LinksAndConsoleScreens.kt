@@ -2,6 +2,7 @@ package com.cinetra.admin.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,10 +23,13 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -44,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -114,6 +121,16 @@ fun AdminLinksScreen(viewModel: AdminViewModel) {
                         ),
                     )
                 }
+            }
+            val linksError = if (mode == "Watch") (watchState as? UiState.Error)?.message else (downloadState as? UiState.Error)?.message
+            if (!linksError.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                PaneErrorCard(
+                    title = "Failed to Load $mode Links",
+                    message = linksError,
+                    tagPrefix = "admin_links",
+                    onRetry = { viewModel.retryAllSync() },
+                )
             }
         }
 
@@ -225,7 +242,13 @@ fun AdminLinksScreen(viewModel: AdminViewModel) {
         }
 
         if (mode == "Watch") {
-            if (watchLinks.isEmpty()) {
+            if (watchState is UiState.Loading) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = CinetraColors.GoldStar)
+                    }
+                }
+            } else if (watchLinks.isEmpty() && watchState is UiState.Success) {
                 item { EmptyStateView("No Watch Links", "Add Streamrip, VidRift, or HTTPS streaming links above.", Icons.Default.Link) }
             } else {
                 items(watchLinks, key = { it.id }) { link ->
@@ -250,7 +273,13 @@ fun AdminLinksScreen(viewModel: AdminViewModel) {
                 }
             }
         } else {
-            if (downloadLinks.isEmpty()) {
+            if (downloadState is UiState.Loading) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = CinetraColors.GoldStar)
+                    }
+                }
+            } else if (downloadLinks.isEmpty() && downloadState is UiState.Success) {
                 item { EmptyStateView("No Download Links", "Add multi-quality HTTPS download sources above.", Icons.Default.Download) }
             } else {
                 items(downloadLinks, key = { it.id }) { link ->
@@ -343,6 +372,16 @@ private fun HomepageManagerPane(viewModel: AdminViewModel) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        (bannersState as? UiState.Error)?.let { err ->
+            item(key = "banners_error_card") {
+                PaneErrorCard(
+                    title = "Failed to Load Banners",
+                    message = err.message,
+                    tagPrefix = "banners",
+                    onRetry = { viewModel.retryAllSync() },
+                )
+            }
+        }
         item {
             GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
                 Text("Hero Banners", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
@@ -368,18 +407,26 @@ private fun HomepageManagerPane(viewModel: AdminViewModel) {
             }
         }
 
-        items(banners, key = { it.id }) { b ->
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(b.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                        Text("${b.mediaType} • ${b.targetId}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
-                    }
-                    OutlinedButton(onClick = { viewModel.toggleBannerPublished(b) }) {
-                        Text(if (b.published) "Unpublish" else "Publish", color = CinetraColors.Chalk)
-                    }
-                    IconButton(onClick = { viewModel.deleteBanner(b.id) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+        if (bannersState is UiState.Loading) {
+            item(key = "banners_loading") {
+                Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar)
+                }
+            }
+        } else {
+            items(banners, key = { it.id }) { b ->
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(b.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                            Text("${b.mediaType} • ${b.targetId}", style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                        }
+                        OutlinedButton(onClick = { viewModel.toggleBannerPublished(b) }) {
+                            Text(if (b.published) "Unpublish" else "Publish", color = CinetraColors.Chalk)
+                        }
+                        IconButton(onClick = { viewModel.deleteBanner(b.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+                        }
                     }
                 }
             }
@@ -401,6 +448,23 @@ private fun CategoriesGenresPane(viewModel: AdminViewModel) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val catErr = (categoriesState as? UiState.Error)?.message ?: (genresState as? UiState.Error)?.message
+        if (!catErr.isNullOrBlank()) {
+            item(key = "categories_error_card") {
+                PaneErrorCard(
+                    title = "Failed to Load Categories / Genres",
+                    message = catErr,
+                    tagPrefix = "categories",
+                    onRetry = { viewModel.retryAllSync() },
+                )
+            }
+        } else if (categoriesState is UiState.Loading || genresState is UiState.Loading) {
+            item(key = "categories_loading") {
+                Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar)
+                }
+            }
+        }
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Categories", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
@@ -463,10 +527,31 @@ private fun UsersManagerPane(viewModel: AdminViewModel) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
-            Text("Registered Users (${users.size})", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+        (usersState as? UiState.Error)?.let { err ->
+            item(key = "users_error_card") {
+                PaneErrorCard(
+                    title = "Failed to Load Users",
+                    message = err.message,
+                    tagPrefix = "users",
+                    onRetry = { viewModel.retryAllSync() },
+                )
+            }
         }
-        if (users.isEmpty()) {
+        item {
+            val usersCountLabel = when (usersState) {
+                is UiState.Error -> "ERR"
+                UiState.Loading -> "…"
+                is UiState.Success -> users.size.toString()
+            }
+            Text("Registered Users ($usersCountLabel)", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
+        }
+        if (usersState is UiState.Loading) {
+            item(key = "users_loading_item") {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar)
+                }
+            }
+        } else if (users.isEmpty() && usersState is UiState.Success) {
             item { EmptyStateView("No Registered Users", "Users who sign into Cinetra Main App will appear here.") }
         } else {
             items(users, key = { it.id }) { u ->
@@ -511,6 +596,16 @@ private fun NotificationsManagerPane(viewModel: AdminViewModel) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        (notificationsState as? UiState.Error)?.let { err ->
+            item(key = "notifications_error_card") {
+                PaneErrorCard(
+                    title = "Failed to Load Notifications",
+                    message = err.message,
+                    tagPrefix = "notifications",
+                    onRetry = { viewModel.retryAllSync() },
+                )
+            }
+        }
         item {
             GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
                 Text("Broadcast Notification", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
@@ -538,15 +633,27 @@ private fun NotificationsManagerPane(viewModel: AdminViewModel) {
             }
         }
 
-        items(notifications, key = { it.id }) { n ->
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(n.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
-                        Text(n.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
-                    }
-                    IconButton(onClick = { viewModel.deleteNotification(n.id) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+        if (notificationsState is UiState.Loading) {
+            item(key = "notifications_loading") {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar)
+                }
+            }
+        } else if (notifications.isEmpty() && notificationsState is UiState.Success) {
+            item(key = "notifications_empty") {
+                EmptyStateView("No Notifications Sent", "Publish an alert above to broadcast to users.", Icons.Default.Notifications)
+            }
+        } else {
+            items(notifications, key = { it.id }) { n ->
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(n.title, style = MaterialTheme.typography.titleMedium, color = CinetraColors.Chalk)
+                            Text(n.message, style = MaterialTheme.typography.bodyMedium, color = CinetraColors.Ash)
+                        }
+                        IconButton(onClick = { viewModel.deleteNotification(n.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CinetraColors.RoseError)
+                        }
                     }
                 }
             }
@@ -559,8 +666,10 @@ private fun AppSettingsPane(viewModel: AdminViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
-    val settings by viewModel.appSettings.collectAsStateWithLifecycle()
-    val providerSettings by viewModel.providerSettings.collectAsStateWithLifecycle()
+    val appSettingsState by viewModel.appSettingsState.collectAsStateWithLifecycle()
+    val providerSettingsState by viewModel.providerSettingsState.collectAsStateWithLifecycle()
+    val settings = (appSettingsState as? UiState.Success)?.data ?: viewModel.appSettings.collectAsStateWithLifecycle().value
+    val providerSettings = (providerSettingsState as? UiState.Success)?.data ?: viewModel.providerSettings.collectAsStateWithLifecycle().value
 
     var appName by remember(settings.appName) { mutableStateOf(settings.appName) }
     var logoUrl by remember(settings.logoUrl) { mutableStateOf(settings.logoUrl) }
@@ -570,6 +679,23 @@ private fun AppSettingsPane(viewModel: AdminViewModel) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val settingsError = (appSettingsState as? UiState.Error)?.message ?: (providerSettingsState as? UiState.Error)?.message
+        if (!settingsError.isNullOrBlank()) {
+            item(key = "settings_error_card") {
+                PaneErrorCard(
+                    title = "Failed to Load Settings",
+                    message = settingsError,
+                    tagPrefix = "settings",
+                    onRetry = { viewModel.retryAllSync() },
+                )
+            }
+        } else if (appSettingsState is UiState.Loading || providerSettingsState is UiState.Loading) {
+            item(key = "settings_loading_card") {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CinetraColors.GoldStar)
+                }
+            }
+        }
         item {
             GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
                 Text("Streaming & Download Providers", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
@@ -836,6 +962,56 @@ private fun AppSettingsPane(viewModel: AdminViewModel) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CinetraColors.CrimsonBright)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Sign Out of Cinetra Admin", color = CinetraColors.Chalk)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneErrorCard(
+    title: String,
+    message: String,
+    tagPrefix: String,
+    onRetry: () -> Unit,
+) {
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}_error_card"),
+        accentBorder = true,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = title,
+                tint = CinetraColors.RoseError,
+                modifier = Modifier.size(32.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = CinetraColors.Chalk,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CinetraColors.Ash,
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.GoldStar),
+                modifier = Modifier.testTag("${tagPrefix}_retry_button"),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = CinetraColors.Obsidian)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Retry Loading", color = CinetraColors.Obsidian, fontWeight = FontWeight.Bold)
             }
         }
     }

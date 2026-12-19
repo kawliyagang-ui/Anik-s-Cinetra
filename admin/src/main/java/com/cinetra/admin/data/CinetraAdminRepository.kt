@@ -13,16 +13,20 @@ import com.cinetra.shared.model.Category
 import com.cinetra.shared.model.DownloadLink
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Genre
+import com.cinetra.shared.model.LiveSportsChannel
+import com.cinetra.shared.model.LiveSportsConfig
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.ProviderSettings
 import com.cinetra.shared.model.Season
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.model.UserProfile
 import com.cinetra.shared.model.WatchLink
+import com.cinetra.shared.util.M3uParser
 import com.cinetra.shared.util.OperationType
 import com.cinetra.shared.util.UrlValidator
 import com.cinetra.shared.util.handleFirestoreError
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -35,90 +39,114 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 
+/**
+ * Clean, production-grade repository for the Cinetra Admin console.
+ * Strictly uses the named Firestore database passed via [db].
+ *
+ * Hard rule: every one-shot read/write is guarded by a bounded 15-second timeout
+ * ([DEFAULT_OP_TIMEOUT_MS]), ensuring no operation ever hangs indefinitely.
+ */
 class CinetraAdminRepository(
     private val db: FirebaseFirestore,
     val databaseId: String = "",
 ) {
 
-    private companion object {
-        const val TAG = "CinetraAdminRepo"
+    companion object {
+        private const val TAG = "CinetraAdminRepo"
         const val BOOTSTRAP_ADMIN_EMAIL = "admincinetra@gmail.com"
+        const val DEFAULT_OP_TIMEOUT_MS = 15_000L
+        const val CHUNK_WRITE_TIMEOUT_MS = 15_000L
     }
 
     private val auth = Firebase.auth
 
-    private fun requireAdminUid(): String {
-        return auth.currentUser?.uid
+    fun currentAdminEmail(): String? = auth.currentUser?.email
+    fun currentAdminUid(): String? = auth.currentUser?.uid
+
+    private fun requireSignedInAdmin(): FirebaseUser {
+        return auth.currentUser
             ?: throw IllegalStateException("Administrator must be signed in ($BOOTSTRAP_ADMIN_EMAIL).")
     }
 
-    fun currentAdminEmail(): String? = auth.currentUser?.email
-
-    private fun describeError(e: Throwable, fallback: String): String {
+    fun describeError(e: Throwable, fallback: String): String {
         val fe = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
         val email = auth.currentUser?.email ?: "signed-out"
         val dbLabel = databaseId.ifBlank { "named-db" }
         return if (fe != null) {
             "[${fe.code.name}] ${fe.message ?: fallback} (db=$dbLabel, user=$email)"
+        } else if (e is TimeoutCancellationException) {
+            "[TIMEOUT] Operation timed out after 15s (db=$dbLabel, user=$email)"
         } else {
             "${e.localizedMessage ?: fallback} (db=$dbLabel, user=$email)"
         }
     }
 
     /**
-     * Verifies admin permissions against backend Firestore /admins/{uid} and Firestore security rules.
-     * Bootstraps the /admins/{uid} record ONLY if Firestore rules permit it (verified bootstrap admin email).
+     * Verifies admin privileges against Firestore rules and /admins/{uid} doc.
+     * Bounded by [DEFAULT_OP_TIMEOUT_MS].
+     * If [forceTokenRefresh] is true, forces a token refresh before reading.
      */
-    suspend fun verifyBackendAdminAccess(): Result<AdminRecord> {
+    suspend fun verifyBackendAdminAccess(forceTokenRefresh: Boolean = false): Result<AdminRecord> {
         val user = auth.currentUser ?: return Result.failure(
             IllegalStateException("Not signed in. Please sign in with $BOOTSTRAP_ADMIN_EMAIL.")
         )
         val path = "admins/${user.uid}"
         return try {
-            runCatching { user.getIdToken(false).await() }
-            Log.d(TAG, "Verifying admin access for ${user.email} (verified=${user.isEmailVerified}) on db=$databaseId")
-            val docRef = db.collection("admins").document(user.uid)
-            val snap = try {
-                docRef.get(Source.SERVER).await()
-            } catch (fe: FirebaseFirestoreException) {
-                if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
+                if (forceTokenRefresh) {
                     runCatching { user.getIdToken(true).await() }
-                    docRef.get(Source.SERVER).await()
                 } else {
-                    docRef.get().await()
+                    runCatching { user.getIdToken(false).await() }
+                }
+                Log.d(TAG, "Verifying admin access for ${user.email} (verified=${user.isEmailVerified}) on db=$databaseId")
+                val docRef = db.collection("admins").document(user.uid)
+                val snap = try {
+                    docRef.get(Source.SERVER).await()
+                } catch (fe: FirebaseFirestoreException) {
+                    if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && !forceTokenRefresh) {
+                        runCatching { user.getIdToken(true).await() }
+                        docRef.get(Source.SERVER).await()
+                    } else {
+                        docRef.get().await()
+                    }
+                }
+                if (snap.exists()) {
+                    val record = snap.toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: return@withTimeout Result.failure(IllegalStateException("Invalid admin record format."))
+                    if (!record.active) {
+                        return@withTimeout Result.failure(IllegalStateException("Administrator account is marked inactive."))
+                    }
+                    Result.success(record)
+                } else {
+                    // Bootstrap /admins/{uid} record if rules permit verified bootstrap admin email
+                    val payload = mapOf(
+                        "uid" to user.uid,
+                        "email" to (user.email ?: ""),
+                        "displayName" to (user.displayName?.takeIf { it.isNotBlank() } ?: "Cinetra Admin"),
+                        "role" to "super_admin",
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    docRef.set(payload).await()
+                    val created = docRef.get().await().toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: AdminRecord(id = user.uid, uid = user.uid, email = user.email.orEmpty(), displayName = user.displayName.orEmpty())
+                    Result.success(created)
                 }
             }
-            if (snap.exists()) {
-                val record = snap.toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: return Result.failure(IllegalStateException("Invalid admin record"))
-                if (!record.active) {
-                    return Result.failure(IllegalStateException("Administrator account is inactive."))
-                }
-                Result.success(record)
+        } catch (ce: CancellationException) {
+            if (ce is TimeoutCancellationException) {
+                val msg = "[TIMEOUT] Administrator verification timed out (15s). Please check connection and retry."
+                Log.e(TAG, msg, ce)
+                Result.failure(IllegalStateException(msg, ce))
             } else {
-                // Only succeeds on backend if Firestore rules isAdmin() validates verified bootstrap email
-                val payload = mapOf(
-                    "uid" to user.uid,
-                    "email" to (user.email ?: ""),
-                    "displayName" to (user.displayName?.takeIf { it.isNotBlank() } ?: "Cinetra Admin"),
-                    "role" to "super_admin",
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                docRef.set(payload).await()
-                val created = docRef.get().await().toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: AdminRecord(id = user.uid, uid = user.uid, email = user.email.orEmpty(), displayName = user.displayName.orEmpty())
-                Result.success(created)
+                throw ce
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             val detail = describeError(e, "Admin verification failed")
             Log.e(TAG, "verifyBackendAdminAccess failed: $detail", e)
@@ -127,8 +155,76 @@ class CinetraAdminRepository(
         }
     }
 
+    // ==========================================
+    // FAN CARD USERS (PROFILES) - BOUNDED READS
+    // ==========================================
+
+    /**
+     * Loads all Fan Card user profiles from the `profiles` collection on the named database.
+     * Bounded by [DEFAULT_OP_TIMEOUT_MS] (15 seconds).
+     * No orderBy clause is used so no composite index is required (sorted client-side).
+     * Strictly maps fields via [FanCardUsersLogic.mapRawDocument], never exposing PIN/salt.
+     */
+    suspend fun fetchFanCardUsers(forceTokenRefresh: Boolean = false): Result<List<AdminFanCardUserItem>> {
+        val user = auth.currentUser ?: return Result.failure(
+            IllegalStateException("Please sign in with $BOOTSTRAP_ADMIN_EMAIL to view Fan Card users.")
+        )
+        return try {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
+                if (forceTokenRefresh) {
+                    runCatching { user.getIdToken(true).await() }
+                } else {
+                    runCatching { user.getIdToken(false).await() }
+                }
+
+                val snap = try {
+                    db.collection("profiles").get(Source.SERVER).await()
+                } catch (fe: FirebaseFirestoreException) {
+                    if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && !forceTokenRefresh) {
+                        Log.w(TAG, "profiles fetch PERMISSION_DENIED; refreshing token and retrying once")
+                        runCatching { user.getIdToken(true).await() }
+                        db.collection("profiles").get(Source.SERVER).await()
+                    } else if (fe.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                        Log.w(TAG, "profiles SERVER source UNAVAILABLE, falling back to default source")
+                        db.collection("profiles").get(Source.DEFAULT).await()
+                    } else {
+                        throw fe
+                    }
+                }
+
+                val list = snap.documents.mapNotNull { doc ->
+                    val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
+                    runCatching {
+                        FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Skipped malformed profile doc=${doc.id}: ${err.message}")
+                    }.getOrNull()
+                }
+                Log.d(TAG, "fetchFanCardUsers loaded ${list.size} profiles on db=$databaseId")
+                Result.success(list)
+            }
+        } catch (ce: CancellationException) {
+            if (ce is TimeoutCancellationException) {
+                val detail = "[TIMEOUT] Loading Fan Card users timed out after 15 seconds. Please tap Retry."
+                Log.e(TAG, detail, ce)
+                Result.failure(IllegalStateException(detail, ce))
+            } else {
+                throw ce
+            }
+        } catch (e: Exception) {
+            val detail = describeError(e, "Failed to load Fan Card user profiles")
+            Log.e(TAG, "fetchFanCardUsers error: $detail", e)
+            handleFirestoreError(e, OperationType.LIST, "profiles")
+            Result.failure(IllegalStateException(detail, e))
+        }
+    }
+
+    // ==========================================
+    // REACTIVE COLLECTION OBSERVERS
+    // ==========================================
+
     private fun <T> observeAll(collection: String, clazz: Class<T>): Flow<List<T>> = flow {
-        val uid = requireAdminUid()
+        val uid = requireSignedInAdmin().uid
         emitAll(
             db.collection(collection)
                 .snapshots()
@@ -154,76 +250,8 @@ class CinetraAdminRepository(
     fun observeUsers(): Flow<List<UserProfile>> = observeAll("users", UserProfile::class.java)
     fun observeNotifications(): Flow<List<AppNotification>> = observeAll("notifications", AppNotification::class.java)
 
-    fun observeFanCardUsers(): Flow<List<AdminFanCardUserItem>> = flow {
-        val user = auth.currentUser
-            ?: throw IllegalStateException("Please sign in with $BOOTSTRAP_ADMIN_EMAIL to view Fan Card users.")
-        val uid = user.uid
-        runCatching { user.getIdToken(false).await() }
-        Log.d(TAG, "Observing profiles on db=$databaseId as ${user.email} (verified=${user.isEmailVerified})")
-        emitAll(
-            db.collection("profiles")
-                .snapshots()
-                .filterNot { it.metadata.isFromCache && it.isEmpty }
-                .map { snapshot ->
-                    Log.d(TAG, "profiles snapshot count=${snapshot.documents.size} fromCache=${snapshot.metadata.isFromCache} db=$databaseId")
-                    snapshot.documents.mapNotNull { doc ->
-                        val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
-                        runCatching {
-                            FanCardUsersLogic.mapRawDocument(doc.id, raw)
-                        }.onFailure { err ->
-                            Log.w(TAG, "Skipped malformed profile doc=${doc.id}", err)
-                        }.getOrNull()
-                    }
-                }
-                .catch { error ->
-                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fe == null && error is CancellationException) throw error
-                    val detail = describeError(fe ?: error, "Failed to read profiles")
-                    Log.e(TAG, "observeFanCardUsers error: $detail", fe ?: error)
-                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, "profiles")
-                    throw IllegalStateException(detail, fe ?: error)
-                }
-        )
-    }
-
-    suspend fun fetchFanCardUsersOnce(): Result<List<AdminFanCardUserItem>> {
-        return try {
-            val user = auth.currentUser
-                ?: return Result.failure(IllegalStateException("Please sign in with $BOOTSTRAP_ADMIN_EMAIL to view Fan Card users."))
-            runCatching { user.getIdToken(false).await() }
-            val snap = try {
-                db.collection("profiles").get(Source.SERVER).await()
-            } catch (fe: FirebaseFirestoreException) {
-                if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    runCatching { user.getIdToken(true).await() }
-                    db.collection("profiles").get(Source.SERVER).await()
-                } else {
-                    Log.w(TAG, "profiles SERVER fetch failed (${fe.code}), trying default source")
-                    db.collection("profiles").get(Source.DEFAULT).await()
-                }
-            }
-            Log.d(TAG, "fetchFanCardUsersOnce count=${snap.documents.size} fromCache=${snap.metadata.isFromCache} db=$databaseId")
-            val list = snap.documents.mapNotNull { doc ->
-                val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
-                runCatching {
-                    FanCardUsersLogic.mapRawDocument(doc.id, raw)
-                }.onFailure { err ->
-                    Log.w(TAG, "Skipped malformed profile doc=${doc.id}", err)
-                }.getOrNull()
-            }
-            Result.success(list)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val detail = describeError(e, "Failed to load Fan Card users")
-            Log.e(TAG, "fetchFanCardUsersOnce error: $detail", e)
-            handleFirestoreError(e, OperationType.LIST, "profiles")
-            Result.failure(IllegalStateException(detail, e))
-        }
-    }
-
     fun observeAppSettings(): Flow<AppSettings> = flow {
-        val uid = requireAdminUid()
+        val uid = requireSignedInAdmin().uid
         emitAll(
             db.collection("app_settings").document("global")
                 .snapshots()
@@ -238,7 +266,7 @@ class CinetraAdminRepository(
     }
 
     fun observeProviderSettings(): Flow<ProviderSettings> = flow {
-        val uid = requireAdminUid()
+        val uid = requireSignedInAdmin().uid
         emitAll(
             db.collection("app_settings").document("providers")
                 .snapshots()
@@ -251,6 +279,10 @@ class CinetraAdminRepository(
                 }
         )
     }
+
+    // ==========================================
+    // CONTENT CRUD (BOUNDED TIMEOUTS)
+    // ==========================================
 
     suspend fun saveMovie(movie: Movie): Result<String> = runWrite("movies", movie.id) { docRef ->
         require(movie.title.isNotBlank()) { "Movie title is required." }
@@ -590,7 +622,11 @@ class CinetraAdminRepository(
         db.collection("app_settings").document("providers").set(payload).await()
     }
 
-    private suspend fun verifyLiveAdminSessionForWrite(): Result<com.google.firebase.auth.FirebaseUser> {
+    // ==========================================
+    // LIVE SPORTS PUBLISH & REMOVAL (BOUNDED)
+    // ==========================================
+
+    private suspend fun verifyLiveAdminSessionForWrite(): Result<FirebaseUser> {
         val user = auth.currentUser
             ?: return Result.failure(
                 IllegalStateException(
@@ -603,9 +639,8 @@ class CinetraAdminRepository(
                 )
             )
 
-        // Force-check token state with timeout so stale sessions fail cleanly instead of hanging.
         val tokenResult = try {
-            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                 user.getIdToken(false).await()
             }
             Result.success(Unit)
@@ -630,9 +665,8 @@ class CinetraAdminRepository(
             return Result.failure(tokenResult.exceptionOrNull()!!)
         }
 
-        // Check /admins/{uid} record OR verified bootstrap admin email.
         val hasAdminDoc = try {
-            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                 val docSnap = db.collection("admins").document(user.uid).get(Source.SERVER).await()
                 docSnap.exists() && (docSnap.getBoolean("active") ?: true)
             }
@@ -663,7 +697,7 @@ class CinetraAdminRepository(
     }
 
     suspend fun publishLiveSportsPlaylist(
-        channels: List<com.cinetra.shared.model.LiveSportsChannel>,
+        channels: List<LiveSportsChannel>,
         sourceType: String,
         onProgress: (currentChunk: Int, totalChunks: Int, phase: String) -> Unit = { _, _, _ -> },
     ): Result<LiveSportsPublishOutcome> {
@@ -677,7 +711,7 @@ class CinetraAdminRepository(
                 return Result.failure(err)
             }
 
-            val plan = com.cinetra.shared.util.M3uParser.buildPublishPlan(
+            val plan = M3uParser.buildPublishPlan(
                 channels = channels,
                 sourceType = sourceType,
             )
@@ -692,23 +726,20 @@ class CinetraAdminRepository(
                 "Publishing live_sports: channels=${channels.size}, chunks=$totalChunks, source=$normalizedSource, db=$databaseId, user=${user.email}"
             )
 
-            // 1. Write chunks sequentially first (with progress + per-chunk timeout)
-            //    so the main app never observes a half-published playlist.
             plan.chunks.forEachIndexed { index, (docId, payload) ->
                 val chunkNum = index + 1
                 currentPhase = "chunk $chunkNum/$totalChunks"
                 onProgress(chunkNum, totalChunks, "Publishing chunk $chunkNum/$totalChunks...")
                 try {
-                    withTimeout(LiveSportsPublishLogic.CHUNK_WRITE_TIMEOUT_MS) {
+                    withTimeout(CHUNK_WRITE_TIMEOUT_MS) {
                         chunksRef.document(docId).set(payload).await()
                     }
                 } catch (fe: FirebaseFirestoreException) {
                     if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && index == 0) {
-                        // Force-refresh auth token once and retry first chunk
-                        withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                        withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                             user.getIdToken(true).await()
                         }
-                        withTimeout(LiveSportsPublishLogic.CHUNK_WRITE_TIMEOUT_MS) {
+                        withTimeout(CHUNK_WRITE_TIMEOUT_MS) {
                             chunksRef.document(docId).set(payload).await()
                         }
                     } else {
@@ -717,23 +748,21 @@ class CinetraAdminRepository(
                 }
             }
 
-            // 2. Write config metadata LAST (intentionally omits source URL to avoid storing credentials)
             currentPhase = "metadata update (live_sports/config)"
             onProgress(totalChunks, totalChunks, "Finalizing playlist metadata...")
             val configPayload = plan.configFields.toMutableMap().apply {
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                 configRef.set(configPayload).await()
             }
 
-            // 3. Best-effort cleanup of stale chunk docs from a larger previous playlist
             var staleDeleted = 0
             var cleanupWarning: String? = null
             try {
                 currentPhase = "old chunk cleanup"
                 onProgress(totalChunks, totalChunks, "Cleaning old chunks...")
-                val existingSnapshot = withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                val existingSnapshot = withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                     chunksRef.get(Source.SERVER).await()
                 }
                 val staleIds = LiveSportsPublishLogic.computeStaleChunkIds(
@@ -742,7 +771,7 @@ class CinetraAdminRepository(
                 )
                 if (staleIds.isNotEmpty()) {
                     staleIds.chunked(400).forEach { slice ->
-                        withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                        withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                             val cleanupBatch = db.batch()
                             slice.forEach { staleId ->
                                 cleanupBatch.delete(chunksRef.document(staleId))
@@ -797,12 +826,12 @@ class CinetraAdminRepository(
             }
             val configRef = db.collection("live_sports").document("config")
             currentPhase = "reading old chunks"
-            val oldChunks = withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+            val oldChunks = withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                 configRef.collection("chunks").get(Source.SERVER).await()
             }
             currentPhase = "deleting old chunks"
             oldChunks.documents.chunked(400).forEach { slice ->
-                withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                     val batch = db.batch()
                     for (doc in slice) {
                         batch.delete(doc.reference)
@@ -811,7 +840,7 @@ class CinetraAdminRepository(
                 }
             }
             currentPhase = "deleting config doc"
-            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
                 configRef.delete().await()
             }
             Result.success(Unit)
@@ -829,14 +858,14 @@ class CinetraAdminRepository(
         }
     }
 
-    fun observeLiveSportsConfig(): Flow<com.cinetra.shared.model.LiveSportsConfig?> = flow {
-        val uid = requireAdminUid()
+    fun observeLiveSportsConfig(): Flow<LiveSportsConfig?> = flow {
+        val uid = requireSignedInAdmin().uid
         emitAll(
             db.collection("live_sports").document("config")
                 .snapshots()
                 .map { snap ->
                     if (!snap.exists()) null
-                    else snap.toObject(com.cinetra.shared.model.LiveSportsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    else snap.toObject(LiveSportsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
@@ -848,6 +877,10 @@ class CinetraAdminRepository(
                 }
         )
     }
+
+    // ==========================================
+    // HELPERS
+    // ==========================================
 
     private fun safeOptionalHttps(url: String): String {
         val trimmed = url.trim()
@@ -861,12 +894,19 @@ class CinetraAdminRepository(
     ): Result<String> {
         var path = collection
         return try {
-            requireAdminUid()
-            val ref = if (existingId.isBlank()) db.collection(collection).document() else db.collection(collection).document(existingId)
-            path = ref.path
-            Result.success(block(ref))
-        } catch (e: CancellationException) {
-            throw e
+            requireSignedInAdmin()
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
+                val ref = if (existingId.isBlank()) db.collection(collection).document() else db.collection(collection).document(existingId)
+                path = ref.path
+                Result.success(block(ref))
+            }
+        } catch (ce: CancellationException) {
+            if (ce is TimeoutCancellationException) {
+                val msg = "[TIMEOUT] Operation timed out after 15s on $path"
+                Result.failure(IllegalStateException(msg, ce))
+            } else {
+                throw ce
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, if (existingId.isBlank()) OperationType.CREATE else OperationType.UPDATE, path)
             Result.failure(e)
@@ -875,15 +915,21 @@ class CinetraAdminRepository(
 
     private suspend fun runSimple(path: String, op: OperationType, block: suspend () -> Unit): Result<Unit> {
         return try {
-            requireAdminUid()
-            block()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
+            requireSignedInAdmin()
+            withTimeout(DEFAULT_OP_TIMEOUT_MS) {
+                block()
+                Result.success(Unit)
+            }
+        } catch (ce: CancellationException) {
+            if (ce is TimeoutCancellationException) {
+                val msg = "[TIMEOUT] Operation timed out after 15s on $path"
+                Result.failure(IllegalStateException(msg, ce))
+            } else {
+                throw ce
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, op, path)
             Result.failure(e)
         }
     }
 }
-

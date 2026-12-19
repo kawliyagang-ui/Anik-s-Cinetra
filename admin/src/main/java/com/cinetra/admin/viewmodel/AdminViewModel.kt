@@ -12,6 +12,8 @@ import com.cinetra.shared.model.Category
 import com.cinetra.shared.model.DownloadLink
 import com.cinetra.shared.model.Episode
 import com.cinetra.shared.model.Genre
+import com.cinetra.shared.model.LiveSportsChannel
+import com.cinetra.shared.model.LiveSportsConfig
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.ProviderSettings
 import com.cinetra.shared.model.Season
@@ -20,16 +22,21 @@ import com.cinetra.shared.model.UserProfile
 import com.cinetra.shared.model.WatchLink
 import com.cinetra.shared.tmdb.TmdbImageUrl
 import com.cinetra.shared.tmdb.TmdbRepository
+import com.cinetra.shared.util.M3uParser
 import com.cinetra.shared.util.UiState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -37,6 +44,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 sealed interface AdminVerificationState {
     data object Checking : AdminVerificationState
@@ -61,6 +70,10 @@ class AdminViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    // ==========================================
+    // TMDB SEARCH CONTROLLERS
+    // ==========================================
+
     private val movieSearchController = AdminTmdbSearchController(
         scope = viewModelScope,
         searchCall = tmdbRepository::searchMovies,
@@ -72,6 +85,12 @@ class AdminViewModel(
         searchCall = tmdbRepository::searchTv,
     )
     val tvSearchState: StateFlow<AdminTmdbSearchUiState> = tvSearchController.state
+
+    private val _syncEpoch = MutableStateFlow(0)
+
+    // ==========================================
+    // REACTIVE CONTENT FLOWS (15s BOUNDED)
+    // ==========================================
 
     val movies: StateFlow<UiState<List<Movie>>> = repository.observeMovies().toState("movies")
     val tvSeries: StateFlow<UiState<List<TvSeries>>> = repository.observeTvSeries().toState("tv_series")
@@ -85,34 +104,116 @@ class AdminViewModel(
     val users: StateFlow<UiState<List<UserProfile>>> = repository.observeUsers().toState("users")
     val notifications: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications().toState("notifications")
 
+    // ==========================================
+    // FAN CARD USERS (CLEAN BOUNDED STATE)
+    // ==========================================
+
+    private val _fanUsersState = MutableStateFlow<FanUsersUiState>(FanUsersUiState.Loading)
+    val fanUsersState: StateFlow<FanUsersUiState> = _fanUsersState.asStateFlow()
+
+    private val _isRefreshingFanCardUsers = MutableStateFlow(false)
+    val isRefreshingFanCardUsers: StateFlow<Boolean> = _isRefreshingFanCardUsers.asStateFlow()
+
+    private val _fanCardUsersRefreshError = MutableStateFlow<String?>(null)
+    val fanCardUsersRefreshError: StateFlow<String?> = _fanCardUsersRefreshError.asStateFlow()
+
+    // Backward-compatible UiState mapping for screens relying on UiState
+    val fanCardUsers: StateFlow<UiState<List<AdminFanCardUserItem>>> = _fanUsersState
+        .map { state ->
+            when (state) {
+                FanUsersUiState.Loading -> UiState.Loading
+                is FanUsersUiState.Success -> UiState.Success(state.users)
+                is FanUsersUiState.Error -> UiState.Error(state.message)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    fun loadFanCardUsers(forceTokenRefresh: Boolean = false) {
+        if (verificationState.value !is AdminVerificationState.Authorized) {
+            val msg = "Access denied: administrator sign-in required (${CinetraAdminRepository.BOOTSTRAP_ADMIN_EMAIL})."
+            _fanUsersState.value = FanUsersUiState.Error(msg, canRetry = false)
+            _fanCardUsersRefreshError.value = msg
+            return
+        }
+
+        viewModelScope.launch {
+            _fanUsersState.value = FanUsersUiState.Loading
+            _isRefreshingFanCardUsers.value = true
+            _fanCardUsersRefreshError.value = null
+            try {
+                val result = repository.fetchFanCardUsers(forceTokenRefresh = forceTokenRefresh)
+                val resolved = FanCardUsersLogic.resolveLoadResult(result)
+                _fanUsersState.value = resolved
+                if (resolved is FanUsersUiState.Error) {
+                    _fanCardUsersRefreshError.value = resolved.message
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val detail = repository.describeError(e, "Failed to load Fan Card users")
+                _fanUsersState.value = FanUsersUiState.Error(detail, canRetry = true)
+                _fanCardUsersRefreshError.value = detail
+            } finally {
+                _isRefreshingFanCardUsers.value = false
+            }
+        }
+    }
+
+    fun refreshFanCardUsers() {
+        loadFanCardUsers(forceTokenRefresh = true)
+    }
+
+    // ==========================================
+    // LIVE SPORTS MANAGER
+    // ==========================================
+
     private val _liveSportsConfigError = MutableStateFlow<String?>(null)
     val liveSportsConfigError: StateFlow<String?> = _liveSportsConfigError.asStateFlow()
 
-    private val _optimisticLiveSportsConfig = MutableStateFlow<com.cinetra.shared.model.LiveSportsConfig?>(null)
+    private val _optimisticLiveSportsConfig = MutableStateFlow<LiveSportsConfig?>(null)
     private val _clearedOptimisticConfig = MutableStateFlow(false)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val liveSportsConfig: StateFlow<com.cinetra.shared.model.LiveSportsConfig?> = verificationState
+    val liveSportsConfig: StateFlow<LiveSportsConfig?> = combine(verificationState, _syncEpoch) { state, _ -> state }
         .flatMapLatest { state ->
             if (state !is AdminVerificationState.Authorized) {
                 flowOf(null)
             } else {
-                repository.observeLiveSportsConfig()
-                    .onEach { snap ->
-                        _liveSportsConfigError.value = null
-                        if (snap != null) {
-                            _optimisticLiveSportsConfig.value = null
-                            _clearedOptimisticConfig.value = false
-                        } else if (_clearedOptimisticConfig.value) {
-                            _optimisticLiveSportsConfig.value = null
+                channelFlow<LiveSportsConfig?> {
+                    var received = false
+                    val collectorJob = launch {
+                        repository.observeLiveSportsConfig()
+                            .catch { e ->
+                                val fe = unwrapOrThrow(e, "live_sports/config")
+                                _liveSportsConfigError.value = repository.describeError(
+                                    fe ?: e,
+                                    "Unable to read Live Sports status from Firestore.",
+                                )
+                                send(null)
+                            }
+                            .collect { snap ->
+                                received = true
+                                _liveSportsConfigError.value = null
+                                if (snap != null) {
+                                    _optimisticLiveSportsConfig.value = null
+                                    _clearedOptimisticConfig.value = false
+                                } else if (_clearedOptimisticConfig.value) {
+                                    _optimisticLiveSportsConfig.value = null
+                                }
+                                send(snap)
+                            }
+                    }
+                    launch {
+                        delay(CinetraAdminRepository.DEFAULT_OP_TIMEOUT_MS)
+                        if (!received) {
+                            _liveSportsConfigError.value =
+                                "[TIMEOUT] Loading Live Sports status timed out after 15s. Please tap Retry."
+                            collectorJob.cancel()
+                            send(null)
+                            close()
                         }
                     }
-                    .catch { e ->
-                        val fe = unwrapOrThrow(e, "live_sports/config")
-                        _liveSportsConfigError.value = (fe ?: e).localizedMessage
-                            ?: "Unable to read Live Sports status from Firestore."
-                        emit(null)
-                    }
+                }
             }
         }
         .combine(_optimisticLiveSportsConfig) { remote, optimistic ->
@@ -129,8 +230,8 @@ class AdminViewModel(
     private val _liveSportsRemoveError = MutableStateFlow<String?>(null)
     val liveSportsRemoveError: StateFlow<String?> = _liveSportsRemoveError.asStateFlow()
 
-    private val _parsedLiveSportsChannels = MutableStateFlow<List<com.cinetra.shared.model.LiveSportsChannel>>(emptyList())
-    val parsedLiveSportsChannels: StateFlow<List<com.cinetra.shared.model.LiveSportsChannel>> = _parsedLiveSportsChannels.asStateFlow()
+    private val _parsedLiveSportsChannels = MutableStateFlow<List<LiveSportsChannel>>(emptyList())
+    val parsedLiveSportsChannels: StateFlow<List<LiveSportsChannel>> = _parsedLiveSportsChannels.asStateFlow()
 
     private val _liveSportsSkippedCount = MutableStateFlow(0)
     val liveSportsSkippedCount: StateFlow<Int> = _liveSportsSkippedCount.asStateFlow()
@@ -151,8 +252,8 @@ class AdminViewModel(
             _liveSportsPublishState.value = LiveSportsPublishState.Idle
             _liveSportsRemoveError.value = null
             try {
-                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.cinetra.shared.util.M3uParser.parseWithStats(content)
+                val result = withContext(Dispatchers.Default) {
+                    M3uParser.parseWithStats(content)
                 }
                 _parsedLiveSportsChannels.value = result.channels
                 _liveSportsSkippedCount.value = result.skippedEntries
@@ -184,25 +285,27 @@ class AdminViewModel(
             _liveSportsPublishState.value = LiveSportsPublishState.Idle
             _liveSportsRemoveError.value = null
             try {
-                val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val conn = (java.net.URL(trimmed).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 15_000
-                        readTimeout = 20_000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "CinetraAdmin/1.8.7")
-                    }
-                    try {
-                        val code = conn.responseCode
-                        if (code !in 200..299) {
-                            throw IllegalStateException("Server returned HTTP $code")
+                val content = withTimeout(CinetraAdminRepository.DEFAULT_OP_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) {
+                        val conn = (java.net.URL(trimmed).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 10_000
+                            readTimeout = 12_000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "CinetraAdmin/1.8.7")
                         }
-                        conn.inputStream.bufferedReader().use { it.readText() }
-                    } finally {
-                        conn.disconnect()
+                        try {
+                            val code = conn.responseCode
+                            if (code !in 200..299) {
+                                throw IllegalStateException("Server returned HTTP $code")
+                            }
+                            conn.inputStream.bufferedReader().use { it.readText() }
+                        } finally {
+                            conn.disconnect()
+                        }
                     }
                 }
-                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.cinetra.shared.util.M3uParser.parseWithStats(content)
+                val result = withContext(Dispatchers.Default) {
+                    M3uParser.parseWithStats(content)
                 }
                 _parsedLiveSportsChannels.value = result.channels
                 _liveSportsSkippedCount.value = result.skippedEntries
@@ -210,6 +313,10 @@ class AdminViewModel(
                 if (result.channels.isEmpty()) {
                     _liveSportsParseError.value = "Playlist fetched, but no valid channels were found."
                 }
+            } catch (te: TimeoutCancellationException) {
+                _parsedLiveSportsChannels.value = emptyList()
+                _liveSportsSkippedCount.value = 0
+                _liveSportsParseError.value = "[TIMEOUT] Playlist URL fetch timed out after 15s. Please tap Retry."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -236,7 +343,7 @@ class AdminViewModel(
     }
 
     fun publishLiveSports(
-        channels: List<com.cinetra.shared.model.LiveSportsChannel>,
+        channels: List<LiveSportsChannel>,
         sourceType: String,
     ) {
         if (_liveSportsPublishState.value is LiveSportsPublishState.Publishing || _isRemovingLiveSports.value) {
@@ -252,7 +359,7 @@ class AdminViewModel(
             _liveSportsPublishState.value = LiveSportsPublishState.Error("No valid channels to publish.", canRetry = false)
             return
         }
-        val expectedChunks = com.cinetra.shared.util.M3uParser.chunkChannels(channels).size
+        val expectedChunks = M3uParser.chunkChannels(channels).size
         viewModelScope.launch {
             val finalState = LiveSportsPublishLogic.runPublishFlow(
                 totalChunks = expectedChunks,
@@ -323,91 +430,60 @@ class AdminViewModel(
         }
     }
 
-    private val _isRefreshingFanCardUsers = MutableStateFlow(false)
-    val isRefreshingFanCardUsers: StateFlow<Boolean> = _isRefreshingFanCardUsers.asStateFlow()
+    // ==========================================
+    // SETTINGS (BOUNDED + UNSWALLOWED ERRORS)
+    // ==========================================
 
-    private val _fanCardUsersRefreshError = MutableStateFlow<String?>(null)
-    val fanCardUsersRefreshError: StateFlow<String?> = _fanCardUsersRefreshError.asStateFlow()
+    val appSettingsState: StateFlow<UiState<AppSettings>> =
+        repository.observeAppSettings().toSingleBoundedState("app_settings/global")
 
-    private val _manualFanCardUsers = MutableStateFlow<List<AdminFanCardUserItem>?>(null)
+    val providerSettingsState: StateFlow<UiState<ProviderSettings>> =
+        repository.observeProviderSettings().toSingleBoundedState("app_settings/providers")
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val fanCardUsers: StateFlow<UiState<List<AdminFanCardUserItem>>> = verificationState
-        .flatMapLatest { state ->
-            if (state !is AdminVerificationState.Authorized) {
-                flowOf<UiState<List<AdminFanCardUserItem>>>(
-                    UiState.Error("Access denied: administrator privileges required.")
-                )
-            } else {
-                repository.observeFanCardUsers()
-                    .onEach { _manualFanCardUsers.value = null }
-                    .map<List<AdminFanCardUserItem>, UiState<List<AdminFanCardUserItem>>> { UiState.Success(it) }
-                    .catch { e ->
-                        val fe = unwrapOrThrow(e, "profiles")
-                        emit(UiState.Error((fe ?: e).message ?: "Failed to load Fan Card users"))
-                    }
-            }
-        }
-        .combine(_manualFanCardUsers) { streamState, manualList ->
-            if (manualList != null && verificationState.value is AdminVerificationState.Authorized) {
-                UiState.Success(manualList)
-            } else {
-                streamState
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
-
-    fun refreshFanCardUsers() {
-        if (verificationState.value !is AdminVerificationState.Authorized) {
-            _fanCardUsersRefreshError.value = "Access denied: administrator sign-in required."
-            return
-        }
-        if (_isRefreshingFanCardUsers.value) return
-        viewModelScope.launch {
-            _isRefreshingFanCardUsers.value = true
-            _fanCardUsersRefreshError.value = null
-            try {
-                repository.fetchFanCardUsersOnce()
-                    .onSuccess { list ->
-                        _manualFanCardUsers.value = list
-                    }
-                    .onFailure { err ->
-                        _fanCardUsersRefreshError.value = err.localizedMessage ?: "Failed to refresh Fan Card users."
-                    }
-            } finally {
-                _isRefreshingFanCardUsers.value = false
-            }
-        }
-    }
-
-    val appSettings: StateFlow<AppSettings> = repository.observeAppSettings()
-        .catch { e ->
-            unwrapOrThrow(e, "app_settings")
-            emit(AppSettings())
-        }
+    val appSettings: StateFlow<AppSettings> = appSettingsState
+        .map { (it as? UiState.Success)?.data ?: AppSettings() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppSettings())
 
-    val providerSettings: StateFlow<ProviderSettings> = repository.observeProviderSettings()
-        .catch { e ->
-            unwrapOrThrow(e, "app_settings/providers")
-            emit(ProviderSettings())
-        }
+    val providerSettings: StateFlow<ProviderSettings> = providerSettingsState
+        .map { (it as? UiState.Success)?.data ?: ProviderSettings() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), ProviderSettings())
+
+    // ==========================================
+    // INITIALIZATION & ADMIN ACCESS
+    // ==========================================
 
     init {
         verifyAccess()
     }
 
-    fun verifyAccess() {
+    fun verifyAccess(forceTokenRefresh: Boolean = false) {
         viewModelScope.launch {
             _verificationState.value = AdminVerificationState.Checking
-            val res = repository.verifyBackendAdminAccess()
+            val res = repository.verifyBackendAdminAccess(forceTokenRefresh = forceTokenRefresh)
             _verificationState.value = res.fold(
-                onSuccess = { AdminVerificationState.Authorized(it) },
-                onFailure = { AdminVerificationState.Unauthorized(it.localizedMessage ?: "Permission denied") },
+                onSuccess = { record ->
+                    AdminVerificationState.Authorized(record).also {
+                        loadFanCardUsers(forceTokenRefresh = false)
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Permission denied"
+                    AdminVerificationState.Unauthorized(msg).also {
+                        _fanUsersState.value = FanUsersUiState.Error(msg, canRetry = true)
+                    }
+                },
             )
         }
     }
+
+    fun retryAllSync() {
+        _syncEpoch.value += 1
+        verifyAccess(forceTokenRefresh = true)
+    }
+
+    // ==========================================
+    // TMDB ACTIONS
+    // ==========================================
 
     fun onMovieSearchQueryChange(query: String) = movieSearchController.onQueryChange(query)
     fun retryMovieSearch() = movieSearchController.retry()
@@ -421,7 +497,17 @@ class AdminViewModel(
         viewModelScope.launch {
             movieSearchController.setImporting(tmdbId)
             try {
-                val res = tmdbRepository.fetchMovieDetails(tmdbId)
+                val res = try {
+                    kotlinx.coroutines.withTimeout(15_000L) {
+                        tmdbRepository.fetchMovieDetails(tmdbId)
+                    }
+                } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
+                    Result.failure(IllegalStateException("TMDB movie fetch timed out after 15s.", t))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
                 res.fold(
                     onSuccess = { detail ->
                         val movie = Movie(
@@ -454,7 +540,17 @@ class AdminViewModel(
         viewModelScope.launch {
             tvSearchController.setImporting(tmdbId)
             try {
-                val res = tmdbRepository.fetchTvDetails(tmdbId)
+                val res = try {
+                    kotlinx.coroutines.withTimeout(15_000L) {
+                        tmdbRepository.fetchTvDetails(tmdbId)
+                    }
+                } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
+                    Result.failure(IllegalStateException("TMDB TV fetch timed out after 15s.", t))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
                 res.fold(
                     onSuccess = { detail ->
                         val series = TvSeries(
@@ -486,7 +582,12 @@ class AdminViewModel(
                                     )
                                 ).getOrNull()
                                 if (seasonId != null) {
-                                    tmdbRepository.fetchSeasonDetails(tmdbId, sSummary.seasonNumber).getOrNull()?.episodes?.forEach { ep ->
+                                    val seasonDetailsRes = runCatching {
+                                        kotlinx.coroutines.withTimeout(15_000L) {
+                                            tmdbRepository.fetchSeasonDetails(tmdbId, sSummary.seasonNumber)
+                                        }
+                                    }.getOrNull()?.getOrNull()
+                                    seasonDetailsRes?.episodes?.forEach { ep ->
                                         repository.saveEpisode(
                                             Episode(
                                                 seriesId = seriesId,
@@ -518,6 +619,10 @@ class AdminViewModel(
             }
         }
     }
+
+    // ==========================================
+    // CONTENT MUTATIONS
+    // ==========================================
 
     fun saveMovie(movie: Movie) = launchAction("Movie saved") { repository.saveMovie(movie) }
     fun toggleMoviePublished(movie: Movie) = launchAction("Updated movie visibility") { repository.toggleMoviePublished(movie) }
@@ -576,17 +681,51 @@ class AdminViewModel(
     private fun launchAction(successMsg: String, block: suspend () -> Result<*>) {
         viewModelScope.launch {
             val res = block()
-            _toastMessage.value = if (res.isSuccess) successMsg else (res.exceptionOrNull()?.localizedMessage ?: "Operation failed")
+            _toastMessage.value = if (res.isSuccess) {
+                successMsg
+            } else {
+                val err = res.exceptionOrNull()
+                if (err != null) repository.describeError(err, "Operation failed") else "Operation failed"
+            }
         }
     }
 
     private fun <T> Flow<List<T>>.toState(label: String): StateFlow<UiState<List<T>>> =
-        this.map<List<T>, UiState<List<T>>> { UiState.Success(it) }
-            .catch { e ->
-                val fe = unwrapOrThrow(e, label)
-                emit(UiState.Error((fe ?: e).message ?: "Failed to observe $label"))
+        toSingleBoundedState(label)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> Flow<T>.toSingleBoundedState(label: String): StateFlow<UiState<T>> {
+        val sourceFlow = this
+        return _syncEpoch
+            .flatMapLatest {
+                channelFlow<UiState<T>> {
+                    send(UiState.Loading)
+                    var received = false
+                    val collectorJob = launch {
+                        sourceFlow
+                            .catch { e ->
+                                val fe = unwrapOrThrow(e, label)
+                                send(UiState.Error(repository.describeError(fe ?: e, "Failed to load $label")))
+                            }
+                            .collect { item ->
+                                received = true
+                                send(UiState.Success(item))
+                            }
+                    }
+                    launch {
+                        delay(CinetraAdminRepository.DEFAULT_OP_TIMEOUT_MS)
+                        if (!received) {
+                            val msg = "[TIMEOUT] Loading $label timed out after 15s. Please tap Retry."
+                            Log.e(TAG, msg)
+                            collectorJob.cancel()
+                            send(UiState.Error(msg))
+                            close()
+                        }
+                    }
+                }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    }
 
     private fun unwrapOrThrow(error: Throwable, label: String): FirebaseFirestoreException? {
         val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()

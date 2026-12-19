@@ -151,7 +151,11 @@ class AdminTmdbSearchController(
         if (generation != requestGeneration) return
         _state.update { it.copy(isLoading = true, error = null) }
         val result = try {
-            searchCall(trimmedQuery)
+            kotlinx.coroutines.withTimeout(15_000L) {
+                searchCall(trimmedQuery)
+            }
+        } catch (te: kotlinx.coroutines.TimeoutCancellationException) {
+            Result.failure(IllegalStateException("TMDB search timed out after 15s. Please tap Retry.", te))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {

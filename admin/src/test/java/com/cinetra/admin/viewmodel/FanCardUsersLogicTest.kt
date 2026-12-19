@@ -4,6 +4,7 @@ import com.google.firebase.Timestamp
 import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -212,5 +213,123 @@ class FanCardUsersLogicTest {
             sortOrder = FanCardUserSortOrder.RECENTLY_ACTIVE,
         )
         assertEquals(listOf("CT-NEW999"), searched.map { it.ctId })
+    }
+
+    // ==========================================
+    // FAN USERS LOAD STATE MACHINE TESTS
+    // ==========================================
+
+    @Test
+    fun `resolveLoadResult on success returns FanUsersUiState Success with users and timestamp`() {
+        val u1 = AdminFanCardUserItem(
+            docId = "CT-111111",
+            displayName = "User One",
+            ctId = "CT-111111",
+            createdAtMs = 1000L,
+            lastActiveAtMs = 2000L,
+            deviceCount = 1,
+            watchlistCount = 0,
+            historyCount = 0,
+            followedCount = 0,
+            googleLinked = false,
+            devices = emptyList(),
+        )
+        val state = FanCardUsersLogic.resolveLoadResult(
+            result = Result.success(listOf(u1)),
+            loadedAtMs = 123456789L,
+        )
+
+        assertTrue(state is FanUsersUiState.Success)
+        val success = state as FanUsersUiState.Success
+        assertEquals(1, success.users.size)
+        assertEquals("CT-111111", success.users.first().ctId)
+        assertEquals(123456789L, success.loadedAtMs)
+    }
+
+    @Test
+    fun `resolveLoadResult on empty success returns FanUsersUiState Success with empty list not Loading`() {
+        val state = FanCardUsersLogic.resolveLoadResult(
+            result = Result.success(emptyList()),
+            loadedAtMs = 999999L,
+        )
+
+        assertFalse(state == FanUsersUiState.Loading)
+        assertTrue(state is FanUsersUiState.Success)
+        val success = state as FanUsersUiState.Success
+        assertTrue(success.users.isEmpty())
+    }
+
+    @Test
+    fun `resolveLoadResult on timeout failure returns Error with canRetry true and TIMEOUT code`() {
+        val state = FanCardUsersLogic.resolveLoadResult(
+            result = Result.failure(IllegalStateException("[TIMEOUT] Loading Fan Card users timed out after 15 seconds.")),
+        )
+
+        assertFalse(state == FanUsersUiState.Loading)
+        assertTrue(state is FanUsersUiState.Error)
+        val error = state as FanUsersUiState.Error
+        assertTrue(error.canRetry)
+        assertEquals("TIMEOUT", error.errorCode)
+        assertTrue(error.message.contains("timed out", ignoreCase = true))
+    }
+
+    @Test
+    fun `resolveLoadResult on permission denied returns Error with canRetry true and PERMISSION_DENIED code`() {
+        val state = FanCardUsersLogic.resolveLoadResult(
+            result = Result.failure(IllegalStateException("[PERMISSION_DENIED] Missing or insufficient permissions (db=named-db, user=test@example.com)")),
+        )
+
+        assertFalse(state == FanUsersUiState.Loading)
+        assertTrue(state is FanUsersUiState.Error)
+        val error = state as FanUsersUiState.Error
+        assertTrue(error.canRetry)
+        assertEquals("PERMISSION_DENIED", error.errorCode)
+        assertTrue(error.message.contains("PERMISSION_DENIED"))
+    }
+
+    @Test
+    fun `admin access gate check validates bootstrap email and rejects signed-out or non-admin users`() {
+        val signedOut = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = false,
+            email = null,
+            emailVerified = false,
+            hasAdminRecord = false,
+        )
+        assertNotNull(signedOut)
+        assertTrue(signedOut!!.contains("sign in", ignoreCase = true))
+
+        val nonAdmin = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = true,
+            email = "unauthorized_user@example.com",
+            emailVerified = true,
+            hasAdminRecord = false,
+        )
+        assertNotNull(nonAdmin)
+        assertTrue(nonAdmin!!.contains("not an authorized admin", ignoreCase = true))
+
+        val verifiedBootstrap = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = true,
+            email = "admincinetra@gmail.com",
+            emailVerified = true,
+            hasAdminRecord = false,
+        )
+        assertNull(verifiedBootstrap)
+
+        val unverifiedBootstrap = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = true,
+            email = "admincinetra@gmail.com",
+            emailVerified = false,
+            hasAdminRecord = false,
+        )
+        assertNotNull(unverifiedBootstrap)
+        assertTrue(unverifiedBootstrap!!.contains("not verified", ignoreCase = true))
+
+        val activeAdminDoc = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = true,
+            email = "custom_admin@example.com",
+            emailVerified = false,
+            hasAdminRecord = true,
+        )
+        assertNull(activeAdminDoc)
     }
 }

@@ -193,6 +193,18 @@ fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
                             fontSize = 13.sp,
                             modifier = Modifier.testTag("live_sports_config_error"),
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.retryAllSync() },
+                            border = BorderStroke(1.dp, CinetraColors.GoldStar),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("live_sports_config_retry_button"),
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Retry status load", tint = CinetraColors.GoldStar)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry Status", color = CinetraColors.GoldStar)
+                        }
                     } else {
                         Text(
                             text = "Not published — main app displays empty state.",
@@ -492,16 +504,33 @@ fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
         } else if (!parseError.isNullOrBlank()) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("live_sports_parse_error_card"),
                     colors = CardDefaults.cardColors(containerColor = CinetraColors.Charcoal),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text(
-                        text = parseError.orEmpty(),
-                        color = CinetraColors.RoseError,
-                        fontWeight = FontWeight.Medium,
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = parseError.orEmpty(),
+                            color = CinetraColors.RoseError,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (urlInput.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { viewModel.fetchM3uFromUrl(urlInput.trim()) },
+                                border = BorderStroke(1.dp, CinetraColors.GoldStar),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("live_sports_parse_retry_button"),
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "Retry fetch", tint = CinetraColors.GoldStar)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry Fetch", color = CinetraColors.GoldStar)
+                            }
+                        }
+                    }
                 }
             }
         } else if (parsedChannels.isEmpty()) {

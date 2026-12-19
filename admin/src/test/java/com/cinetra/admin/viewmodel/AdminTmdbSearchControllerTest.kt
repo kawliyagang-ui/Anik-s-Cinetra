@@ -245,4 +245,27 @@ class AdminTmdbSearchControllerTest {
         assertFalse(AdminTmdbSearchLogic.isTvAlreadyAdded(tvDto(1400L, "Dark", "2024-01-01"), existing))
         assertFalse(AdminTmdbSearchLogic.isTvAlreadyAdded(tvDto(1399L, "Game of Thrones", "2011-04-17"), existing))
     }
+
+    @Test
+    fun `hanging search times out at 15s and sets error while stopping loading`() = runTest {
+        val controller = AdminTmdbSearchController(
+            scope = backgroundScope,
+            searchCall = {
+                kotlinx.coroutines.awaitCancellation()
+            },
+            debounceMs = 400L,
+        )
+
+        controller.onQueryChange("inception")
+        advanceTimeBy(400L)
+        runCurrent()
+        assertTrue(controller.state.value.isLoading)
+
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertFalse(controller.state.value.isLoading)
+        assertTrue(controller.state.value.hasSearched)
+        assertTrue(controller.state.value.error.orEmpty().contains("timed out", ignoreCase = true))
+    }
 }
