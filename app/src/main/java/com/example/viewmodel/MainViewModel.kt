@@ -663,6 +663,51 @@ class MainViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    private val _seenUpdateKeys = MutableStateFlow<Set<String>>(emptySet())
+    val seenUpdateKeys: StateFlow<Set<String>> = _seenUpdateKeys.asStateFlow()
+    private var updatesPrefs: android.content.SharedPreferences? = null
+
+    fun attachUpdatesSeenPrefs(context: android.content.Context) {
+        if (updatesPrefs != null) return
+        val prefs = runCatching {
+            context.applicationContext.getSharedPreferences("cinetra_updates_seen", android.content.Context.MODE_PRIVATE)
+        }.getOrNull() ?: return
+        updatesPrefs = prefs
+        val saved = runCatching { prefs.getStringSet("seen_keys", emptySet())?.toSet().orEmpty() }.getOrDefault(emptySet())
+        _seenUpdateKeys.value = saved
+    }
+
+    val unifiedUpdates: StateFlow<List<com.example.data.UnifiedUpdateItem>> = combine(
+        newIn24Hours,
+        notificationsState,
+    ) { recent, notifState ->
+        val announcements = (notifState as? UiState.Success)?.data.orEmpty()
+        com.example.data.UpdatesFeedUnifier.buildUnifiedUpdates(
+            recentEntries = recent,
+            announcements = announcements,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val unseenUpdatesCount: StateFlow<Int> = combine(
+        unifiedUpdates,
+        _seenUpdateKeys,
+    ) { items, seen ->
+        com.example.data.UpdatesFeedUnifier.computeUnseenCount(items, seen)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    fun markAllUpdatesSeen() {
+        val currentItems = unifiedUpdates.value
+        if (currentItems.isEmpty()) return
+        val merged = (_seenUpdateKeys.value + currentItems.map { it.uniqueKey })
+            .toList()
+            .takeLast(500)
+            .toSet()
+        _seenUpdateKeys.value = merged
+        runCatching {
+            updatesPrefs?.edit()?.putStringSet("seen_keys", merged)?.apply()
+        }
+    }
+
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 

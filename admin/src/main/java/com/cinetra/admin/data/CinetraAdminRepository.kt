@@ -1,5 +1,6 @@
 package com.cinetra.admin.data
 
+import android.util.Log
 import com.cinetra.admin.viewmodel.AdminFanCardUserItem
 import com.cinetra.admin.viewmodel.FanCardUsersLogic
 import com.cinetra.shared.model.AdminRecord
@@ -25,22 +26,43 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-class CinetraAdminRepository(private val db: FirebaseFirestore) {
+class CinetraAdminRepository(
+    private val db: FirebaseFirestore,
+    val databaseId: String = "",
+) {
+
+    private companion object {
+        const val TAG = "CinetraAdminRepo"
+        const val BOOTSTRAP_ADMIN_EMAIL = "admincinetra@gmail.com"
+    }
 
     private val auth = Firebase.auth
 
     private fun requireAdminUid(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("Administrator must be signed in.")
+            ?: throw IllegalStateException("Administrator must be signed in ($BOOTSTRAP_ADMIN_EMAIL).")
+    }
+
+    private fun describeError(e: Throwable, fallback: String): String {
+        val fe = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+        val email = auth.currentUser?.email ?: "signed-out"
+        val dbLabel = databaseId.ifBlank { "named-db" }
+        return if (fe != null) {
+            "[${fe.code.name}] ${fe.message ?: fallback} (db=$dbLabel, user=$email)"
+        } else {
+            "${e.localizedMessage ?: fallback} (db=$dbLabel, user=$email)"
+        }
     }
 
     /**
@@ -48,11 +70,24 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
      * Bootstraps the /admins/{uid} record ONLY if Firestore rules permit it (verified bootstrap admin email).
      */
     suspend fun verifyBackendAdminAccess(): Result<AdminRecord> {
-        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val user = auth.currentUser ?: return Result.failure(
+            IllegalStateException("Not signed in. Please sign in with $BOOTSTRAP_ADMIN_EMAIL.")
+        )
         val path = "admins/${user.uid}"
         return try {
+            runCatching { user.getIdToken(false).await() }
+            Log.d(TAG, "Verifying admin access for ${user.email} (verified=${user.isEmailVerified}) on db=$databaseId")
             val docRef = db.collection("admins").document(user.uid)
-            val snap = docRef.get().await()
+            val snap = try {
+                docRef.get(Source.SERVER).await()
+            } catch (fe: FirebaseFirestoreException) {
+                if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    runCatching { user.getIdToken(true).await() }
+                    docRef.get(Source.SERVER).await()
+                } else {
+                    docRef.get().await()
+                }
+            }
             if (snap.exists()) {
                 val record = snap.toObject(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: return Result.failure(IllegalStateException("Invalid admin record"))
@@ -79,8 +114,10 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val detail = describeError(e, "Admin verification failed")
+            Log.e(TAG, "verifyBackendAdminAccess failed: $detail", e)
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(e)
+            Result.failure(IllegalStateException(detail, e))
         }
     }
 
@@ -112,39 +149,70 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
     fun observeNotifications(): Flow<List<AppNotification>> = observeAll("notifications", AppNotification::class.java)
 
     fun observeFanCardUsers(): Flow<List<AdminFanCardUserItem>> = flow {
-        val uid = requireAdminUid()
+        val user = auth.currentUser
+            ?: throw IllegalStateException("Please sign in with $BOOTSTRAP_ADMIN_EMAIL to view Fan Card users.")
+        val uid = user.uid
+        runCatching { user.getIdToken(false).await() }
+        Log.d(TAG, "Observing profiles on db=$databaseId as ${user.email} (verified=${user.isEmailVerified})")
         emitAll(
             db.collection("profiles")
                 .snapshots()
+                .filterNot { it.metadata.isFromCache && it.isEmpty }
                 .map { snapshot ->
-                    snapshot.documents.map { doc ->
+                    Log.d(TAG, "profiles snapshot count=${snapshot.documents.size} fromCache=${snapshot.metadata.isFromCache} db=$databaseId")
+                    snapshot.documents.mapNotNull { doc ->
                         val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
-                        FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                        runCatching {
+                            FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                        }.onFailure { err ->
+                            Log.w(TAG, "Skipped malformed profile doc=${doc.id}", err)
+                        }.getOrNull()
                     }
                 }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
+                    val detail = describeError(fe ?: error, "Failed to read profiles")
+                    Log.e(TAG, "observeFanCardUsers error: $detail", fe ?: error)
                     if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, "profiles")
-                    throw error
+                    throw IllegalStateException(detail, fe ?: error)
                 }
         )
     }
 
     suspend fun fetchFanCardUsersOnce(): Result<List<AdminFanCardUserItem>> {
         return try {
-            requireAdminUid()
-            val snap = db.collection("profiles").get().await()
-            val list = snap.documents.map { doc ->
+            val user = auth.currentUser
+                ?: return Result.failure(IllegalStateException("Please sign in with $BOOTSTRAP_ADMIN_EMAIL to view Fan Card users."))
+            runCatching { user.getIdToken(false).await() }
+            val snap = try {
+                db.collection("profiles").get(Source.SERVER).await()
+            } catch (fe: FirebaseFirestoreException) {
+                if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    runCatching { user.getIdToken(true).await() }
+                    db.collection("profiles").get(Source.SERVER).await()
+                } else {
+                    Log.w(TAG, "profiles SERVER fetch failed (${fe.code}), trying default source")
+                    db.collection("profiles").get(Source.DEFAULT).await()
+                }
+            }
+            Log.d(TAG, "fetchFanCardUsersOnce count=${snap.documents.size} fromCache=${snap.metadata.isFromCache} db=$databaseId")
+            val list = snap.documents.mapNotNull { doc ->
                 val raw = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: emptyMap()
-                FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                runCatching {
+                    FanCardUsersLogic.mapRawDocument(doc.id, raw)
+                }.onFailure { err ->
+                    Log.w(TAG, "Skipped malformed profile doc=${doc.id}", err)
+                }.getOrNull()
             }
             Result.success(list)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val detail = describeError(e, "Failed to load Fan Card users")
+            Log.e(TAG, "fetchFanCardUsersOnce error: $detail", e)
             handleFirestoreError(e, OperationType.LIST, "profiles")
-            Result.failure(e)
+            Result.failure(IllegalStateException(detail, e))
         }
     }
 
@@ -516,6 +584,83 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
         db.collection("app_settings").document("providers").set(payload).await()
     }
 
+    suspend fun publishLiveSportsPlaylist(
+        channels: List<com.cinetra.shared.model.LiveSportsChannel>,
+        sourceType: String,
+    ): Result<Unit> {
+        return runSimple("live_sports/config", OperationType.WRITE) {
+            val user = auth.currentUser
+                ?: throw IllegalStateException("Please sign in as administrator ($BOOTSTRAP_ADMIN_EMAIL) to publish Live Sports.")
+            require(channels.isNotEmpty()) { "Playlist has no valid channels to publish." }
+            runCatching { user.getIdToken(false).await() }
+
+            val plan = com.cinetra.shared.util.M3uParser.buildPublishPlan(
+                channels = channels,
+                sourceType = sourceType,
+            )
+            val configRef = db.collection("live_sports").document("config")
+            val chunksRef = configRef.collection("chunks")
+
+            // Write new chunks first so readers never see a half-empty playlist during updates
+            val newChunkIds = plan.chunks.map { it.first }.toSet()
+            plan.chunks.chunked(200).forEach { slice ->
+                val batch = db.batch()
+                slice.forEach { (docId, payload) ->
+                    batch.set(chunksRef.document(docId), payload)
+                }
+                batch.commit().await()
+            }
+
+            // Update config metadata (intentionally omits source URL to avoid storing credentials)
+            val configPayload = plan.configFields.toMutableMap().apply {
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            configRef.set(configPayload).await()
+
+            // Remove any leftover stale chunk docs from a larger previous playlist
+            val existingChunks = chunksRef.get().await()
+            val staleDocs = existingChunks.documents.filter { it.id !in newChunkIds }
+            staleDocs.chunked(400).forEach { slice ->
+                val cleanupBatch = db.batch()
+                slice.forEach { cleanupBatch.delete(it.reference) }
+                cleanupBatch.commit().await()
+            }
+        }
+    }
+
+    suspend fun removeLiveSportsPlaylist(): Result<Unit> {
+        return runSimple("live_sports/config", OperationType.DELETE) {
+            val configRef = db.collection("live_sports").document("config")
+            val oldChunks = configRef.collection("chunks").get().await()
+            oldChunks.documents.chunked(400).forEach { slice ->
+                val batch = db.batch()
+                for (doc in slice) {
+                    batch.delete(doc.reference)
+                }
+                batch.commit().await()
+            }
+            configRef.delete().await()
+        }
+    }
+
+    fun observeLiveSportsConfig(): Flow<com.cinetra.shared.model.LiveSportsConfig?> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection("live_sports").document("config")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(com.cinetra.shared.model.LiveSportsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "live_sports/config")
+                    throw error
+                }
+        )
+    }
+
     private fun safeOptionalHttps(url: String): String {
         val trimmed = url.trim()
         return if (trimmed.startsWith("https://")) trimmed.take(500) else ""
@@ -553,3 +698,4 @@ class CinetraAdminRepository(private val db: FirebaseFirestore) {
         }
     }
 }
+

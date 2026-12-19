@@ -149,9 +149,19 @@ fun AdminDashboardScreen(
             }
         }
         item {
+            val fanCardLabel = when (val st = fanCardUsersState) {
+                is UiState.Error -> "Fan Card Users — Error: ${st.message}"
+                UiState.Loading -> "Fan Card Users (Loading...)"
+                is UiState.Success -> "Fan Card Users (Tap to inspect)"
+            }
+            val fanCardValue = when (fanCardUsersState) {
+                is UiState.Error -> "ERR"
+                UiState.Loading -> "…"
+                is UiState.Success -> fanCardUsersCount?.toString() ?: "0"
+            }
             StatCard(
-                label = "Fan Card Users (Tap to inspect)",
-                value = fanCardUsersCount?.toString() ?: "—",
+                label = fanCardLabel,
+                value = fanCardValue,
                 icon = Icons.Default.People,
                 modifier = Modifier.fillMaxWidth().testTag("admin_dashboard_fan_users_card"),
                 onClick = onOpenFanCardUsers,

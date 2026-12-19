@@ -684,5 +684,16 @@ service cloud.firestore {
       allow update: if isValidId(profileId) && isValidFanProfileUpdate(incoming(), existing());
       allow delete: if isAdmin();
     }
+
+    // Live Sports playlists (public read, admin write)
+    match /live_sports/{docId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get, list: if true;
+        allow create, update, delete: if isAdmin();
+      }
+    }
   }
 }

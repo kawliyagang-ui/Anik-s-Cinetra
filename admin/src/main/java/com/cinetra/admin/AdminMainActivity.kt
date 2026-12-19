@@ -16,11 +16,13 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -52,6 +54,7 @@ import com.cinetra.admin.data.CinetraAdminRepository
 import com.cinetra.admin.ui.AdminConsoleHubScreen
 import com.cinetra.admin.ui.AdminDashboardScreen
 import com.cinetra.admin.ui.AdminLinksScreen
+import com.cinetra.admin.ui.AdminLiveSportsScreen
 import com.cinetra.admin.ui.AdminMoviesScreen
 import com.cinetra.admin.ui.AdminTvSeriesScreen
 import com.cinetra.admin.viewmodel.AdminVerificationState
@@ -76,6 +79,7 @@ private enum class AdminTab(
     DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "admin_nav_dashboard"),
     MOVIES("Movies", Icons.Filled.Movie, Icons.Outlined.Movie, "admin_nav_movies"),
     TV("TV", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "admin_nav_tv"),
+    SPORTS("Sports", Icons.Filled.PlayArrow, Icons.Outlined.PlayArrow, "admin_nav_sports"),
     LINKS("Links", Icons.Filled.Link, Icons.Outlined.Link, "admin_nav_links"),
     CONSOLE("Console", Icons.Filled.Tune, Icons.Outlined.Tune, "admin_nav_console"),
 }
@@ -123,9 +127,11 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val databaseId = app.getString(R.string.firestore_database_id).trim()
+                require(databaseId.isNotEmpty()) { "Missing firestore_database_id configuration." }
+                val db = FirebaseFirestore.getInstance(databaseId)
                 AdminViewModel(
-                    repository = CinetraAdminRepository(db),
+                    repository = CinetraAdminRepository(db, databaseId = databaseId),
                     tmdbRepository = TmdbRepository(BuildConfig.TMDB_API_KEY),
                     currentUserId = currentUserId,
                 )
@@ -204,6 +210,7 @@ private fun AdminVerifiedShell(currentUserId: String, email: String) {
                         )
                         AdminTab.MOVIES -> AdminMoviesScreen(viewModel)
                         AdminTab.TV -> AdminTvSeriesScreen(viewModel)
+                        AdminTab.SPORTS -> AdminLiveSportsScreen(viewModel)
                         AdminTab.LINKS -> AdminLinksScreen(viewModel)
                         AdminTab.CONSOLE -> AdminConsoleHubScreen(
                             viewModel = viewModel,

@@ -1,0 +1,151 @@
+package com.cinetra.shared.util
+
+import com.cinetra.shared.model.LiveSportsChannel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class M3uParserTest {
+
+    @Test
+    fun parseEmptyOrBlankPlaylistReturnsEmptyWithZeroSkipped() {
+        val empty = M3uParser.parseWithStats("")
+        val blank = M3uParser.parseWithStats("   \n\t\n#EXTM3U\n  ")
+        assertTrue(empty.channels.isEmpty())
+        assertEquals(0, empty.skippedEntries)
+        assertTrue(blank.channels.isEmpty())
+        assertEquals(0, blank.skippedEntries)
+    }
+
+    @Test
+    fun parseValidPlaylistHandlesOptionsQuotesAndBom() {
+        val playlist = "\uFEFF#EXTM3U\n" +
+            "#EXTINF:-1 tvg-logo=\"https://example.invalid/logo1.png\" group-title=\"Cricket, Live\",Sample Channel One\n" +
+            "#EXTVLCOPT:http-user-agent=CinetraTest\n" +
+            "#KODIPROP:inputstream.adaptive.license_type=test\n" +
+            "https://example.invalid/streams/one.m3u8\n" +
+            "#EXTINF:-1 tvg-logo='https://example.invalid/logo2.png' tvg-name='Fallback Name'\n" +
+            "#EXTGRP:Football\n" +
+            "https://example.invalid/streams/two.m3u8\n"
+
+        val result = M3uParser.parseWithStats(playlist)
+        assertEquals(0, result.skippedEntries)
+        assertEquals(2, result.channels.size)
+
+        val ch1 = result.channels[0]
+        assertEquals("Sample Channel One", ch1.name)
+        assertEquals("https://example.invalid/logo1.png", ch1.logoUrl)
+        assertEquals("Cricket, Live", ch1.groupTitle)
+        assertEquals("https://example.invalid/streams/one.m3u8", ch1.streamUrl)
+
+        val ch2 = result.channels[1]
+        assertEquals("Fallback Name", ch2.name)
+        assertEquals("https://example.invalid/logo2.png", ch2.logoUrl)
+        assertEquals("Football", ch2.groupTitle)
+        assertEquals("https://example.invalid/streams/two.m3u8", ch2.streamUrl)
+    }
+
+    @Test
+    fun parseSkipsMalformedAndOrphanEntriesSafely() {
+        val playlist = """
+            #EXTM3U
+            https://example.invalid/orphan-no-extinf.m3u8
+            #EXTINF:-1,No Url Before Next
+            #EXTINF:-1,Invalid Url Entry
+            not-a-valid-url
+            #EXTINF:-1,Valid Entry
+            https://example.invalid/valid.m3u8
+            #EXTINF:-1,Trailing Orphan
+        """.trimIndent()
+
+        val result = M3uParser.parseWithStats(playlist)
+        assertEquals(1, result.channels.size)
+        assertEquals("Valid Entry", result.channels[0].name)
+        assertEquals(4, result.skippedEntries)
+    }
+
+    @Test
+    fun parseAssignsUniqueSuffixOnDuplicateEntries() {
+        val playlist = """
+            #EXTM3U
+            #EXTINF:-1,Dup Channel
+            https://example.invalid/dup.m3u8
+            #EXTINF:-1,Dup Channel
+            https://example.invalid/dup.m3u8
+        """.trimIndent()
+
+        val channels = M3uParser.parse(playlist)
+        assertEquals(2, channels.size)
+        assertFalse(channels[0].id == channels[1].id)
+        assertEquals("${channels[0].id}_2", channels[1].id)
+    }
+
+    @Test
+    fun chunkChannelsSplits348ItemsIntoBoundedChunks() {
+        val channels = (1..348).map { i ->
+            LiveSportsChannel(
+                id = "ch_$i",
+                name = "Test Sports $i",
+                logoUrl = "https://example.invalid/logo/$i.png",
+                groupTitle = if (i % 2 == 0) "Cricket" else "Football",
+                streamUrl = "https://example.invalid/live/$i.m3u8",
+            )
+        }
+        val chunks = M3uParser.chunkChannels(channels)
+        assertEquals(4, chunks.size)
+        assertEquals(100, chunks[0].size)
+        assertEquals(100, chunks[1].size)
+        assertEquals(100, chunks[2].size)
+        assertEquals(48, chunks[3].size)
+    }
+
+    @Test
+    fun buildPublishPlanOmitsSourceUrlAndRoundTripsThroughRawChunkMapper() {
+        val channels = listOf(
+            LiveSportsChannel(
+                id = "ch_a",
+                name = "Arena Test",
+                logoUrl = "https://example.invalid/arena.png",
+                groupTitle = "Cricket",
+                streamUrl = "https://example.invalid/arena.m3u8",
+            ),
+            LiveSportsChannel(
+                id = "ch_b",
+                name = "Court Test",
+                logoUrl = "javascript:alert(1)",
+                groupTitle = "Tennis",
+                streamUrl = "https://example.invalid/court.m3u8",
+            ),
+        )
+        val plan = M3uParser.buildPublishPlan(channels = channels, sourceType = "url")
+        assertEquals(2, plan.configFields["channelCount"])
+        assertEquals("url", plan.configFields["sourceType"])
+        assertEquals(1, plan.configFields["chunksCount"])
+        assertFalse(plan.configFields.containsKey("sourceUrl"))
+        assertFalse(plan.configFields.containsKey("url"))
+
+        val (docId, rawChunk) = plan.chunks.single()
+        assertEquals("chunk_0", docId)
+        val decoded = M3uParser.mapChannelsFromRawChunk(rawChunk)
+        assertEquals(2, decoded.size)
+        assertEquals("Arena Test", decoded[0].name)
+        assertEquals("", decoded[1].logoUrl) // javascript: scheme sanitized out
+    }
+
+    @Test
+    fun filterChannelsSupportsSearchGroupAndFavorites() {
+        val list = listOf(
+            LiveSportsChannel("1", "Premier Test HD", "", "Football", "https://example.invalid/1.m3u8"),
+            LiveSportsChannel("2", "T20 Test Live", "", "Cricket", "https://example.invalid/2.m3u8"),
+            LiveSportsChannel("3", "Derby Test SD", "", "Football", "https://example.invalid/3.m3u8"),
+        )
+        assertEquals(2, M3uParser.filterChannels(list, query = "", selectedGroup = "Football").size)
+        assertEquals(1, M3uParser.filterChannels(list, query = "t20", selectedGroup = "All").size)
+        assertEquals(
+            listOf("3"),
+            M3uParser.filterChannels(list, query = "", selectedGroup = "Football", favoritesOnly = true, favoriteIds = setOf("3"))
+                .map { it.id },
+        )
+    }
+}

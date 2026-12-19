@@ -85,6 +85,164 @@ class AdminViewModel(
     val users: StateFlow<UiState<List<UserProfile>>> = repository.observeUsers().toState("users")
     val notifications: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications().toState("notifications")
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val liveSportsConfig: StateFlow<com.cinetra.shared.model.LiveSportsConfig?> = verificationState
+        .flatMapLatest { state ->
+            if (state !is AdminVerificationState.Authorized) {
+                flowOf(null)
+            } else {
+                repository.observeLiveSportsConfig()
+                    .catch { e ->
+                        unwrapOrThrow(e, "live_sports/config")
+                        emit(null)
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    private val _parsedLiveSportsChannels = MutableStateFlow<List<com.cinetra.shared.model.LiveSportsChannel>>(emptyList())
+    val parsedLiveSportsChannels: StateFlow<List<com.cinetra.shared.model.LiveSportsChannel>> = _parsedLiveSportsChannels.asStateFlow()
+
+    private val _liveSportsSkippedCount = MutableStateFlow(0)
+    val liveSportsSkippedCount: StateFlow<Int> = _liveSportsSkippedCount.asStateFlow()
+
+    private val _liveSportsSourceType = MutableStateFlow("file")
+    val liveSportsSourceType: StateFlow<String> = _liveSportsSourceType.asStateFlow()
+
+    private val _isParsingLiveSports = MutableStateFlow(false)
+    val isParsingLiveSports: StateFlow<Boolean> = _isParsingLiveSports.asStateFlow()
+
+    private val _liveSportsParseError = MutableStateFlow<String?>(null)
+    val liveSportsParseError: StateFlow<String?> = _liveSportsParseError.asStateFlow()
+
+    fun parseM3uContent(content: String, sourceType: String) {
+        viewModelScope.launch {
+            _isParsingLiveSports.value = true
+            _liveSportsParseError.value = null
+            try {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.cinetra.shared.util.M3uParser.parseWithStats(content)
+                }
+                _parsedLiveSportsChannels.value = result.channels
+                _liveSportsSkippedCount.value = result.skippedEntries
+                _liveSportsSourceType.value = if (sourceType.equals("url", ignoreCase = true)) "url" else "file"
+                if (result.channels.isEmpty()) {
+                    _liveSportsParseError.value = "No valid channels found in M3U content."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _parsedLiveSportsChannels.value = emptyList()
+                _liveSportsSkippedCount.value = 0
+                _liveSportsParseError.value = "Failed to parse M3U: ${e.localizedMessage ?: "Invalid format"}"
+            } finally {
+                _isParsingLiveSports.value = false
+            }
+        }
+    }
+
+    fun fetchM3uFromUrl(urlString: String) {
+        val trimmed = urlString.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+            _liveSportsParseError.value = "Enter a valid http:// or https:// playlist URL."
+            return
+        }
+        viewModelScope.launch {
+            _isParsingLiveSports.value = true
+            _liveSportsParseError.value = null
+            try {
+                val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val conn = (java.net.URL(trimmed).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 15_000
+                        readTimeout = 20_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "CinetraAdmin/1.8.7")
+                    }
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            throw IllegalStateException("Server returned HTTP $code")
+                        }
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.cinetra.shared.util.M3uParser.parseWithStats(content)
+                }
+                _parsedLiveSportsChannels.value = result.channels
+                _liveSportsSkippedCount.value = result.skippedEntries
+                _liveSportsSourceType.value = "url"
+                if (result.channels.isEmpty()) {
+                    _liveSportsParseError.value = "Playlist fetched, but no valid channels were found."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _parsedLiveSportsChannels.value = emptyList()
+                _liveSportsSkippedCount.value = 0
+                _liveSportsParseError.value = "Failed to fetch playlist: ${e.localizedMessage ?: "Network error"}"
+            } finally {
+                _isParsingLiveSports.value = false
+            }
+        }
+    }
+
+    fun clearLiveSportsPreview() {
+        _parsedLiveSportsChannels.value = emptyList()
+        _liveSportsSkippedCount.value = 0
+        _liveSportsParseError.value = null
+    }
+
+    fun publishLiveSports(
+        channels: List<com.cinetra.shared.model.LiveSportsChannel>,
+        sourceType: String,
+        onComplete: (Boolean, String?) -> Unit,
+    ) {
+        if (verificationState.value !is AdminVerificationState.Authorized) {
+            val msg = "Access denied: administrator sign-in required."
+            _toastMessage.value = msg
+            onComplete(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            if (channels.isEmpty()) {
+                onComplete(false, "No channels to publish.")
+                return@launch
+            }
+            val result = repository.publishLiveSportsPlaylist(channels, sourceType)
+            result.onSuccess {
+                _toastMessage.value = "Published ${channels.size} Live Sports channels!"
+                onComplete(true, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Failed to publish Live Sports."
+                _toastMessage.value = msg
+                onComplete(false, msg)
+            }
+        }
+    }
+
+    fun removeLiveSports(onComplete: (Boolean) -> Unit) {
+        if (verificationState.value !is AdminVerificationState.Authorized) {
+            _toastMessage.value = "Access denied: administrator sign-in required."
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.removeLiveSportsPlaylist()
+            result.onSuccess {
+                _toastMessage.value = "Live Sports playlist unpublished."
+                _parsedLiveSportsChannels.value = emptyList()
+                _liveSportsSkippedCount.value = 0
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to remove playlist."
+                onComplete(false)
+            }
+        }
+    }
+
     private val _isRefreshingFanCardUsers = MutableStateFlow(false)
     val isRefreshingFanCardUsers: StateFlow<Boolean> = _isRefreshingFanCardUsers.asStateFlow()
 

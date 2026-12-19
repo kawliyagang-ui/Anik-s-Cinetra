@@ -79,9 +79,16 @@ import com.google.firebase.auth.auth
 @Composable
 fun FanCardUsersPane(viewModel: AdminViewModel) {
     val verification by viewModel.verificationState.collectAsStateWithLifecycle()
-    val isSignedInAdmin = verification is AdminVerificationState.Authorized && Firebase.auth.currentUser != null
+    val currentUser = Firebase.auth.currentUser
+    val isSignedInAdmin = verification is AdminVerificationState.Authorized && currentUser != null
 
     if (!isSignedInAdmin) {
+        val statusMessage = when {
+            currentUser == null -> "Not signed in. Sign in with your verified administrator account (admincinetra@gmail.com) to inspect Fan Card user profiles."
+            verification is AdminVerificationState.Checking -> "Verifying administrator privileges for ${currentUser.email.orEmpty()}..."
+            verification is AdminVerificationState.Unauthorized -> (verification as AdminVerificationState.Unauthorized).reason
+            else -> "Only verified administrators (admincinetra@gmail.com) can inspect Fan Card user profiles."
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -103,9 +110,13 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                         tint = CinetraColors.RoseError,
                         modifier = Modifier.size(44.dp),
                     )
-                    Text("Access Denied", style = MaterialTheme.typography.titleLarge, color = CinetraColors.Chalk)
                     Text(
-                        text = "Only verified administrators can inspect Fan Card user profiles.",
+                        text = if (currentUser == null) "Admin Sign-In Required" else "Access Denied",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = CinetraColors.Chalk,
+                    )
+                    Text(
+                        text = statusMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = CinetraColors.Ash,
                     )
@@ -159,23 +170,40 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                             color = CinetraColors.Chalk,
                         )
                         Text(
-                            text = if (searchQuery.isBlank()) {
-                                "Total Profiles: ${allUsers.size}"
-                            } else {
-                                "Showing ${filteredUsers.size} of ${allUsers.size} profiles"
+                            text = when (usersState) {
+                                UiState.Loading -> "Loading profiles..."
+                                is UiState.Error -> "Error loading profiles"
+                                is UiState.Success -> if (searchQuery.isBlank()) {
+                                    "Total Profiles: ${allUsers.size}"
+                                } else {
+                                    "Showing ${filteredUsers.size} of ${allUsers.size} profiles"
+                                }
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = CinetraColors.Ash,
                             modifier = Modifier.testTag("fan_users_total_count"),
                         )
+                        currentUser.email?.takeIf { it.isNotBlank() }?.let { adminEmail ->
+                            Text(
+                                text = "Admin: $adminEmail",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CinetraColors.Slate,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         StatusPill(
-                            label = "${allUsers.size} USERS",
-                            color = CinetraColors.GoldStar,
+                            label = when (usersState) {
+                                is UiState.Success -> "${allUsers.size} USERS"
+                                is UiState.Error -> "ERROR"
+                                UiState.Loading -> "LOADING"
+                            },
+                            color = if (usersState is UiState.Error) CinetraColors.RoseError else CinetraColors.GoldStar,
                         )
                         IconButton(
                             onClick = viewModel::refreshFanCardUsers,

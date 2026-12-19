@@ -132,11 +132,11 @@ import com.example.update.GithubUpdater
 import com.example.update.UpdateCheckException
 import com.example.update.UpdateDownloadState
 import kotlinx.coroutines.Job
+import com.example.ui.player.ChromelessEmbedPlayerScreen
 import com.example.ui.player.CinetraUniversalPlayerScreen
 import com.example.ui.player.ExternalDownloadLauncher
 import com.example.ui.player.PlayerSettingsScreen
 import com.example.ui.player.StreamRipResolverDialog
-import com.example.ui.player.VidRiftPlayerScreen
 import com.example.theme.ThemePreferencesStore
 import com.example.theme.AppThemeState
 import com.example.ui.splash.CinetraAppOpeningSplash
@@ -164,6 +164,7 @@ import com.example.ui.screens.HomeLayoutCustomizeSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LegalDocType
 import com.example.ui.screens.LegalDocumentScreen
+import com.example.ui.screens.LiveSportsScreen
 import com.example.ui.screens.LocalLibraryScreen
 import com.example.ui.screens.MovieDetailScreen
 import com.example.ui.screens.MoviesScreen
@@ -419,6 +420,7 @@ private fun CinetraMainShell(
     var showLocalLibrary by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var showNew24HoursScreen by remember { mutableStateOf(false) }
+    var showLiveSportsScreen by remember { mutableStateOf(false) }
     var showPrivateZoneScreen by remember { mutableStateOf(false) }
     var showHomeLayoutSheet by remember { mutableStateOf(false) }
     var showDetailsLayoutSheet by remember { mutableStateOf(false) }
@@ -443,6 +445,7 @@ private fun CinetraMainShell(
             showLocalLibrary = false
             showSearchScreen = false
             showNew24HoursScreen = false
+            showLiveSportsScreen = false
             showPrivateZoneScreen = false
             showPlayerSettings = false
             showAppearanceSettings = false
@@ -461,6 +464,7 @@ private fun CinetraMainShell(
         showLocalLibrary = false
         showSearchScreen = false
         showNew24HoursScreen = false
+        showLiveSportsScreen = false
         showPrivateZoneScreen = false
         showPlayerSettings = false
         showAppearanceSettings = false
@@ -578,6 +582,7 @@ private fun CinetraMainShell(
     }
 
     LaunchedEffect(Unit) {
+        viewModel.attachUpdatesSeenPrefs(context)
         viewModel.ensureAutoFanProfile()
         val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
@@ -750,28 +755,9 @@ private fun CinetraMainShell(
                 onExit = { activePlayer = null },
             )
         } else {
-            VidRiftPlayerScreen(
+            ChromelessEmbedPlayerScreen(
                 title = playerReq.title,
-                subtitle = playerReq.subtitle,
                 embedUrl = playerReq.embedUrl,
-                episodes = playerReq.episodes,
-                currentEpisodeId = playerReq.currentEpisodeId,
-                onSelectEpisode = { nextEp: Episode ->
-                    val epAnilist = nextEp.anilistId ?: playerReq.seriesAnilistId
-                    val nextUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
-                        tmdbId = playerReq.seriesTmdbId,
-                        seasonNumber = nextEp.seasonNumber,
-                        episodeNumber = nextEp.episodeNumber,
-                        anilistId = epAnilist,
-                    )
-                    if (nextUrl != null) {
-                        activePlayer = playerReq.copy(
-                            subtitle = "S${nextEp.seasonNumber} • E${nextEp.episodeNumber}: ${nextEp.title}",
-                            embedUrl = nextUrl,
-                            currentEpisodeId = nextEp.id,
-                        )
-                    }
-                },
                 onExit = { activePlayer = null },
             )
         }
@@ -784,6 +770,7 @@ private fun CinetraMainShell(
         showDownloadsScreen ||
         showLocalLibrary ||
         showNew24HoursScreen ||
+        showLiveSportsScreen ||
         showPrivateZoneScreen ||
         showPlayerSettings ||
         showAppearanceSettings ||
@@ -926,6 +913,7 @@ private fun CinetraMainShell(
                                                 showDownloadsScreen = false
                                                 showSearchScreen = false
                                                 showNew24HoursScreen = false
+                                                showLiveSportsScreen = false
                                                 showPrivateZoneScreen = false
                                                 activeBrowseDestination = null
                                                 showPrivacyPolicy = false
@@ -1036,6 +1024,13 @@ private fun CinetraMainShell(
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
                         onBack = { showNew24HoursScreen = false },
+                    )
+                }
+
+                showLiveSportsScreen -> {
+                    LiveSportsScreen(
+                        onPlayChannel = { item -> activeUniversalPlayer = item },
+                        onBack = { showLiveSportsScreen = false },
                     )
                 }
 
@@ -1166,6 +1161,7 @@ private fun CinetraMainShell(
                         onOpenNew24Hours = { showNew24HoursScreen = true },
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                         onOpenPrivateZone = { showPrivateZoneScreen = true },
+                        onOpenLiveSports = { showLiveSportsScreen = true },
                     )
 
                     MainTab.MOVIES -> MoviesScreen(
@@ -1270,16 +1266,28 @@ private fun CinetraMainShell(
     }
 
     if (showNotifications) {
-        val list = (notificationsState as? UiState.Success)?.data.orEmpty()
+        val unifiedUpdates by viewModel.unifiedUpdates.collectAsStateWithLifecycle()
+        val seenUpdateKeys by viewModel.seenUpdateKeys.collectAsStateWithLifecycle()
         NotificationsSheet(
-            notifications = list,
-            onDismiss = { showNotifications = false },
-            onSelectNotification = { notif ->
+            updates = unifiedUpdates,
+            seenKeys = seenUpdateKeys,
+            onDismiss = {
+                viewModel.markAllUpdatesSeen()
                 showNotifications = false
-                if (notif.targetType == "movie") {
-                    (moviesState as? UiState.Success)?.data?.find { it.id == notif.targetId }?.let(openMovie)
-                } else if (notif.targetType == "tv") {
-                    (tvState as? UiState.Success)?.data?.find { it.id == notif.targetId }?.let(openTv)
+            },
+            onMarkAllSeen = { viewModel.markAllUpdatesSeen() },
+            onSelectUpdate = { item ->
+                viewModel.markAllUpdatesSeen()
+                showNotifications = false
+                when {
+                    item.movie != null -> openMovie(item.movie)
+                    item.series != null -> openTv(item.series)
+                    item.notification?.targetType == "movie" -> {
+                        (moviesState as? UiState.Success)?.data?.find { it.id == item.notification.targetId }?.let(openMovie)
+                    }
+                    item.notification?.targetType == "tv" -> {
+                        (tvState as? UiState.Success)?.data?.find { it.id == item.notification.targetId }?.let(openTv)
+                    }
                 }
             },
         )

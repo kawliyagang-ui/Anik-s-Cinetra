@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
@@ -178,6 +179,7 @@ fun HomeScreen(
     onOpenNew24Hours: () -> Unit = {},
     onOpenHomeLayoutCustomize: () -> Unit = {},
     onOpenPrivateZone: () -> Unit = {},
+    onOpenLiveSports: () -> Unit = {},
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.ensureHomeFreshness()
@@ -202,7 +204,11 @@ fun HomeScreen(
     val banners = (bannersState as? UiState.Success)?.data.orEmpty()
     val categories = (categoriesState as? UiState.Success)?.data.orEmpty()
     val firestoreGenres = (genresState as? UiState.Success)?.data.orEmpty()
-    val notificationCount = (notificationsState as? UiState.Success)?.data?.size ?: 0
+    val seenUpdateKeys by viewModel.seenUpdateKeys.collectAsStateWithLifecycle()
+    val unseenUpdatesCount by viewModel.unseenUpdatesCount.collectAsStateWithLifecycle()
+    val unseen24hCount = remember(newIn24Hours, seenUpdateKeys) {
+        newIn24Hours.count { it.uniqueKey !in seenUpdateKeys }
+    }
     val downloadsList by viewModel.allDownloads.collectAsStateWithLifecycle()
     val downloadsBadgeCount = downloadsList.size
 
@@ -445,9 +451,9 @@ fun HomeScreen(
                     ) {
                         BadgedBox(
                             badge = {
-                                if (newIn24Hours.isNotEmpty()) {
+                                if (unseen24hCount > 0) {
                                     Badge(containerColor = palette.accent) {
-                                        Text(newIn24Hours.size.coerceAtMost(99).toString(), color = palette.onAccent)
+                                        Text(unseen24hCount.coerceAtMost(99).toString(), color = palette.onAccent)
                                     }
                                 }
                             }
@@ -487,9 +493,9 @@ fun HomeScreen(
                     ) {
                         BadgedBox(
                             badge = {
-                                if (notificationCount > 0) {
+                                if (unseenUpdatesCount > 0) {
                                     Badge(containerColor = palette.accent) {
-                                        Text(notificationCount.coerceAtMost(99).toString(), color = palette.onAccent)
+                                        Text(unseenUpdatesCount.coerceAtMost(99).toString(), color = palette.onAccent)
                                     }
                                 }
                             }
@@ -536,8 +542,17 @@ fun HomeScreen(
                         selected = false,
                         onClick = onOpenNew24Hours,
                         leadingIcon = Icons.Default.Schedule,
-                        label = if (newIn24Hours.isNotEmpty()) "24H Updates (${newIn24Hours.size})" else "24H Updates",
+                        label = if (unseen24hCount > 0) "24H Updates ($unseen24hCount)" else "24H Updates",
                         testTag = "home_24h_chip",
+                    )
+                }
+                item(key = "chip_live_sports") {
+                    GlassChip(
+                        selected = false,
+                        onClick = onOpenLiveSports,
+                        leadingIcon = Icons.Default.LiveTv,
+                        label = "Live Sports",
+                        testTag = "home_live_sports_chip",
                     )
                 }
                 item(key = "chip_customize_home") {

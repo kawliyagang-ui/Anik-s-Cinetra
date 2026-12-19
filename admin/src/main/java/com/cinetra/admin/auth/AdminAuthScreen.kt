@@ -145,7 +145,7 @@ fun onAdminGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val activityContext = context as? Activity
+            val activityContext = context.findActivity()
                 ?: throw IllegalStateException("Activity context required")
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -163,6 +163,12 @@ fun onAdminGoogleSignInClicked(
             onAuthError(e.localizedMessage ?: "Admin sign in failed")
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 fun signOutAdmin(

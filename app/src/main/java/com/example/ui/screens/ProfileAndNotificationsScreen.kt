@@ -772,11 +772,16 @@ fun ProfileScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsSheet(
-    notifications: List<AppNotification>,
+    updates: List<com.example.data.UnifiedUpdateItem>,
+    seenKeys: Set<String> = emptySet(),
     onDismiss: () -> Unit,
-    onSelectNotification: (AppNotification) -> Unit,
+    onMarkAllSeen: () -> Unit = {},
+    onSelectUpdate: (com.example.data.UnifiedUpdateItem) -> Unit,
 ) {
     val palette = CinetraTheme.palette
+    val unseenCount = remember(updates, seenKeys) {
+        com.example.data.UpdatesFeedUnifier.computeUnseenCount(updates, seenKeys)
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
@@ -789,28 +794,120 @@ fun NotificationsSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Cinetra Updates", style = MaterialTheme.typography.headlineSmall, color = palette.textPrimary)
-            if (notifications.isEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Cinetra Updates",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (unseenCount > 0) {
+                    androidx.compose.material3.TextButton(
+                        onClick = onMarkAllSeen,
+                        modifier = Modifier.testTag("updates_sheet_mark_seen_button"),
+                    ) {
+                        Text("Mark seen", color = palette.accentBright)
+                    }
+                }
+            }
+            if (updates.isEmpty()) {
                 EmptyStateView(
                     title = "You're All Caught Up",
                     subtitle = "New movie releases, series updates, and announcements will appear here.",
                     icon = Icons.Default.NotificationsActive,
                 )
             } else {
-                notifications.forEach { item ->
-                    GlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onSelectNotification(item) },
-                    ) {
-                        StatusPill(label = item.category.replace("_", " ").uppercase(), color = palette.accent)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(item.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(item.message, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(420.dp)
+                        .testTag("updates_sheet_list"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(updates.size, key = { updates[it].uniqueKey }) { idx ->
+                        val item = updates[idx]
+                        val isUnseen = item.uniqueKey !in seenKeys
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_item_${item.uniqueKey}"),
+                            onClick = { onSelectUpdate(item) },
+                            accentBorder = isUnseen,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (item.posterUrl.isNotBlank()) {
+                                    coil.compose.AsyncImage(
+                                        model = item.posterUrl,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 52.dp, height = 74.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(palette.surfaceVariant),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 52.dp, height = 52.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        androidx.compose.material3.Icon(
+                                            imageVector = Icons.Default.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = palette.accentBright,
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        StatusPill(label = item.badgeLabel, color = palette.accent)
+                                        Text(
+                                            text = com.example.data.UpdatesFeedUnifier.formatRelativeTime(item.addedAtMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textSecondary,
+                                        )
+                                    }
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (isUnseen) FontWeight.Bold else FontWeight.Medium,
+                                        color = palette.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
