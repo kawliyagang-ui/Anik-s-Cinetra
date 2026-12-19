@@ -85,6 +85,12 @@ class AdminViewModel(
     val users: StateFlow<UiState<List<UserProfile>>> = repository.observeUsers().toState("users")
     val notifications: StateFlow<UiState<List<AppNotification>>> = repository.observeNotifications().toState("notifications")
 
+    private val _liveSportsConfigError = MutableStateFlow<String?>(null)
+    val liveSportsConfigError: StateFlow<String?> = _liveSportsConfigError.asStateFlow()
+
+    private val _optimisticLiveSportsConfig = MutableStateFlow<com.cinetra.shared.model.LiveSportsConfig?>(null)
+    private val _clearedOptimisticConfig = MutableStateFlow(false)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val liveSportsConfig: StateFlow<com.cinetra.shared.model.LiveSportsConfig?> = verificationState
         .flatMapLatest { state ->
@@ -92,13 +98,36 @@ class AdminViewModel(
                 flowOf(null)
             } else {
                 repository.observeLiveSportsConfig()
+                    .onEach { snap ->
+                        _liveSportsConfigError.value = null
+                        if (snap != null) {
+                            _optimisticLiveSportsConfig.value = null
+                            _clearedOptimisticConfig.value = false
+                        } else if (_clearedOptimisticConfig.value) {
+                            _optimisticLiveSportsConfig.value = null
+                        }
+                    }
                     .catch { e ->
-                        unwrapOrThrow(e, "live_sports/config")
+                        val fe = unwrapOrThrow(e, "live_sports/config")
+                        _liveSportsConfigError.value = (fe ?: e).localizedMessage
+                            ?: "Unable to read Live Sports status from Firestore."
                         emit(null)
                     }
             }
         }
+        .combine(_optimisticLiveSportsConfig) { remote, optimistic ->
+            optimistic ?: remote
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    private val _liveSportsPublishState = MutableStateFlow<LiveSportsPublishState>(LiveSportsPublishState.Idle)
+    val liveSportsPublishState: StateFlow<LiveSportsPublishState> = _liveSportsPublishState.asStateFlow()
+
+    private val _isRemovingLiveSports = MutableStateFlow(false)
+    val isRemovingLiveSports: StateFlow<Boolean> = _isRemovingLiveSports.asStateFlow()
+
+    private val _liveSportsRemoveError = MutableStateFlow<String?>(null)
+    val liveSportsRemoveError: StateFlow<String?> = _liveSportsRemoveError.asStateFlow()
 
     private val _parsedLiveSportsChannels = MutableStateFlow<List<com.cinetra.shared.model.LiveSportsChannel>>(emptyList())
     val parsedLiveSportsChannels: StateFlow<List<com.cinetra.shared.model.LiveSportsChannel>> = _parsedLiveSportsChannels.asStateFlow()
@@ -119,6 +148,8 @@ class AdminViewModel(
         viewModelScope.launch {
             _isParsingLiveSports.value = true
             _liveSportsParseError.value = null
+            _liveSportsPublishState.value = LiveSportsPublishState.Idle
+            _liveSportsRemoveError.value = null
             try {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     com.cinetra.shared.util.M3uParser.parseWithStats(content)
@@ -150,6 +181,8 @@ class AdminViewModel(
         viewModelScope.launch {
             _isParsingLiveSports.value = true
             _liveSportsParseError.value = null
+            _liveSportsPublishState.value = LiveSportsPublishState.Idle
+            _liveSportsRemoveError.value = null
             try {
                 val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val conn = (java.net.URL(trimmed).openConnection() as java.net.HttpURLConnection).apply {
@@ -193,52 +226,99 @@ class AdminViewModel(
         _parsedLiveSportsChannels.value = emptyList()
         _liveSportsSkippedCount.value = 0
         _liveSportsParseError.value = null
+        _liveSportsPublishState.value = LiveSportsPublishState.Idle
+    }
+
+    fun dismissLiveSportsPublishStatus() {
+        if (_liveSportsPublishState.value !is LiveSportsPublishState.Publishing) {
+            _liveSportsPublishState.value = LiveSportsPublishState.Idle
+        }
     }
 
     fun publishLiveSports(
         channels: List<com.cinetra.shared.model.LiveSportsChannel>,
         sourceType: String,
-        onComplete: (Boolean, String?) -> Unit,
     ) {
-        if (verificationState.value !is AdminVerificationState.Authorized) {
-            val msg = "Access denied: administrator sign-in required."
-            _toastMessage.value = msg
-            onComplete(false, msg)
+        if (_liveSportsPublishState.value is LiveSportsPublishState.Publishing || _isRemovingLiveSports.value) {
             return
         }
+        if (verificationState.value !is AdminVerificationState.Authorized) {
+            val msg = "Access denied: administrator sign-in required (${LiveSportsPublishLogic.BOOTSTRAP_ADMIN_EMAIL})."
+            _liveSportsPublishState.value = LiveSportsPublishState.Error(msg, canRetry = false)
+            _toastMessage.value = msg
+            return
+        }
+        if (channels.isEmpty()) {
+            _liveSportsPublishState.value = LiveSportsPublishState.Error("No valid channels to publish.", canRetry = false)
+            return
+        }
+        val expectedChunks = com.cinetra.shared.util.M3uParser.chunkChannels(channels).size
         viewModelScope.launch {
-            if (channels.isEmpty()) {
-                onComplete(false, "No channels to publish.")
-                return@launch
-            }
-            val result = repository.publishLiveSportsPlaylist(channels, sourceType)
-            result.onSuccess {
-                _toastMessage.value = "Published ${channels.size} Live Sports channels!"
-                onComplete(true, null)
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Failed to publish Live Sports."
-                _toastMessage.value = msg
-                onComplete(false, msg)
+            val finalState = LiveSportsPublishLogic.runPublishFlow(
+                totalChunks = expectedChunks,
+                databaseId = repository.databaseId,
+                userEmail = repository.currentAdminEmail(),
+                onState = { _liveSportsPublishState.value = it },
+                execute = { onProgress ->
+                    repository.publishLiveSportsPlaylist(
+                        channels = channels,
+                        sourceType = sourceType,
+                        onProgress = onProgress,
+                    ).onSuccess { outcome ->
+                        _clearedOptimisticConfig.value = false
+                        _liveSportsConfigError.value = null
+                        _optimisticLiveSportsConfig.value = LiveSportsPublishLogic.buildOptimisticConfig(outcome)
+                    }
+                },
+            )
+            when (finalState) {
+                is LiveSportsPublishState.Success -> {
+                    _toastMessage.value = "Published ${finalState.channelCount} Live Sports channels (${finalState.chunksCount} chunks)!"
+                }
+                is LiveSportsPublishState.Error -> {
+                    _toastMessage.value = finalState.message
+                }
+                else -> Unit
             }
         }
     }
 
-    fun removeLiveSports(onComplete: (Boolean) -> Unit) {
+    fun removeLiveSports() {
+        if (_isRemovingLiveSports.value || _liveSportsPublishState.value is LiveSportsPublishState.Publishing) {
+            return
+        }
         if (verificationState.value !is AdminVerificationState.Authorized) {
-            _toastMessage.value = "Access denied: administrator sign-in required."
-            onComplete(false)
+            val msg = "Access denied: administrator sign-in required (${LiveSportsPublishLogic.BOOTSTRAP_ADMIN_EMAIL})."
+            _liveSportsRemoveError.value = msg
+            _toastMessage.value = msg
             return
         }
         viewModelScope.launch {
-            val result = repository.removeLiveSportsPlaylist()
-            result.onSuccess {
-                _toastMessage.value = "Live Sports playlist unpublished."
-                _parsedLiveSportsChannels.value = emptyList()
-                _liveSportsSkippedCount.value = 0
-                onComplete(true)
-            }.onFailure { err ->
-                _toastMessage.value = err.localizedMessage ?: "Failed to remove playlist."
-                onComplete(false)
+            _isRemovingLiveSports.value = true
+            _liveSportsRemoveError.value = null
+            try {
+                val result = repository.removeLiveSportsPlaylist()
+                result.onSuccess {
+                    _clearedOptimisticConfig.value = true
+                    _optimisticLiveSportsConfig.value = null
+                    _liveSportsConfigError.value = null
+                    _liveSportsPublishState.value = LiveSportsPublishState.Idle
+                    _parsedLiveSportsChannels.value = emptyList()
+                    _liveSportsSkippedCount.value = 0
+                    _toastMessage.value = "Live Sports playlist unpublished."
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to remove playlist."
+                    _liveSportsRemoveError.value = msg
+                    _toastMessage.value = msg
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to remove playlist."
+                _liveSportsRemoveError.value = msg
+                _toastMessage.value = msg
+            } finally {
+                _isRemovingLiveSports.value = false
             }
         }
     }

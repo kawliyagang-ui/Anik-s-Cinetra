@@ -121,10 +121,15 @@ class LiveSportsRepository(
 
                 configRef.collection("chunks").get()
                     .addOnSuccessListener { querySnap ->
-                        val sortedDocs = querySnap.documents.sortedBy { doc ->
-                            val idx = (doc.get("chunkIndex") as? Number)?.toInt()
-                            idx ?: doc.id.substringAfter('_', "").toIntOrNull() ?: Int.MAX_VALUE
-                        }
+                        val sortedDocs = querySnap.documents
+                            .mapNotNull { doc ->
+                                val idx = (doc.get("chunkIndex") as? Number)?.toInt()
+                                    ?: doc.id.substringAfter('_', "").toIntOrNull()
+                                if (idx != null && idx >= chunksCount) return@mapNotNull null
+                                (idx ?: Int.MAX_VALUE) to doc
+                            }
+                            .sortedBy { it.first }
+                            .map { it.second }
                         val allChannels = mutableListOf<LiveSportsChannel>()
                         for (doc in sortedDocs) {
                             val raw = doc.data ?: continue

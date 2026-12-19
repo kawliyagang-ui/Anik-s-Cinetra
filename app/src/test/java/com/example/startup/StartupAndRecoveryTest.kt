@@ -11,6 +11,8 @@ import com.example.theme.AppThemeState
 import com.example.theme.ThemePreferencesStore
 import com.example.ui.recovery.StartupRecoveryHelper
 import com.example.ui.splash.CinetraAnimationPolicy
+import com.example.ui.splash.HomeBootstrapDecision
+import com.example.ui.splash.StartupDeferralPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,13 +27,85 @@ import org.robolectric.annotation.Config
 class StartupAndRecoveryTest {
 
     @Test
-    fun `CinetraAnimationPolicy duration is max 1800ms and reduced motion check is safe`() {
+    fun `CinetraAnimationPolicy uses short splash timings and safe reduced motion check`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(1800L, CinetraAnimationPolicy.MAX_SPLASH_DURATION_MS)
+        assertEquals(550L, CinetraAnimationPolicy.MIN_SPLASH_DURATION_MS)
+        assertEquals(850L, CinetraAnimationPolicy.MAX_SPLASH_DURATION_MS)
+        assertEquals(1_200L, CinetraAnimationPolicy.HARD_MAX_SPLASH_DURATION_MS)
+        assertEquals(220L, CinetraAnimationPolicy.FADE_OUT_DURATION_MS)
 
         // Must run safely without throwing on any Android version
         val reducedMotion = CinetraAnimationPolicy.isReducedMotionEnabled(context)
         assertFalse(reducedMotion) // default on test JVM is false
+    }
+
+    @Test
+    fun `shouldDismissSplash respects reduced motion min duration readiness and hard cap`() {
+        assertTrue(
+            CinetraAnimationPolicy.shouldDismissSplash(
+                homeReady = false,
+                elapsedMs = 0L,
+                reducedMotion = true,
+            )
+        )
+        assertFalse(
+            CinetraAnimationPolicy.shouldDismissSplash(
+                homeReady = true,
+                elapsedMs = 300L,
+                reducedMotion = false,
+            )
+        )
+        assertTrue(
+            CinetraAnimationPolicy.shouldDismissSplash(
+                homeReady = true,
+                elapsedMs = 550L,
+                reducedMotion = false,
+            )
+        )
+        assertFalse(
+            CinetraAnimationPolicy.shouldDismissSplash(
+                homeReady = false,
+                elapsedMs = 600L,
+                reducedMotion = false,
+            )
+        )
+        assertTrue(
+            CinetraAnimationPolicy.shouldDismissSplash(
+                homeReady = false,
+                elapsedMs = 1_200L,
+                reducedMotion = false,
+            )
+        )
+    }
+
+    @Test
+    fun `StartupDeferralPolicy staggers non-critical tasks off frame 1`() {
+        assertTrue(StartupDeferralPolicy.FIRST_FRAME_IDLE_DELAY_MS > 0L)
+        assertTrue(StartupDeferralPolicy.FIRST_FRAME_IDLE_DELAY_MS < StartupDeferralPolicy.PROFILE_SYNC_DELAY_MS)
+        assertTrue(StartupDeferralPolicy.PROFILE_SYNC_DELAY_MS <= StartupDeferralPolicy.NOTIFICATION_PROMPT_DELAY_MS)
+        assertTrue(StartupDeferralPolicy.NOTIFICATION_PROMPT_DELAY_MS < StartupDeferralPolicy.WORKMANAGER_SYNC_DELAY_MS)
+        assertTrue(StartupDeferralPolicy.WORKMANAGER_SYNC_DELAY_MS <= StartupDeferralPolicy.FOLLOWED_SYNC_DELAY_MS)
+        assertTrue(StartupDeferralPolicy.FOLLOWED_SYNC_DELAY_MS < StartupDeferralPolicy.UPDATE_CHECK_DELAY_MS)
+    }
+
+    @Test
+    fun `resolveHomeBootstrapDecision prefers fresh cache then stale cache then skeleton`() {
+        assertEquals(
+            HomeBootstrapDecision.RENDER_CACHE_IDLE,
+            StartupDeferralPolicy.resolveHomeBootstrapDecision(hasFreshCache = true, hasStaleCache = false),
+        )
+        assertEquals(
+            HomeBootstrapDecision.RENDER_CACHE_IDLE,
+            StartupDeferralPolicy.resolveHomeBootstrapDecision(hasFreshCache = true, hasStaleCache = true),
+        )
+        assertEquals(
+            HomeBootstrapDecision.RENDER_CACHE_REFRESH_BG,
+            StartupDeferralPolicy.resolveHomeBootstrapDecision(hasFreshCache = false, hasStaleCache = true),
+        )
+        assertEquals(
+            HomeBootstrapDecision.SHOW_SKELETON_FETCH,
+            StartupDeferralPolicy.resolveHomeBootstrapDecision(hasFreshCache = false, hasStaleCache = false),
+        )
     }
 
     @Test

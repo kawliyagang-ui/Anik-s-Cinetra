@@ -93,6 +93,8 @@ import com.cinetra.shared.ui.StatusPill
 import com.example.player.CinetraPlayerUiState
 import com.example.player.PlaybackProgressPolicy
 import com.example.player.UniversalPlaybackItem
+import com.example.ui.tour.TourAnchorKey
+import com.example.ui.tour.tourAnchor
 import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
 
@@ -218,7 +220,9 @@ internal fun CinemaTopBar(
                     if (canEnterPip) {
                         IconButton(
                             onClick = onEnterPip,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tourAnchor(TourAnchorKey.PLAYER_PIP_BUTTON),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PictureInPictureAlt,
@@ -232,6 +236,7 @@ internal fun CinemaTopBar(
                         onClick = onOpenSettings,
                         modifier = Modifier
                             .size(48.dp)
+                            .tourAnchor(TourAnchorKey.PLAYER_MORE_SETTINGS)
                             .testTag("player_more_options_button"),
                     ) {
                         Icon(
@@ -369,6 +374,7 @@ private fun CinemaPlayPauseButton(
                 indication = ripple(bounded = true, color = Color.White),
                 onClick = onClick,
             )
+            .tourAnchor(TourAnchorKey.PLAYER_PLAY_PAUSE)
             .testTag("universal_player_play_pause"),
         contentAlignment = Alignment.Center,
     ) {
@@ -445,6 +451,7 @@ internal fun CinemaBottomControlsPanel(
             onScrubUpdate = onScrubUpdate,
             onScrubCancel = onScrubCancel,
             onScrubCommit = onScrubCommit,
+            modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_SEEK_BAR),
         )
 
         // Current / Total / Remaining timestamps
@@ -520,6 +527,7 @@ internal fun CinemaBottomControlsPanel(
                         label = "Audio",
                         showLabel = isWide,
                         onClick = onAudioClick,
+                        modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_AUDIO),
                     )
                     CinemaActionChip(
                         icon = Icons.Default.Subtitles,
@@ -527,6 +535,7 @@ internal fun CinemaBottomControlsPanel(
                         showLabel = isWide,
                         highlighted = uiState.subtitleTracks.any { it.isSelected },
                         onClick = onSubtitlesClick,
+                        modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_SUBTITLES),
                     )
                     CinemaActionChip(
                         icon = Icons.Default.Speed,
@@ -534,6 +543,7 @@ internal fun CinemaBottomControlsPanel(
                         showLabel = true,
                         highlighted = uiState.normalSpeed != 1.0f,
                         onClick = onSpeedClick,
+                        modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_SPEED),
                     )
                     if (isWide) {
                         CinemaActionChip(
@@ -541,6 +551,7 @@ internal fun CinemaBottomControlsPanel(
                             label = uiState.scaleMode.label,
                             showLabel = true,
                             onClick = onAspectClick,
+                            modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_ASPECT_MODE),
                         )
                         CinemaActionChip(
                             icon = Icons.Default.Tune,
@@ -562,6 +573,7 @@ internal fun CinemaBottomControlsPanel(
                         label = "Lock",
                         showLabel = isWide,
                         onClick = onLockClick,
+                        modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_LOCK_SCREEN),
                     )
                     if (!isWide) {
                         CinemaActionChip(
@@ -569,6 +581,7 @@ internal fun CinemaBottomControlsPanel(
                             label = "More",
                             showLabel = false,
                             onClick = onMoreClick,
+                            modifier = Modifier.tourAnchor(TourAnchorKey.PLAYER_MORE_SETTINGS),
                         )
                     }
                 }
@@ -582,7 +595,9 @@ internal fun CinemaBottomControlsPanel(
                             onClick = { onNextClick(nextPlaylistItem) },
                             accentGlow = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .tourAnchor(TourAnchorKey.PLAYER_NEXT_EPISODE),
                         ) {
                             Text("Next", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Spacer(modifier = Modifier.width(4.dp))
@@ -626,6 +641,7 @@ private fun CinemaTimelineWithScrubBubble(
     onScrubUpdate: (Long) -> Unit,
     onScrubCancel: () -> Unit,
     onScrubCommit: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = CinetraTheme.palette
     val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
@@ -644,7 +660,7 @@ private fun CinemaTimelineWithScrubBubble(
     )
 
     BoxWithConstraints(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
     ) {
@@ -812,13 +828,14 @@ private fun CinemaActionChip(
     showLabel: Boolean,
     highlighted: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = CinetraTheme.palette
     val hudAccent = if (palette.isDark) palette.accentBright else palette.accent
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (highlighted) palette.accent.copy(alpha = 0.22f) else Color.Transparent)

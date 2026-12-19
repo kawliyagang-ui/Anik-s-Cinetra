@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
@@ -138,6 +139,7 @@ fun SettingsAppTabContent(
     onClearWatchHistory: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onOpenAppTour: () -> Unit,
+    onReplayPlayerTour: () -> Unit = {},
     onCheckForUpdates: () -> Unit,
     onOpenWebsite: (String) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
@@ -681,10 +683,18 @@ fun SettingsAppTabContent(
 
         AppSettingsRowCard(
             title = "App Tour",
-            subtitle = "Quick interactive walkthrough of Cinetra features",
+            subtitle = "Interactive Bengali spotlight guide for Home & features",
             icon = Icons.Default.Explore,
             onClick = onOpenAppTour,
             testTag = "settings_app_tour_btn",
+        )
+
+        AppSettingsRowCard(
+            title = "Player Tour",
+            subtitle = "Replay the player controls & gestures guide on next playback",
+            icon = Icons.Default.PlayArrow,
+            onClick = onReplayPlayerTour,
+            testTag = "settings_player_tour_btn",
         )
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {

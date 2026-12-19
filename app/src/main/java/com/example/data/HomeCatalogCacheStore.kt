@@ -56,6 +56,38 @@ class HomeCatalogCacheStore(private val context: Context) {
         moshi.adapter(CachedHomeCatalogSnapshot::class.java)
     }
 
+    data class CachedHomeLookup(
+        val snapshot: CachedHomeCatalogSnapshot,
+        val isExpired: Boolean,
+    )
+
+    /**
+     * Reads any valid cached snapshot immediately for instant cache-first Home rendering.
+     * Does NOT delete expired cache files on read so offline/slow launches never lose posters.
+     */
+    suspend fun readAnyCached(
+        nowMs: Long = System.currentTimeMillis(),
+        todayDate: String = LocalDate.now().toString(),
+    ): CachedHomeLookup? = withContext(Dispatchers.IO) {
+        if (!cacheFile.exists()) return@withContext null
+        val snapshot = runCatching {
+            adapter.fromJson(cacheFile.readText())
+        }.getOrNull() ?: return@withContext null
+        val hasContent = snapshot.trendingMovies.isNotEmpty() ||
+            snapshot.latestMovies.isNotEmpty() ||
+            snapshot.popularMovies.isNotEmpty() ||
+            snapshot.trendingTv.isNotEmpty() ||
+            snapshot.popularTv.isNotEmpty()
+        if (!hasContent) return@withContext null
+        val expired = HomeCacheFreshnessPolicy.isCacheExpired(
+            fetchedAtMs = snapshot.fetchedAtMs,
+            fetchedDate = snapshot.fetchedDate,
+            nowMs = nowMs,
+            todayDate = todayDate,
+        )
+        CachedHomeLookup(snapshot = snapshot, isExpired = expired)
+    }
+
     suspend fun readIfFresh(
         nowMs: Long = System.currentTimeMillis(),
         todayDate: String = LocalDate.now().toString(),

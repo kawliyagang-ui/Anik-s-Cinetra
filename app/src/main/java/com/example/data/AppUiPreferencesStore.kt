@@ -87,6 +87,8 @@ data class AppUiPreferencesState(
     val detailsLayout: DetailsLayoutPreferences = DetailsLayoutPreferences(),
     val compactChipsEnabled: Boolean = false,
     val appTourCompleted: Boolean = false,
+    val appTourSeenV187: Boolean = false,
+    val playerTourSeenV187: Boolean = false,
     val downloadWithScreenOff: Boolean = true,
     val connectionsPerFile: ConnectionsPerFileOption = ConnectionsPerFileOption.AUTO,
     val downloadLocationMode: DownloadLocationMode = DownloadLocationMode.APP_EXTERNAL_DOWNLOADS,
@@ -117,6 +119,8 @@ class AppUiPreferencesStore(private val context: Context) {
             ),
             compactChipsEnabled = prefs[KEY_COMPACT_CHIPS] ?: false,
             appTourCompleted = prefs[KEY_APP_TOUR_COMPLETED] ?: false,
+            appTourSeenV187 = prefs[KEY_APP_TOUR_SEEN_V187] ?: false,
+            playerTourSeenV187 = prefs[KEY_PLAYER_TOUR_SEEN_V187] ?: false,
             downloadWithScreenOff = prefs[KEY_DL_SCREEN_OFF] ?: true,
             connectionsPerFile = ConnectionsPerFileOption.fromKey(prefs[KEY_DL_CONNECTIONS]),
             downloadLocationMode = DownloadLocationMode.fromKey(prefs[KEY_DL_LOCATION]),
@@ -140,6 +144,14 @@ class AppUiPreferencesStore(private val context: Context) {
 
     suspend fun setAppTourCompleted(completed: Boolean) {
         context.appUiPrefsDataStore.edit { it[KEY_APP_TOUR_COMPLETED] = completed }
+    }
+
+    suspend fun setAppTourSeenV187(seen: Boolean) {
+        context.appUiPrefsDataStore.edit { it[KEY_APP_TOUR_SEEN_V187] = seen }
+    }
+
+    suspend fun setPlayerTourSeenV187(seen: Boolean) {
+        context.appUiPrefsDataStore.edit { it[KEY_PLAYER_TOUR_SEEN_V187] = seen }
     }
 
     suspend fun saveDetailsSectionOrder(order: List<String>) {
@@ -214,6 +226,8 @@ class AppUiPreferencesStore(private val context: Context) {
         val KEY_DETAILS_POSTER_SIZE = stringPreferencesKey("details_poster_size")
         val KEY_COMPACT_CHIPS = booleanPreferencesKey("compact_chips_enabled")
         val KEY_APP_TOUR_COMPLETED = booleanPreferencesKey("app_tour_completed")
+        val KEY_APP_TOUR_SEEN_V187 = booleanPreferencesKey("app_tour_seen_v187")
+        val KEY_PLAYER_TOUR_SEEN_V187 = booleanPreferencesKey("player_tour_seen_v187")
         val KEY_DL_SCREEN_OFF = booleanPreferencesKey("dl_with_screen_off")
         val KEY_DL_CONNECTIONS = stringPreferencesKey("dl_connections_per_file")
         val KEY_DL_LOCATION = stringPreferencesKey("dl_location_mode")

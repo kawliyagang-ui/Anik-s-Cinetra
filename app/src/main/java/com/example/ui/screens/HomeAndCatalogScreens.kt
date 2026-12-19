@@ -36,9 +36,12 @@ import com.cinetra.shared.util.ReleaseEligibilityGate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Theaters
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -76,6 +80,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -137,6 +142,8 @@ import com.cinetra.shared.util.DailyRotation
 import com.cinetra.shared.util.UiState
 import com.example.data.New24HourEntry
 import com.example.security.ContentSafetyFilter
+import com.example.ui.tour.TourAnchorKey
+import com.example.ui.tour.tourAnchor
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
@@ -197,6 +204,9 @@ fun HomeScreen(
     val securityState by viewModel.securityState.collectAsStateWithLifecycle()
     val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
     val newIn24Hours by viewModel.newIn24Hours.collectAsStateWithLifecycle()
+    val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    var quickActionTarget by remember { mutableStateOf<PosterQuickActionTarget?>(null) }
     val posterWidth = homeLayout.posterSize.widthDp.dp
 
     val firestoreMovies = (moviesState as? UiState.Success)?.data.orEmpty()
@@ -416,6 +426,7 @@ fun HomeScreen(
                         .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
                         .clickable(onClick = onOpenSearchTab)
                         .padding(horizontal = 12.dp)
+                        .tourAnchor(TourAnchorKey.HOME_SEARCH_BAR)
                         .testTag("header_search_bar"),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -489,6 +500,7 @@ fun HomeScreen(
                             .clip(CircleShape)
                             .background(pillBrush)
                             .border(1.dp, palette.glassBorder, CircleShape)
+                            .tourAnchor(TourAnchorKey.HOME_UPDATES_BELL)
                             .testTag("notifications_button"),
                     ) {
                         BadgedBox(
@@ -547,13 +559,15 @@ fun HomeScreen(
                     )
                 }
                 item(key = "chip_live_sports") {
-                    GlassChip(
-                        selected = false,
-                        onClick = onOpenLiveSports,
-                        leadingIcon = Icons.Default.LiveTv,
-                        label = "Live Sports",
-                        testTag = "home_live_sports_chip",
-                    )
+                    Box(modifier = Modifier.tourAnchor(TourAnchorKey.HOME_LIVE_SPORTS_CHIP)) {
+                        GlassChip(
+                            selected = false,
+                            onClick = onOpenLiveSports,
+                            leadingIcon = Icons.Default.LiveTv,
+                            label = "Live Sports",
+                            testTag = "home_live_sports_chip",
+                        )
+                    }
                 }
                 item(key = "chip_customize_home") {
                     GlassChip(
@@ -653,6 +667,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
+                                modifier = Modifier.tourAnchor(TourAnchorKey.HOME_CATEGORIES_ROW),
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -706,7 +721,12 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(newIn24Hours.take(20), key = { "h24_${it.uniqueKey}" }) { entry ->
+                                itemsIndexed(newIn24Hours.take(20), key = { _, it -> "h24_${it.uniqueKey}" }) { index, entry ->
+                                    val posterAnchorModifier = if (index == 0) {
+                                        Modifier.tourAnchor(TourAnchorKey.HOME_POSTER_CARD)
+                                    } else {
+                                        Modifier
+                                    }
                                     when (entry) {
                                         is New24HourEntry.MovieItem -> PosterCard(
                                             title = entry.movie.title,
@@ -717,7 +737,18 @@ fun HomeScreen(
                                             year = entry.movie.releaseDate.take(4).ifBlank { null },
                                             width = posterWidth,
                                             showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
+                                            modifier = posterAnchorModifier,
                                             onClick = { onOpenMovie(entry.movie) },
+                                            onLongClick = {
+                                                quickActionTarget = PosterQuickActionTarget(
+                                                    mediaType = "movie",
+                                                    targetId = entry.movie.id,
+                                                    title = entry.movie.title,
+                                                    posterUrl = entry.movie.posterUrl,
+                                                    rating = entry.movie.rating,
+                                                    onOpenDetails = { onOpenMovie(entry.movie) },
+                                                )
+                                            },
                                         )
                                         is New24HourEntry.TvItem -> PosterCard(
                                             title = entry.series.title,
@@ -728,7 +759,18 @@ fun HomeScreen(
                                             year = entry.series.firstAirDate.take(4).ifBlank { null },
                                             width = posterWidth,
                                             showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
+                                            modifier = posterAnchorModifier,
                                             onClick = { onOpenTv(entry.series) },
+                                            onLongClick = {
+                                                quickActionTarget = PosterQuickActionTarget(
+                                                    mediaType = "tv",
+                                                    targetId = entry.series.id,
+                                                    title = entry.series.title,
+                                                    posterUrl = entry.series.posterUrl,
+                                                    rating = entry.series.rating,
+                                                    onOpenDetails = { onOpenTv(entry.series) },
+                                                )
+                                            },
                                         )
                                     }
                                 }
@@ -757,6 +799,7 @@ fun HomeScreen(
                                 movies = latestReleasedMovies,
                                 badgeLabel = "NEW",
                                 posterWidth = posterWidth,
+                                anchorFirstPoster = newIn24Hours.isEmpty(),
                                 showAdultBadge = { viewModel.shouldShowAdultBadge(it.adult) },
                                 onSeeAll = {
                                     onOpenSection(
@@ -768,6 +811,16 @@ fun HomeScreen(
                                     )
                                 },
                                 onOpenMovie = onOpenMovie,
+                                onLongClickMovie = { movie ->
+                                    quickActionTarget = PosterQuickActionTarget(
+                                        mediaType = "movie",
+                                        targetId = movie.id,
+                                        title = movie.title,
+                                        posterUrl = movie.posterUrl,
+                                        rating = movie.rating,
+                                        onOpenDetails = { onOpenMovie(movie) },
+                                    )
+                                },
                             )
                         }
                     }
@@ -789,6 +842,16 @@ fun HomeScreen(
                                     )
                                 },
                                 onOpenTv = onOpenTv,
+                                onLongClickTv = { series ->
+                                    quickActionTarget = PosterQuickActionTarget(
+                                        mediaType = "tv",
+                                        targetId = series.id,
+                                        title = series.title,
+                                        posterUrl = series.posterUrl,
+                                        rating = series.rating,
+                                        onOpenDetails = { onOpenTv(series) },
+                                    )
+                                },
                             )
                         }
                     }
@@ -836,6 +899,16 @@ fun HomeScreen(
                                     )
                                 },
                                 onOpenMovie = onOpenMovie,
+                                onLongClickMovie = { movie ->
+                                    quickActionTarget = PosterQuickActionTarget(
+                                        mediaType = "movie",
+                                        targetId = movie.id,
+                                        title = movie.title,
+                                        posterUrl = movie.posterUrl,
+                                        rating = movie.rating,
+                                        onOpenDetails = { onOpenMovie(movie) },
+                                    )
+                                },
                             )
                         }
                     }
@@ -857,6 +930,16 @@ fun HomeScreen(
                                     )
                                 },
                                 onOpenTv = onOpenTv,
+                                onLongClickTv = { series ->
+                                    quickActionTarget = PosterQuickActionTarget(
+                                        mediaType = "tv",
+                                        targetId = series.id,
+                                        title = series.title,
+                                        posterUrl = series.posterUrl,
+                                        rating = series.rating,
+                                        onOpenDetails = { onOpenTv(series) },
+                                    )
+                                },
                             )
                         }
                     }
@@ -958,6 +1041,16 @@ fun HomeScreen(
                                                     width = posterWidth,
                                                     showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                                     onClick = { onOpenMovie(entry.movie) },
+                                                    onLongClick = {
+                                                        quickActionTarget = PosterQuickActionTarget(
+                                                            mediaType = "movie",
+                                                            targetId = entry.movie.id,
+                                                            title = entry.movie.title,
+                                                            posterUrl = entry.movie.posterUrl,
+                                                            rating = entry.movie.rating,
+                                                            onOpenDetails = { onOpenMovie(entry.movie) },
+                                                        )
+                                                    },
                                                 )
                                             }
                                             is OttMediaEntry.TvItem -> {
@@ -971,6 +1064,16 @@ fun HomeScreen(
                                                     width = posterWidth,
                                                     showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                                     onClick = { onOpenTv(entry.series) },
+                                                    onLongClick = {
+                                                        quickActionTarget = PosterQuickActionTarget(
+                                                            mediaType = "tv",
+                                                            targetId = entry.series.id,
+                                                            title = entry.series.title,
+                                                            posterUrl = entry.series.posterUrl,
+                                                            rating = entry.series.rating,
+                                                            onOpenDetails = { onOpenTv(entry.series) },
+                                                        )
+                                                    },
                                                 )
                                             }
                                         }
@@ -1113,6 +1216,16 @@ fun HomeScreen(
                                             width = posterWidth,
                                             showAdultBadge = viewModel.shouldShowAdultBadge(movie.adult),
                                             onClick = { onOpenMovie(movie) },
+                                            onLongClick = {
+                                                quickActionTarget = PosterQuickActionTarget(
+                                                    mediaType = "movie",
+                                                    targetId = movie.id,
+                                                    title = movie.title,
+                                                    posterUrl = movie.posterUrl,
+                                                    rating = movie.rating,
+                                                    onOpenDetails = { onOpenMovie(movie) },
+                                                )
+                                            },
                                         )
                                     }
                                 }
@@ -1177,6 +1290,16 @@ fun HomeScreen(
                                                     width = posterWidth,
                                                     showAdultBadge = viewModel.shouldShowAdultBadge(entry.movie.adult),
                                                     onClick = { onOpenMovie(entry.movie) },
+                                                    onLongClick = {
+                                                        quickActionTarget = PosterQuickActionTarget(
+                                                            mediaType = "movie",
+                                                            targetId = entry.movie.id,
+                                                            title = entry.movie.title,
+                                                            posterUrl = entry.movie.posterUrl,
+                                                            rating = entry.movie.rating,
+                                                            onOpenDetails = { onOpenMovie(entry.movie) },
+                                                        )
+                                                    },
                                                 )
                                             }
                                             is OttMediaEntry.TvItem -> {
@@ -1191,6 +1314,16 @@ fun HomeScreen(
                                                     width = posterWidth,
                                                     showAdultBadge = viewModel.shouldShowAdultBadge(entry.series.adult),
                                                     onClick = { onOpenTv(entry.series) },
+                                                    onLongClick = {
+                                                        quickActionTarget = PosterQuickActionTarget(
+                                                            mediaType = "tv",
+                                                            targetId = entry.series.id,
+                                                            title = entry.series.title,
+                                                            posterUrl = entry.series.posterUrl,
+                                                            rating = entry.series.rating,
+                                                            onOpenDetails = { onOpenTv(entry.series) },
+                                                        )
+                                                    },
                                                 )
                                             }
                                         }
@@ -1252,7 +1385,141 @@ fun HomeScreen(
         }
     }
     }
+
+    quickActionTarget?.let { target ->
+        val inWatchlist = watchlist.any { it.targetId == target.targetId }
+        val inFavorites = favorites.any { it.targetId == target.targetId }
+        AlertDialog(
+            onDismissRequest = { quickActionTarget = null },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = target.title,
+                    color = palette.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.glassSurface)
+                            .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp))
+                            .clickable {
+                                viewModel.toggleWatchlist(
+                                    mediaType = target.mediaType,
+                                    targetId = target.targetId,
+                                    title = target.title,
+                                    posterUrl = target.posterUrl,
+                                    rating = target.rating,
+                                )
+                                quickActionTarget = null
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("quick_option_watchlist"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (inWatchlist) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                            contentDescription = null,
+                            tint = palette.goldStar,
+                        )
+                        Text(
+                            text = if (inWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.glassSurface)
+                            .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp))
+                            .clickable {
+                                viewModel.toggleFavorite(
+                                    mediaType = target.mediaType,
+                                    targetId = target.targetId,
+                                    title = target.title,
+                                    posterUrl = target.posterUrl,
+                                    rating = target.rating,
+                                )
+                                quickActionTarget = null
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("quick_option_favorites"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (inFavorites) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = palette.goldStar,
+                        )
+                        Text(
+                            text = if (inFavorites) "Remove from Favorites" else "Add to Favorites",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accent.copy(alpha = 0.16f))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                quickActionTarget = null
+                                target.onOpenDetails()
+                            }
+                            .padding(horizontal = 14.dp)
+                            .testTag("quick_option_details"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = palette.accentBright,
+                        )
+                        Text(
+                            text = "Open Details",
+                            color = palette.accentBright,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { quickActionTarget = null },
+                    modifier = Modifier.height(48.dp),
+                ) {
+                    Text("Close", color = palette.textSecondary)
+                }
+            },
+            modifier = Modifier.testTag("poster_quick_options_dialog"),
+        )
+    }
 }
+
+private data class PosterQuickActionTarget(
+    val mediaType: String,
+    val targetId: String,
+    val title: String,
+    val posterUrl: String,
+    val rating: Double,
+    val onOpenDetails: () -> Unit,
+)
 
 @Composable
 private fun HeroLoadingPlaceholder() {
@@ -2187,9 +2454,11 @@ private fun MovieRowSection(
     movies: List<Movie>,
     badgeLabel: String?,
     posterWidth: Dp = 136.dp,
+    anchorFirstPoster: Boolean = false,
     showAdultBadge: (Movie) -> Boolean = { false },
     onSeeAll: () -> Unit,
     onOpenMovie: (Movie) -> Unit,
+    onLongClickMovie: ((Movie) -> Unit)? = null,
 ) {
     Column(modifier = Modifier.padding(top = 22.dp)) {
         HomeSectionHeader(title = title, onSeeAll = onSeeAll)
@@ -2198,7 +2467,7 @@ private fun MovieRowSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(movies, key = { "${title}_${it.id}" }) { movie ->
+            itemsIndexed(movies, key = { _, it -> "${title}_${it.id}" }) { index, movie ->
                 PosterCard(
                     title = movie.title,
                     posterUrl = movie.posterUrl,
@@ -2208,7 +2477,13 @@ private fun MovieRowSection(
                     year = movie.releaseDate.take(4).ifBlank { null },
                     width = posterWidth,
                     showAdultBadge = showAdultBadge(movie),
+                    modifier = if (anchorFirstPoster && index == 0) {
+                        Modifier.tourAnchor(TourAnchorKey.HOME_POSTER_CARD)
+                    } else {
+                        Modifier
+                    },
                     onClick = { onOpenMovie(movie) },
+                    onLongClick = onLongClickMovie?.let { handler -> { handler(movie) } },
                 )
             }
         }
@@ -2223,6 +2498,7 @@ private fun TvRowSection(
     showAdultBadge: (TvSeries) -> Boolean = { false },
     onSeeAll: () -> Unit,
     onOpenTv: (TvSeries) -> Unit,
+    onLongClickTv: ((TvSeries) -> Unit)? = null,
 ) {
     Column(modifier = Modifier.padding(top = 22.dp)) {
         HomeSectionHeader(title = title, onSeeAll = onSeeAll)
@@ -2242,6 +2518,7 @@ private fun TvRowSection(
                     width = posterWidth,
                     showAdultBadge = showAdultBadge(series),
                     onClick = { onOpenTv(series) },
+                    onLongClick = onLongClickTv?.let { handler -> { handler(series) } },
                 )
             }
         }

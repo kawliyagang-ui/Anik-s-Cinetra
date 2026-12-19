@@ -140,6 +140,7 @@ import com.example.ui.player.StreamRipResolverDialog
 import com.example.theme.ThemePreferencesStore
 import com.example.theme.AppThemeState
 import com.example.ui.splash.CinetraAppOpeningSplash
+import com.example.ui.splash.StartupDeferralPolicy
 import com.example.ui.recovery.CinetraStartupRecoveryScreen
 import com.example.ui.recovery.StartupRecoveryHelper
 import android.Manifest
@@ -156,8 +157,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.screens.ActivePlayerRequest
 import com.example.ui.screens.AdminMultiServerEmbedPlayer
 import com.example.ui.screens.AppearanceAndThemeScreen
-import com.example.ui.screens.AppTourDialog
 import com.example.ui.screens.CatalogBrowseScreen
+import com.example.ui.tour.CinetraCoachMarkOverlay
+import com.example.ui.tour.CinetraTourEngine
+import com.example.ui.tour.LocalTourAnchors
+import com.example.ui.tour.TourAnchorKey
+import com.example.ui.tour.TourAnchorRegistry
+import com.example.ui.tour.TourSessionState
+import com.example.ui.tour.TourTransitionResult
+import com.example.ui.tour.tourAnchor
 import com.example.ui.screens.DetailsLayoutCustomizeSheet
 import com.example.ui.screens.FirstOpenFanCardDialog
 import com.example.ui.screens.HomeLayoutCustomizeSheet
@@ -182,7 +190,10 @@ import com.example.ui.security.AppLockOverlay
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -214,7 +225,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        runCatching { ReleaseNotificationHelper.ensureChannel(applicationContext) }
         runCatching { consumeOpenDownloadsIntent(intent) }
         runCatching { consumeNotificationDeepLinkIntent(intent) }
         val themeStore = runCatching { ThemePreferencesStore(applicationContext) }.getOrNull()
@@ -313,6 +323,7 @@ fun CinetraMainRoot(
     }
     val isConnected by context.observeNetworkConnected().collectAsStateWithLifecycle(initialValue = true)
     var splashOpeningVisible by remember { mutableStateOf(!isInPipMode) }
+    var homeFirstFrameReady by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -325,16 +336,19 @@ fun CinetraMainRoot(
             }
             CinetraMainShell(
                 isInPipMode = isInPipMode,
+                isOpeningSplashVisible = splashOpeningVisible,
                 themePreferencesStore = resolvedThemeStore,
                 openDownloadsSignal = openDownloadsSignal,
                 notificationDeepLinkTarget = notificationDeepLinkTarget,
                 notificationDeepLinkSignal = notificationDeepLinkSignal,
                 onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
+                onFirstFrameRendered = { homeFirstFrameReady = true },
             )
         }
 
         if (splashOpeningVisible) {
             CinetraAppOpeningSplash(
+                isHomeReady = homeFirstFrameReady,
                 onDismiss = { splashOpeningVisible = false },
             )
         }
@@ -344,11 +358,13 @@ fun CinetraMainRoot(
 @Composable
 private fun CinetraMainShell(
     isInPipMode: Boolean,
+    isOpeningSplashVisible: Boolean = false,
     themePreferencesStore: ThemePreferencesStore,
     openDownloadsSignal: Int = 0,
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
     onNotificationDeepLinkConsumed: () -> Unit = {},
+    onFirstFrameRendered: () -> Unit = {},
 ) {
     val viewModel: MainViewModel = viewModel(
         factory = viewModelFactory {
@@ -404,6 +420,7 @@ private fun CinetraMainShell(
     val fanProfileState by viewModel.fanProfileState.collectAsStateWithLifecycle()
     val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
     val appUiPrefs by viewModel.appUiPrefs.collectAsStateWithLifecycle()
+    val appUiPrefsLoaded by viewModel.appUiPrefsLoaded.collectAsStateWithLifecycle()
     val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
@@ -424,7 +441,10 @@ private fun CinetraMainShell(
     var showPrivateZoneScreen by remember { mutableStateOf(false) }
     var showHomeLayoutSheet by remember { mutableStateOf(false) }
     var showDetailsLayoutSheet by remember { mutableStateOf(false) }
-    var showAppTourDialog by remember { mutableStateOf(false) }
+    val homeTourRegistry = remember { TourAnchorRegistry() }
+    var homeTourSession by remember { mutableStateOf(TourSessionState()) }
+    var autoHomeTourTriggered by remember { mutableStateOf(false) }
+    var pendingReplayPlayerTour by remember { mutableStateOf(false) }
     var showPlayerSettings by remember { mutableStateOf(false) }
     var showAppearanceSettings by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
@@ -582,20 +602,38 @@ private fun CinetraMainShell(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.attachUpdatesSeenPrefs(context)
-        viewModel.ensureAutoFanProfile()
-        val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        if (permissionAlreadyGranted) {
-            viewModel.setNotificationPromptShown(true)
-            showFirstLaunchDialog = false
-        } else if (viewModel.shouldShowNotificationPrompt()) {
-            showFirstLaunchDialog = true
+        withFrameNanos { }
+        onFirstFrameRendered()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.attachUpdatesSeenPrefsAsync(context)
+        launch(Dispatchers.IO) {
+            delay(StartupDeferralPolicy.FIRST_FRAME_IDLE_DELAY_MS)
+            runCatching { ReleaseNotificationHelper.ensureChannel(context.applicationContext) }
         }
-        checkForAppUpdate(false)
+        launch {
+            delay(StartupDeferralPolicy.PROFILE_SYNC_DELAY_MS)
+            viewModel.ensureAutoFanProfile()
+        }
+        launch {
+            delay(StartupDeferralPolicy.NOTIFICATION_PROMPT_DELAY_MS)
+            val permissionAlreadyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            if (permissionAlreadyGranted) {
+                viewModel.setNotificationPromptShown(true)
+                showFirstLaunchDialog = false
+            } else if (viewModel.shouldShowNotificationPrompt()) {
+                showFirstLaunchDialog = true
+            }
+        }
+        launch {
+            delay(StartupDeferralPolicy.UPDATE_CHECK_DELAY_MS)
+            checkForAppUpdate(false)
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -735,6 +773,11 @@ private fun CinetraMainShell(
                     activeUniversalPlayer = null
                 }
             } else null,
+            playerTourSeenV187 = appUiPrefs.playerTourSeenV187,
+            playerTourPrefsLoaded = appUiPrefsLoaded,
+            forceReplayPlayerTour = pendingReplayPlayerTour,
+            onMarkPlayerTourSeen = viewModel::markPlayerTourSeenV187,
+            onReplayPlayerTourConsumed = { pendingReplayPlayerTour = false },
             onExit = {
                 miniPlayerSession = null
                 activeUniversalPlayer = null
@@ -778,7 +821,72 @@ private fun CinetraMainShell(
         showTermsAndConditions ||
         showSecurityPolicy
 
-    CompositionLocalProvider(LocalCompactChipsEnabled provides appUiPrefs.compactChipsEnabled) {
+    val handleHomeTourResult: (TourTransitionResult) -> Unit = { result ->
+        homeTourSession = result.nextState
+        if (result.finished && result.shouldPersistSeen) {
+            viewModel.markHomeTourSeenV187()
+        }
+    }
+
+    val startHomeTour: (Boolean) -> Unit = { replay ->
+        selectedMovie = null
+        selectedTv = null
+        activeBrowseDestination = null
+        showLocalLibrary = false
+        showDownloadsScreen = false
+        showSearchScreen = false
+        showNew24HoursScreen = false
+        showLiveSportsScreen = false
+        showPrivateZoneScreen = false
+        showPlayerSettings = false
+        showAppearanceSettings = false
+        showPrivacyPolicy = false
+        showTermsAndConditions = false
+        showSecurityPolicy = false
+        showNotifications = false
+        currentTab = MainTab.HOME
+        homeTourSession = CinetraTourEngine.startTour(CinetraTourEngine.HOME_TOUR_STEPS, replay = replay)
+    }
+
+    LaunchedEffect(
+        isOpeningSplashVisible,
+        appUiPrefsLoaded,
+        appUiPrefs.appTourSeenV187,
+        isAppLocked,
+        showFirstLaunchDialog,
+        fanProfileState.firstRevealPendingPin,
+        availableUpdate,
+        isSubScreenOpen,
+        currentTab,
+    ) {
+        if (autoHomeTourTriggered || homeTourSession.isActive) return@LaunchedEffect
+        val blocked = isOpeningSplashVisible ||
+            isAppLocked ||
+            showFirstLaunchDialog ||
+            fanProfileState.firstRevealPendingPin != null ||
+            availableUpdate != null ||
+            activeAdGate != null ||
+            activeUniversalPlayer != null ||
+            activePlayer != null ||
+            isSubScreenOpen ||
+            currentTab != MainTab.HOME
+        if (CinetraTourEngine.shouldAutoShowTour(
+                prefsLoaded = appUiPrefsLoaded,
+                seenFlag = appUiPrefs.appTourSeenV187,
+                isBlockedByOtherOverlay = blocked,
+            )
+        ) {
+            autoHomeTourTriggered = true
+            kotlinx.coroutines.delay(250L)
+            homeTourSession = CinetraTourEngine.startTour(CinetraTourEngine.HOME_TOUR_STEPS, replay = false)
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalCompactChipsEnabled provides appUiPrefs.compactChipsEnabled,
+        LocalTourAnchors provides homeTourRegistry,
+    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     CinetraGlassBackground {
         Scaffold(
             containerColor = Color.Transparent,
@@ -922,6 +1030,13 @@ private fun CinetraMainShell(
                                                 currentTab = tab
                                             }
                                             .padding(vertical = 6.dp, horizontal = 2.dp)
+                                            .then(
+                                                when (tab) {
+                                                    MainTab.SETTINGS -> Modifier.tourAnchor(TourAnchorKey.HOME_BOTTOM_SETTINGS)
+                                                    MainTab.DOWNLOADS -> Modifier.tourAnchor(TourAnchorKey.HOME_BOTTOM_DOWNLOADS_BAR)
+                                                    else -> Modifier
+                                                }
+                                            )
                                             .testTag(tab.tag),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1197,7 +1312,11 @@ private fun CinetraMainShell(
                         isCheckingForUpdates = isCheckingForUpdates,
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                         onOpenDetailsLayoutCustomize = { showDetailsLayoutSheet = true },
-                        onOpenAppTour = { showAppTourDialog = true },
+                        onOpenAppTour = { startHomeTour(true) },
+                        onReplayPlayerTour = {
+                            pendingReplayPlayerTour = true
+                            viewModel.showMessage("Player Tour will start next time you open a video")
+                        },
                         onOpenPrivateZone = { showPrivateZoneScreen = true },
                     )
                 }
@@ -1205,7 +1324,17 @@ private fun CinetraMainShell(
         }
     }
     }
-}
+    if (homeTourSession.isActive) {
+        CinetraCoachMarkOverlay(
+            session = homeTourSession,
+            registry = homeTourRegistry,
+            onNext = { handleHomeTourResult(CinetraTourEngine.nextStep(homeTourSession)) },
+            onSkip = { handleHomeTourResult(CinetraTourEngine.skipTour(homeTourSession)) },
+            testTagPrefix = "home_tour",
+        )
+    }
+    }
+    }
 
     if (showHomeLayoutSheet) {
         HomeLayoutCustomizeSheet(
@@ -1227,16 +1356,6 @@ private fun CinetraMainShell(
             onSelectPosterSize = viewModel::setDetailsPosterSize,
             onResetDefault = viewModel::resetDetailsLayoutToDefault,
             onDismiss = { showDetailsLayoutSheet = false },
-        )
-    }
-
-    if (showAppTourDialog) {
-        AppTourDialog(
-            onFinished = {
-                viewModel.markAppTourCompleted()
-                showAppTourDialog = false
-            },
-            onDismiss = { showAppTourDialog = false },
         )
     }
 

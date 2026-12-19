@@ -720,6 +720,7 @@ fun PlayerQuickSettingsDialog(
     onToggleDataSaver: ((Boolean) -> Unit)? = null,
     onSelectServer: ((Int) -> Unit)? = null,
     onSwitchToEmbedServer: ((PlaybackServerOption) -> Unit)? = null,
+    onReplayPlayerTour: (() -> Unit)? = null,
     availableWidthDp: Dp = 0.dp,
     availableHeightDp: Dp = 0.dp,
     onDismiss: () -> Unit,
@@ -1119,6 +1120,25 @@ fun PlayerQuickSettingsDialog(
             } else {
                 leftColumn()
                 rightColumn()
+            }
+
+            if (onReplayPlayerTour != null) {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onReplayPlayerTour()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("player_tour_replay_btn"),
+                ) {
+                    Text(
+                        text = "Player Tour (বাংলা গাইড)",
+                        color = palette.accentBright,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
 
             SheetDoneButton(onDismiss = onDismiss, compact = spec.isLandscape)

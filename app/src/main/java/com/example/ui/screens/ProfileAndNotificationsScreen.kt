@@ -107,6 +107,7 @@ fun SettingsScreen(
     onOpenHomeLayoutCustomize: () -> Unit = {},
     onOpenDetailsLayoutCustomize: () -> Unit = {},
     onOpenAppTour: () -> Unit = {},
+    onReplayPlayerTour: () -> Unit = {},
     onOpenPrivateZone: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -488,6 +489,7 @@ fun SettingsScreen(
                         onClearWatchHistory = viewModel::clearWatchHistory,
                         onClearSearchHistory = viewModel::clearSearchHistory,
                         onOpenAppTour = onOpenAppTour,
+                        onReplayPlayerTour = onReplayPlayerTour,
                         onCheckForUpdates = onCheckForUpdates,
                         onOpenWebsite = ::launchExternalUrl,
                         onOpenPrivacyPolicy = onOpenPrivacyPolicy,

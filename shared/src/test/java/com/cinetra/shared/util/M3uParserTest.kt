@@ -101,6 +101,36 @@ class M3uParserTest {
     }
 
     @Test
+    fun chunkChannelsSplits531ItemsIntoSixFirestoreSafeChunks() {
+        val channels = (1..531).map { i ->
+            LiveSportsChannel(
+                id = "ch_${i.toString().padStart(4, '0')}",
+                name = "Sports Live Channel HD $i",
+                logoUrl = "https://example.invalid/logos/channel_$i.png",
+                groupTitle = if (i % 3 == 0) "Cricket" else if (i % 3 == 1) "Football" else "Tennis",
+                streamUrl = "https://example.invalid/streams/sports/$i/index.m3u8",
+            )
+        }
+        val plan = M3uParser.buildPublishPlan(channels = channels, sourceType = "url")
+        assertEquals(531, plan.configFields["channelCount"])
+        assertEquals(6, plan.configFields["chunksCount"])
+        assertEquals("url", plan.configFields["sourceType"])
+        assertEquals(listOf("chunk_0", "chunk_1", "chunk_2", "chunk_3", "chunk_4", "chunk_5"), plan.chunks.map { it.first })
+
+        val sizes = plan.chunks.map { (_, data) -> (data["channels"] as List<*>).size }
+        assertEquals(listOf(100, 100, 100, 100, 100, 31), sizes)
+
+        // Ensure every serialized chunk stays comfortably below Firestore's 1 MiB doc limit
+        plan.chunks.forEach { (_, data) ->
+            val estBytes = (data["channels"] as List<*>).sumOf { entry ->
+                val map = entry as Map<*, *>
+                map.values.sumOf { (it?.toString()?.length ?: 0) * 3 } + 128
+            } + 64
+            assertTrue("Expected chunk bytes < ${M3uParser.MAX_CHUNK_BYTES} but got $estBytes", estBytes < M3uParser.MAX_CHUNK_BYTES)
+        }
+    }
+
+    @Test
     fun buildPublishPlanOmitsSourceUrlAndRoundTripsThroughRawChunkMapper() {
         val channels = listOf(
             LiveSportsChannel(

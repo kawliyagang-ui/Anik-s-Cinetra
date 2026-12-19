@@ -2,10 +2,12 @@ package com.cinetra.shared.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -532,6 +534,7 @@ fun BrandedPosterPlaceholder(
 /**
  * Frosted Glass Poster Card for movies and TV series.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     title: String,
@@ -544,6 +547,7 @@ fun PosterCard(
     year: String? = null,
     backdropUrl: String = "",
     showAdultBadge: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val palette = CinetraTheme.palette
     val cardBorderColor = if (palette.isDark) Color.White.copy(alpha = 0.24f) else palette.glassBorder
@@ -554,7 +558,10 @@ fun PosterCard(
         modifier = modifier
             .width(width)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         Box(
             modifier = Modifier

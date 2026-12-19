@@ -3,6 +3,8 @@ package com.cinetra.admin.data
 import android.util.Log
 import com.cinetra.admin.viewmodel.AdminFanCardUserItem
 import com.cinetra.admin.viewmodel.FanCardUsersLogic
+import com.cinetra.admin.viewmodel.LiveSportsPublishLogic
+import com.cinetra.admin.viewmodel.LiveSportsPublishOutcome
 import com.cinetra.shared.model.AdminRecord
 import com.cinetra.shared.model.AppNotification
 import com.cinetra.shared.model.AppSettings
@@ -29,6 +31,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 class CinetraAdminRepository(
     private val db: FirebaseFirestore,
@@ -53,6 +57,8 @@ class CinetraAdminRepository(
         return auth.currentUser?.uid
             ?: throw IllegalStateException("Administrator must be signed in ($BOOTSTRAP_ADMIN_EMAIL).")
     }
+
+    fun currentAdminEmail(): String? = auth.currentUser?.email
 
     private fun describeError(e: Throwable, fallback: String): String {
         val fe = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
@@ -584,62 +590,242 @@ class CinetraAdminRepository(
         db.collection("app_settings").document("providers").set(payload).await()
     }
 
+    private suspend fun verifyLiveAdminSessionForWrite(): Result<com.google.firebase.auth.FirebaseUser> {
+        val user = auth.currentUser
+            ?: return Result.failure(
+                IllegalStateException(
+                    LiveSportsPublishLogic.validateAdminSession(
+                        isSignedIn = false,
+                        email = null,
+                        emailVerified = false,
+                        hasAdminRecord = false,
+                    )!!
+                )
+            )
+
+        // Force-check token state with timeout so stale sessions fail cleanly instead of hanging.
+        val tokenResult = try {
+            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                user.getIdToken(false).await()
+            }
+            Result.success(Unit)
+        } catch (t: TimeoutCancellationException) {
+            Result.failure(
+                IllegalStateException(
+                    LiveSportsPublishLogic.formatPublishError(t, databaseId, user.email, "auth token check"),
+                    t,
+                )
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    "Firebase Auth session expired or unavailable (${e.localizedMessage ?: "error"}). Please sign in again as $BOOTSTRAP_ADMIN_EMAIL.",
+                    e,
+                )
+            )
+        }
+        if (tokenResult.isFailure) {
+            return Result.failure(tokenResult.exceptionOrNull()!!)
+        }
+
+        // Check /admins/{uid} record OR verified bootstrap admin email.
+        val hasAdminDoc = try {
+            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                val docSnap = db.collection("admins").document(user.uid).get(Source.SERVER).await()
+                docSnap.exists() && (docSnap.getBoolean("active") ?: true)
+            }
+        } catch (t: TimeoutCancellationException) {
+            return Result.failure(
+                IllegalStateException(
+                    LiveSportsPublishLogic.formatPublishError(t, databaseId, user.email, "admin verification"),
+                    t,
+                )
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Admin doc lookup failed (${e.message}), falling back to email claim check")
+            false
+        }
+
+        val sessionProblem = LiveSportsPublishLogic.validateAdminSession(
+            isSignedIn = true,
+            email = user.email,
+            emailVerified = user.isEmailVerified,
+            hasAdminRecord = hasAdminDoc,
+        )
+        if (sessionProblem != null) {
+            return Result.failure(IllegalStateException(sessionProblem))
+        }
+        return Result.success(user)
+    }
+
     suspend fun publishLiveSportsPlaylist(
         channels: List<com.cinetra.shared.model.LiveSportsChannel>,
         sourceType: String,
-    ): Result<Unit> {
-        return runSimple("live_sports/config", OperationType.WRITE) {
-            val user = auth.currentUser
-                ?: throw IllegalStateException("Please sign in as administrator ($BOOTSTRAP_ADMIN_EMAIL) to publish Live Sports.")
-            require(channels.isNotEmpty()) { "Playlist has no valid channels to publish." }
-            runCatching { user.getIdToken(false).await() }
+        onProgress: (currentChunk: Int, totalChunks: Int, phase: String) -> Unit = { _, _, _ -> },
+    ): Result<LiveSportsPublishOutcome> {
+        if (channels.isEmpty()) {
+            return Result.failure(IllegalStateException("Playlist has no valid channels to publish."))
+        }
+        var currentPhase = "admin auth verification"
+        return try {
+            onProgress(0, 0, "Verifying admin session...")
+            val user = verifyLiveAdminSessionForWrite().getOrElse { err ->
+                return Result.failure(err)
+            }
 
             val plan = com.cinetra.shared.util.M3uParser.buildPublishPlan(
                 channels = channels,
                 sourceType = sourceType,
             )
+            val totalChunks = plan.chunks.size
             val configRef = db.collection("live_sports").document("config")
             val chunksRef = configRef.collection("chunks")
-
-            // Write new chunks first so readers never see a half-empty playlist during updates
             val newChunkIds = plan.chunks.map { it.first }.toSet()
-            plan.chunks.chunked(200).forEach { slice ->
-                val batch = db.batch()
-                slice.forEach { (docId, payload) ->
-                    batch.set(chunksRef.document(docId), payload)
+            val normalizedSource = plan.configFields["sourceType"] as? String ?: "file"
+
+            Log.d(
+                TAG,
+                "Publishing live_sports: channels=${channels.size}, chunks=$totalChunks, source=$normalizedSource, db=$databaseId, user=${user.email}"
+            )
+
+            // 1. Write chunks sequentially first (with progress + per-chunk timeout)
+            //    so the main app never observes a half-published playlist.
+            plan.chunks.forEachIndexed { index, (docId, payload) ->
+                val chunkNum = index + 1
+                currentPhase = "chunk $chunkNum/$totalChunks"
+                onProgress(chunkNum, totalChunks, "Publishing chunk $chunkNum/$totalChunks...")
+                try {
+                    withTimeout(LiveSportsPublishLogic.CHUNK_WRITE_TIMEOUT_MS) {
+                        chunksRef.document(docId).set(payload).await()
+                    }
+                } catch (fe: FirebaseFirestoreException) {
+                    if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && index == 0) {
+                        // Force-refresh auth token once and retry first chunk
+                        withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                            user.getIdToken(true).await()
+                        }
+                        withTimeout(LiveSportsPublishLogic.CHUNK_WRITE_TIMEOUT_MS) {
+                            chunksRef.document(docId).set(payload).await()
+                        }
+                    } else {
+                        throw fe
+                    }
                 }
-                batch.commit().await()
             }
 
-            // Update config metadata (intentionally omits source URL to avoid storing credentials)
+            // 2. Write config metadata LAST (intentionally omits source URL to avoid storing credentials)
+            currentPhase = "metadata update (live_sports/config)"
+            onProgress(totalChunks, totalChunks, "Finalizing playlist metadata...")
             val configPayload = plan.configFields.toMutableMap().apply {
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            configRef.set(configPayload).await()
-
-            // Remove any leftover stale chunk docs from a larger previous playlist
-            val existingChunks = chunksRef.get().await()
-            val staleDocs = existingChunks.documents.filter { it.id !in newChunkIds }
-            staleDocs.chunked(400).forEach { slice ->
-                val cleanupBatch = db.batch()
-                slice.forEach { cleanupBatch.delete(it.reference) }
-                cleanupBatch.commit().await()
+            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                configRef.set(configPayload).await()
             }
+
+            // 3. Best-effort cleanup of stale chunk docs from a larger previous playlist
+            var staleDeleted = 0
+            var cleanupWarning: String? = null
+            try {
+                currentPhase = "old chunk cleanup"
+                onProgress(totalChunks, totalChunks, "Cleaning old chunks...")
+                val existingSnapshot = withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                    chunksRef.get(Source.SERVER).await()
+                }
+                val staleIds = LiveSportsPublishLogic.computeStaleChunkIds(
+                    existingIds = existingSnapshot.documents.map { it.id },
+                    newChunkIds = newChunkIds,
+                )
+                if (staleIds.isNotEmpty()) {
+                    staleIds.chunked(400).forEach { slice ->
+                        withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                            val cleanupBatch = db.batch()
+                            slice.forEach { staleId ->
+                                cleanupBatch.delete(chunksRef.document(staleId))
+                            }
+                            cleanupBatch.commit().await()
+                        }
+                        staleDeleted += slice.size
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (ce !is TimeoutCancellationException) throw ce
+                cleanupWarning = "Playlist published, but cleaning old chunks timed out."
+                Log.w(TAG, "live_sports stale chunk cleanup timed out", ce)
+            } catch (e: Exception) {
+                cleanupWarning = "Playlist published, but old chunk cleanup failed: ${e.localizedMessage ?: "error"}"
+                Log.w(TAG, "live_sports stale chunk cleanup failed", e)
+            }
+
+            Log.d(
+                TAG,
+                "Published live_sports successfully: channels=${channels.size}, chunks=$totalChunks, staleDeleted=$staleDeleted, db=$databaseId"
+            )
+            Result.success(
+                LiveSportsPublishOutcome(
+                    channelCount = channels.size,
+                    chunksCount = totalChunks,
+                    sourceType = normalizedSource,
+                    staleDeletedCount = staleDeleted,
+                    cleanupWarning = cleanupWarning,
+                )
+            )
+        } catch (timeout: TimeoutCancellationException) {
+            val detail = LiveSportsPublishLogic.formatPublishError(timeout, databaseId, auth.currentUser?.email, currentPhase)
+            Log.e(TAG, "publishLiveSportsPlaylist timeout: $detail", timeout)
+            handleFirestoreError(timeout, OperationType.WRITE, "live_sports/config", auth.currentUser?.uid, auth.currentUser?.email)
+            Result.failure(IllegalStateException(detail, timeout))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val detail = LiveSportsPublishLogic.formatPublishError(e, databaseId, auth.currentUser?.email, currentPhase)
+            Log.e(TAG, "publishLiveSportsPlaylist failed: $detail", e)
+            handleFirestoreError(e, OperationType.WRITE, "live_sports/config", auth.currentUser?.uid, auth.currentUser?.email)
+            Result.failure(IllegalStateException(detail, e))
         }
     }
 
     suspend fun removeLiveSportsPlaylist(): Result<Unit> {
-        return runSimple("live_sports/config", OperationType.DELETE) {
-            val configRef = db.collection("live_sports").document("config")
-            val oldChunks = configRef.collection("chunks").get().await()
-            oldChunks.documents.chunked(400).forEach { slice ->
-                val batch = db.batch()
-                for (doc in slice) {
-                    batch.delete(doc.reference)
-                }
-                batch.commit().await()
+        var currentPhase = "admin auth verification"
+        return try {
+            verifyLiveAdminSessionForWrite().getOrElse { err ->
+                return Result.failure(err)
             }
-            configRef.delete().await()
+            val configRef = db.collection("live_sports").document("config")
+            currentPhase = "reading old chunks"
+            val oldChunks = withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                configRef.collection("chunks").get(Source.SERVER).await()
+            }
+            currentPhase = "deleting old chunks"
+            oldChunks.documents.chunked(400).forEach { slice ->
+                withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                    val batch = db.batch()
+                    for (doc in slice) {
+                        batch.delete(doc.reference)
+                    }
+                    batch.commit().await()
+                }
+            }
+            currentPhase = "deleting config doc"
+            withTimeout(LiveSportsPublishLogic.META_OP_TIMEOUT_MS) {
+                configRef.delete().await()
+            }
+            Result.success(Unit)
+        } catch (timeout: TimeoutCancellationException) {
+            val detail = LiveSportsPublishLogic.formatPublishError(timeout, databaseId, auth.currentUser?.email, currentPhase)
+            Log.e(TAG, "removeLiveSportsPlaylist timeout: $detail", timeout)
+            Result.failure(IllegalStateException(detail, timeout))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val detail = LiveSportsPublishLogic.formatPublishError(e, databaseId, auth.currentUser?.email, currentPhase)
+            Log.e(TAG, "removeLiveSportsPlaylist failed: $detail", e)
+            handleFirestoreError(e, OperationType.DELETE, "live_sports/config", auth.currentUser?.uid, auth.currentUser?.email)
+            Result.failure(IllegalStateException(detail, e))
         }
     }
 
@@ -655,8 +841,10 @@ class CinetraAdminRepository(
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "live_sports/config")
-                    throw error
+                    val detail = describeError(fe ?: error, "Failed to read live_sports/config")
+                    Log.e(TAG, "observeLiveSportsConfig error: $detail", fe ?: error)
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "live_sports/config", uid, auth.currentUser?.email)
+                    throw IllegalStateException(detail, fe ?: error)
                 }
         )
     }

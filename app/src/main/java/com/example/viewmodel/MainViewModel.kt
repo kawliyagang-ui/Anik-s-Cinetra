@@ -92,6 +92,8 @@ import com.example.notifications.ReleaseNotificationHelper
 import com.cinetra.shared.model.FollowedSeriesRecord
 import com.cinetra.shared.model.PosterSizePreference
 import com.cinetra.shared.model.TitleReview
+import com.example.ui.splash.HomeBootstrapDecision
+import com.example.ui.splash.StartupDeferralPolicy
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
@@ -609,8 +611,13 @@ class MainViewModel(
             initialValue = LocalFanProfileState(),
         ) ?: MutableStateFlow(LocalFanProfileState()).asStateFlow()
 
+    private val _appUiPrefsLoaded = MutableStateFlow(appUiPreferencesStore == null)
+    val appUiPrefsLoaded: StateFlow<Boolean> = _appUiPrefsLoaded.asStateFlow()
+
     val appUiPrefs: StateFlow<AppUiPreferencesState> =
-        appUiPreferencesStore?.stateFlow?.stateIn(
+        appUiPreferencesStore?.stateFlow?.onEach {
+            _appUiPrefsLoaded.value = true
+        }?.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = AppUiPreferencesState(),
@@ -677,6 +684,14 @@ class MainViewModel(
         _seenUpdateKeys.value = saved
     }
 
+    fun attachUpdatesSeenPrefsAsync(context: android.content.Context) {
+        if (updatesPrefs != null) return
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { attachUpdatesSeenPrefs(appContext) }
+        }
+    }
+
     val unifiedUpdates: StateFlow<List<com.example.data.UnifiedUpdateItem>> = combine(
         newIn24Hours,
         notificationsState,
@@ -716,18 +731,7 @@ class MainViewModel(
 
     init {
         refreshTmdb(force = false)
-        downloadManager.recoverInterruptedIfAny()
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val alertsEnabled = runCatching {
-                    localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
-                }.getOrDefault(true)
-                ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
-                onNewReleaseAlertsSync(alertsEnabled)
-            }.onFailure { e ->
-                Log.w(TAG, "Topic subscription sync failed on startup: ${e.message}")
-            }
-        }
+        // Security fail-safe & App Lock check run immediately on IO so lock never flashes open
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 securityStore?.migrateSafetyDefaultsIfNeeded()
@@ -743,7 +747,27 @@ class MainViewModel(
                 Log.w(TAG, "Safety migration or app lock check failed on startup: ${e.message}")
             }
         }
+        // Defer interrupted download recovery briefly past first frame
         viewModelScope.launch(Dispatchers.IO) {
+            delay(StartupDeferralPolicy.FIRST_FRAME_IDLE_DELAY_MS)
+            runCatching { downloadManager.recoverInterruptedIfAny() }
+                .onFailure { e -> Log.w(TAG, "Interrupted download recovery failed: ${e.message}") }
+        }
+        // Defer WorkManager / FCM topic sync until after Home settles
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(StartupDeferralPolicy.WORKMANAGER_SYNC_DELAY_MS)
+            runCatching {
+                val alertsEnabled = runCatching {
+                    localLibrary.notificationPreferences.first().notifyNewReleaseAlerts
+                }.getOrDefault(true)
+                ReleaseNotificationHelper.syncTopicSubscription(alertsEnabled)
+                onNewReleaseAlertsSync(alertsEnabled)
+            }.onFailure { e ->
+                Log.w(TAG, "Topic subscription sync failed on startup: ${e.message}")
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(StartupDeferralPolicy.FOLLOWED_SYNC_DELAY_MS)
             runCatching {
                 val followed = followedSeriesStore?.getSnapshot().orEmpty()
                 onFollowedSeriesSync(followed.isNotEmpty())
@@ -754,6 +778,7 @@ class MainViewModel(
         // Debounced (~2s) automatic Google Cinetra Sync whenever local library or non-PIN settings change
         if (profileAndSyncRepository != null) {
             viewModelScope.launch(Dispatchers.IO) {
+                delay(StartupDeferralPolicy.PROFILE_SYNC_DELAY_MS)
                 runCatching {
                     combine(
                         watchlist,
@@ -845,43 +870,33 @@ class MainViewModel(
                     return@launch
                 }
 
-                val cached = homeCatalogCacheStore?.readIfFresh(nowMs = nowMs, todayDate = todayIso)
-                if (cached != null &&
-                    (cached.trendingMovies.isNotEmpty() || cached.latestMovies.isNotEmpty() || cached.popularMovies.isNotEmpty())
-                ) {
-                    _tmdbState.value = TmdbDiscoveryState(
-                        isLoading = false,
-                        isRefreshing = false,
-                        fetchedAtMs = cached.fetchedAtMs,
-                        fetchedDate = cached.fetchedDate,
-                        trending = cached.trending,
-                        trendingMovies = cached.trendingMovies,
-                        trendingTv = cached.trendingTv,
-                        popularMovies = cached.popularMovies,
-                        latestMovies = cached.latestMovies,
-                        topRatedMovies = cached.topRatedMovies,
-                        popularTv = cached.popularTv,
-                        latestTv = cached.latestTv,
-                        netflixMovies = cached.ottMoviesByPlatform[OttPlatform.NETFLIX.key].orEmpty(),
-                        primeMovies = cached.ottMoviesByPlatform[OttPlatform.PRIME.key].orEmpty(),
-                        disneyMovies = cached.ottMoviesByPlatform[OttPlatform.DISNEY.key].orEmpty(),
-                        ottMoviesByPlatform = cached.ottMoviesByPlatform,
-                        ottTvByPlatform = cached.ottTvByPlatform,
-                        topRatedTv = cached.topRatedTv,
-                        upcomingMovies = cached.upcomingMovies,
-                        upcomingTv = cached.upcomingTv,
-                        genres = cached.genres,
-                        moviesPage = 1,
-                        moviesTotalPages = cached.moviesTotalPages.coerceAtLeast(1),
-                        tvPage = 1,
-                        tvTotalPages = cached.tvTotalPages.coerceAtLeast(1),
-                        todayReleasedMovies = cached.todayReleasedMovies,
-                        todayReleasedTv = cached.todayReleasedTv,
-                    )
-                    if (_languageMoviesState.value.isEmpty() && _languageTvState.value.isEmpty()) {
-                        setLanguageFilter(_selectedLanguageFilter.value)
+                val lookup = homeCatalogCacheStore?.readAnyCached(nowMs = nowMs, todayDate = todayIso)
+                val cached = lookup?.snapshot
+                val hasCachedItems = cached != null && (
+                    cached.trendingMovies.isNotEmpty() ||
+                        cached.latestMovies.isNotEmpty() ||
+                        cached.popularMovies.isNotEmpty()
+                )
+                val decision = StartupDeferralPolicy.resolveHomeBootstrapDecision(
+                    hasFreshCache = hasCachedItems && lookup != null && !lookup.isExpired,
+                    hasStaleCache = hasCachedItems && lookup != null && lookup.isExpired,
+                )
+                when (decision) {
+                    HomeBootstrapDecision.RENDER_CACHE_IDLE -> {
+                        applyCachedHomeSnapshot(cached!!, isRefreshing = false)
+                        if (_languageMoviesState.value.isEmpty() && _languageTvState.value.isEmpty()) {
+                            setLanguageFilter(_selectedLanguageFilter.value)
+                        }
+                        return@launch
                     }
-                    return@launch
+                    HomeBootstrapDecision.RENDER_CACHE_REFRESH_BG -> {
+                        applyCachedHomeSnapshot(cached!!, isRefreshing = true)
+                        if (_languageMoviesState.value.isEmpty() && _languageTvState.value.isEmpty()) {
+                            setLanguageFilter(_selectedLanguageFilter.value)
+                        }
+                        // Continue below to refresh TMDB in background without flashing skeleton
+                    }
+                    HomeBootstrapDecision.SHOW_SKELETON_FETCH -> Unit
                 }
             } else {
                 _browseFeedsState.value = emptyMap()
@@ -1035,34 +1050,9 @@ class MainViewModel(
                         if (stillHasInMemory) {
                             _tmdbState.value = current.copy(isLoading = false, isRefreshing = false)
                         } else {
-                            val diskFallback = homeCatalogCacheStore?.readIfFresh(nowMs = Long.MAX_VALUE, todayDate = todayIso)
+                            val diskFallback = homeCatalogCacheStore?.readAnyCached(nowMs = nowMs, todayDate = todayIso)?.snapshot
                             if (diskFallback != null && (diskFallback.trendingMovies.isNotEmpty() || diskFallback.latestMovies.isNotEmpty() || diskFallback.popularMovies.isNotEmpty())) {
-                                _tmdbState.value = current.copy(
-                                    isLoading = false,
-                                    isRefreshing = false,
-                                    fetchedAtMs = diskFallback.fetchedAtMs,
-                                    fetchedDate = diskFallback.fetchedDate,
-                                    trending = diskFallback.trending,
-                                    trendingMovies = diskFallback.trendingMovies,
-                                    trendingTv = diskFallback.trendingTv,
-                                    popularMovies = diskFallback.popularMovies,
-                                    latestMovies = diskFallback.latestMovies,
-                                    topRatedMovies = diskFallback.topRatedMovies,
-                                    popularTv = diskFallback.popularTv,
-                                    latestTv = diskFallback.latestTv,
-                                    netflixMovies = diskFallback.ottMoviesByPlatform[OttPlatform.NETFLIX.key].orEmpty(),
-                                    primeMovies = diskFallback.ottMoviesByPlatform[OttPlatform.PRIME.key].orEmpty(),
-                                    disneyMovies = diskFallback.ottMoviesByPlatform[OttPlatform.DISNEY.key].orEmpty(),
-                                    ottMoviesByPlatform = diskFallback.ottMoviesByPlatform,
-                                    ottTvByPlatform = diskFallback.ottTvByPlatform,
-                                    topRatedTv = diskFallback.topRatedTv,
-                                    upcomingMovies = diskFallback.upcomingMovies,
-                                    upcomingTv = diskFallback.upcomingTv,
-                                    genres = diskFallback.genres,
-                                    todayReleasedMovies = diskFallback.todayReleasedMovies,
-                                    todayReleasedTv = diskFallback.todayReleasedTv,
-                                    error = null,
-                                )
+                                applyCachedHomeSnapshot(diskFallback, isRefreshing = false)
                             } else {
                                 _tmdbState.value = current.copy(
                                     isLoading = false,
@@ -1083,31 +1073,9 @@ class MainViewModel(
                 if (hasData) {
                     _tmdbState.value = current.copy(isLoading = false, isRefreshing = false, error = null)
                 } else {
-                    val diskFallback = homeCatalogCacheStore?.readIfFresh(nowMs = Long.MAX_VALUE, todayDate = todayIso)
+                    val diskFallback = homeCatalogCacheStore?.readAnyCached(nowMs = nowMs, todayDate = todayIso)?.snapshot
                     if (diskFallback != null && (diskFallback.trendingMovies.isNotEmpty() || diskFallback.latestMovies.isNotEmpty())) {
-                        _tmdbState.value = current.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            fetchedAtMs = diskFallback.fetchedAtMs,
-                            fetchedDate = diskFallback.fetchedDate,
-                            trending = diskFallback.trending,
-                            trendingMovies = diskFallback.trendingMovies,
-                            trendingTv = diskFallback.trendingTv,
-                            popularMovies = diskFallback.popularMovies,
-                            latestMovies = diskFallback.latestMovies,
-                            topRatedMovies = diskFallback.topRatedMovies,
-                            popularTv = diskFallback.popularTv,
-                            latestTv = diskFallback.latestTv,
-                            ottMoviesByPlatform = diskFallback.ottMoviesByPlatform,
-                            ottTvByPlatform = diskFallback.ottTvByPlatform,
-                            topRatedTv = diskFallback.topRatedTv,
-                            upcomingMovies = diskFallback.upcomingMovies,
-                            upcomingTv = diskFallback.upcomingTv,
-                            genres = diskFallback.genres,
-                            todayReleasedMovies = diskFallback.todayReleasedMovies,
-                            todayReleasedTv = diskFallback.todayReleasedTv,
-                            error = null,
-                        )
+                        applyCachedHomeSnapshot(diskFallback, isRefreshing = false)
                     } else {
                         _tmdbState.value = current.copy(
                             isLoading = false,
@@ -1123,6 +1091,39 @@ class MainViewModel(
                 }
             }
         }
+    }
+
+    private fun applyCachedHomeSnapshot(cached: CachedHomeCatalogSnapshot, isRefreshing: Boolean) {
+        _tmdbState.value = TmdbDiscoveryState(
+            isLoading = false,
+            isRefreshing = isRefreshing,
+            fetchedAtMs = cached.fetchedAtMs,
+            fetchedDate = cached.fetchedDate,
+            trending = cached.trending,
+            trendingMovies = cached.trendingMovies,
+            trendingTv = cached.trendingTv,
+            popularMovies = cached.popularMovies,
+            latestMovies = cached.latestMovies,
+            topRatedMovies = cached.topRatedMovies,
+            popularTv = cached.popularTv,
+            latestTv = cached.latestTv,
+            netflixMovies = cached.ottMoviesByPlatform[OttPlatform.NETFLIX.key].orEmpty(),
+            primeMovies = cached.ottMoviesByPlatform[OttPlatform.PRIME.key].orEmpty(),
+            disneyMovies = cached.ottMoviesByPlatform[OttPlatform.DISNEY.key].orEmpty(),
+            ottMoviesByPlatform = cached.ottMoviesByPlatform,
+            ottTvByPlatform = cached.ottTvByPlatform,
+            topRatedTv = cached.topRatedTv,
+            upcomingMovies = cached.upcomingMovies,
+            upcomingTv = cached.upcomingTv,
+            genres = cached.genres,
+            moviesPage = 1,
+            moviesTotalPages = cached.moviesTotalPages.coerceAtLeast(1),
+            tvPage = 1,
+            tvTotalPages = cached.tvTotalPages.coerceAtLeast(1),
+            todayReleasedMovies = cached.todayReleasedMovies,
+            todayReleasedTv = cached.todayReleasedTv,
+            error = null,
+        )
     }
 
     fun loadMoreMovies() {
@@ -2700,7 +2701,18 @@ class MainViewModel(
     }
 
     fun markAppTourCompleted() {
-        viewModelScope.launch { appUiPreferencesStore?.setAppTourCompleted(true) }
+        viewModelScope.launch {
+            appUiPreferencesStore?.setAppTourCompleted(true)
+            appUiPreferencesStore?.setAppTourSeenV187(true)
+        }
+    }
+
+    fun markHomeTourSeenV187() {
+        viewModelScope.launch { appUiPreferencesStore?.setAppTourSeenV187(true) }
+    }
+
+    fun markPlayerTourSeenV187() {
+        viewModelScope.launch { appUiPreferencesStore?.setPlayerTourSeenV187(true) }
     }
 
     fun updateDownloadWithScreenOff(enabled: Boolean) {

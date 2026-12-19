@@ -70,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.CompositionLocalProvider
 import com.cinetra.shared.model.PlaybackServerOption
 import com.cinetra.shared.theme.CinetraTheme
 import com.example.player.CinetraPlayerController
@@ -80,6 +81,13 @@ import com.example.player.ScreenOrientationPref
 import com.example.player.SubtitleStyleSettings
 import com.example.player.UniversalPlaybackItem
 import com.example.player.VideoScaleMode
+import com.example.ui.tour.CinetraCoachMarkOverlay
+import com.example.ui.tour.CinetraTourEngine
+import com.example.ui.tour.LocalTourAnchors
+import com.example.ui.tour.PlayerTourAvailability
+import com.example.ui.tour.TourAnchorRegistry
+import com.example.ui.tour.TourSessionState
+import com.example.ui.tour.TourTransitionResult
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -114,6 +122,11 @@ fun CinetraUniversalPlayerScreen(
     onUpdateDataSaver: (Boolean) -> Unit = {},
     onSwitchToEmbedServer: ((PlaybackServerOption) -> Unit)? = null,
     onMinimizeToMiniPlayer: ((UniversalPlaybackItem, Long) -> Unit)? = null,
+    playerTourSeenV187: Boolean = true,
+    playerTourPrefsLoaded: Boolean = false,
+    forceReplayPlayerTour: Boolean = false,
+    onMarkPlayerTourSeen: () -> Unit = {},
+    onReplayPlayerTourConsumed: () -> Unit = {},
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -156,6 +169,10 @@ fun CinetraUniversalPlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
+    val tourRegistry = remember { TourAnchorRegistry() }
+    var playerTourSession by remember { mutableStateOf(TourSessionState()) }
+    var wasPlayingBeforeTour by remember { mutableStateOf(false) }
+    var autoPlayerTourTriggered by remember { mutableStateOf(false) }
 
     var isLandscape by remember(settings.orientationPreference) {
         mutableStateOf(settings.orientationPreference == ScreenOrientationPref.LANDSCAPE)
@@ -303,13 +320,14 @@ fun CinetraUniversalPlayerScreen(
         }
     }
 
-    // Auto-hide HUD after 3.5s while playing; never hides while scrubbing, paused, in sheet, or on error
+    // Auto-hide HUD after 3.5s while playing; never hides while scrubbing, paused, in sheet, in tour, or on error
     LaunchedEffect(
         controlsVisible,
         uiState.isPlaying,
         activeDialog,
         isLocked,
         isScrubbing,
+        playerTourSession.isActive,
         uiState.fatalErrorTitle,
         hudInteractionNonce,
     ) {
@@ -317,6 +335,7 @@ fun CinetraUniversalPlayerScreen(
             uiState.isPlaying &&
             activeDialog == ActivePlayerDialog.NONE &&
             !isScrubbing &&
+            !playerTourSession.isActive &&
             uiState.fatalErrorTitle == null
         ) {
             delay(3_500L)
@@ -373,6 +392,73 @@ fun CinetraUniversalPlayerScreen(
     var rootWidthDp by remember { mutableStateOf(0.dp) }
     var rootHeightDp by remember { mutableStateOf(0.dp) }
 
+    val startPlayerTour: (Boolean) -> Unit = { replay ->
+        val isLikelyLiveM3u8 = item.uri.toString().lowercase(Locale.US).contains(".m3u8") && uiState.durationMs <= 0L
+        val availability = PlayerTourAvailability(
+            hasSeekBar = !isLikelyLiveM3u8,
+            doubleTapSkipEnabled = settings.gestureDoubleTapSkipEnabled,
+            brightnessOrVolumeGestureEnabled = settings.gestureBrightnessEnabled || settings.gestureVolumeEnabled,
+            holdSpeedGestureEnabled = settings.gestureHoldSpeedEnabled,
+            hasQualityOrServerPicker = uiState.serverOptions.size > 1 || uiState.videoTracks.size > 1,
+            hasWideAspectChip = rootWidthDp >= 640.dp,
+            canEnterPip = canEnterPip,
+            hasNextEpisode = nextPlaylistItem != null,
+        )
+        val steps = CinetraTourEngine.buildPlayerTourSteps(availability)
+        if (steps.isNotEmpty()) {
+            wasPlayingBeforeTour = uiState.isPlaying
+            controller.setLongPressSpeedActive(false)
+            controller.pause()
+            controlsVisible = true
+            isLocked = false
+            activeDialog = ActivePlayerDialog.NONE
+            playerTourSession = CinetraTourEngine.startTour(steps, replay = replay)
+        }
+    }
+
+    val handlePlayerTourResult: (TourTransitionResult) -> Unit = { result ->
+        playerTourSession = result.nextState
+        if (result.finished) {
+            if (result.shouldPersistSeen) {
+                onMarkPlayerTourSeen()
+            }
+            if (wasPlayingBeforeTour) {
+                controller.play()
+            }
+            wasPlayingBeforeTour = false
+            hudInteractionNonce++
+        }
+    }
+
+    LaunchedEffect(
+        forceReplayPlayerTour,
+        playerTourPrefsLoaded,
+        playerTourSeenV187,
+        isInPipMode,
+        uiState.fatalErrorTitle,
+        uiState.isPreparing,
+    ) {
+        if (isInPipMode || uiState.fatalErrorTitle != null || playerTourSession.isActive) return@LaunchedEffect
+        if (forceReplayPlayerTour) {
+            onReplayPlayerTourConsumed()
+            delay(250L)
+            startPlayerTour(true)
+        } else if (
+            !autoPlayerTourTriggered &&
+            !uiState.isPreparing &&
+            CinetraTourEngine.shouldAutoShowTour(
+                prefsLoaded = playerTourPrefsLoaded,
+                seenFlag = playerTourSeenV187,
+                isBlockedByOtherOverlay = activeDialog != ActivePlayerDialog.NONE || isLocked,
+            )
+        ) {
+            autoPlayerTourTriggered = true
+            delay(350L)
+            startPlayerTour(false)
+        }
+    }
+
+    CompositionLocalProvider(LocalTourAnchors provides tourRegistry) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -670,6 +756,16 @@ fun CinetraUniversalPlayerScreen(
                 )
             }
         }
+        if (playerTourSession.isActive && !isInPipMode) {
+            CinetraCoachMarkOverlay(
+                session = playerTourSession,
+                registry = tourRegistry,
+                onNext = { handlePlayerTourResult(CinetraTourEngine.nextStep(playerTourSession)) },
+                onSkip = { handlePlayerTourResult(CinetraTourEngine.skipTour(playerTourSession)) },
+                testTagPrefix = "player_tour",
+            )
+        }
+    }
     }
 
     when (activeDialog) {
@@ -766,6 +862,7 @@ fun CinetraUniversalPlayerScreen(
             },
             onSelectServer = { idx -> controller.switchServer(idx) },
             onSwitchToEmbedServer = onSwitchToEmbedServer,
+            onReplayPlayerTour = { startPlayerTour(true) },
             availableWidthDp = rootWidthDp,
             availableHeightDp = rootHeightDp,
             onDismiss = {

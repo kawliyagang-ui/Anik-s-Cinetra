@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
@@ -35,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.cinetra.admin.viewmodel.AdminViewModel
+import com.cinetra.admin.viewmodel.LiveSportsPublishLogic
+import com.cinetra.admin.viewmodel.LiveSportsPublishState
 import com.cinetra.shared.theme.CinetraColors
 import com.cinetra.shared.ui.LoadingView
 import com.cinetra.shared.util.M3uParser
@@ -72,16 +77,19 @@ import java.util.Locale
 fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
     val context = LocalContext.current
     val liveSportsConfig by viewModel.liveSportsConfig.collectAsStateWithLifecycle()
+    val liveSportsConfigError by viewModel.liveSportsConfigError.collectAsStateWithLifecycle()
+    val publishState by viewModel.liveSportsPublishState.collectAsStateWithLifecycle()
+    val isRemoving by viewModel.isRemovingLiveSports.collectAsStateWithLifecycle()
+    val removeError by viewModel.liveSportsRemoveError.collectAsStateWithLifecycle()
     val parsedChannels by viewModel.parsedLiveSportsChannels.collectAsStateWithLifecycle()
     val skippedCount by viewModel.liveSportsSkippedCount.collectAsStateWithLifecycle()
     val sourceType by viewModel.liveSportsSourceType.collectAsStateWithLifecycle()
     val isParsing by viewModel.isParsingLiveSports.collectAsStateWithLifecycle()
     val parseError by viewModel.liveSportsParseError.collectAsStateWithLifecycle()
 
+    val isPublishing = publishState is LiveSportsPublishState.Publishing
     var urlInput by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
-    var isPublishing by remember { mutableStateOf(false) }
-    var isRemoving by remember { mutableStateOf(false) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
     var fileReadError by remember { mutableStateOf<String?>(null) }
 
@@ -170,17 +178,34 @@ fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
                             onClick = { showRemoveConfirm = true },
                             enabled = !isRemoving && !isPublishing,
                             colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.RoseError),
-                            modifier = Modifier.testTag("remove_playlist_button"),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("remove_playlist_button"),
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = "Unpublish playlist", tint = Color.White)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (isRemoving) "Removing..." else "Unpublish / Remove Playlist", color = Color.White)
                         }
+                    } else if (!liveSportsConfigError.isNullOrBlank()) {
+                        Text(
+                            text = "Could not load published status: ${liveSportsConfigError.orEmpty()}",
+                            color = CinetraColors.RoseError,
+                            fontSize = 13.sp,
+                            modifier = Modifier.testTag("live_sports_config_error"),
+                        )
                     } else {
                         Text(
                             text = "Not published — main app displays empty state.",
                             color = CinetraColors.Amber,
                             fontSize = 14.sp,
+                        )
+                    }
+                    if (!removeError.isNullOrBlank()) {
+                        Text(
+                            text = removeError.orEmpty(),
+                            color = CinetraColors.RoseError,
+                            fontSize = 12.sp,
+                            modifier = Modifier.testTag("live_sports_remove_error"),
                         )
                     }
                 }
@@ -287,21 +312,154 @@ fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
                 if (parsedChannels.isNotEmpty()) {
                     Button(
                         onClick = {
-                            isPublishing = true
-                            viewModel.publishLiveSports(parsedChannels, sourceType) { _, _ ->
-                                isPublishing = false
-                            }
+                            viewModel.publishLiveSports(parsedChannels, sourceType)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.Emerald),
                         enabled = !isPublishing && !isRemoving,
-                        modifier = Modifier.testTag("publish_playlist_button"),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("publish_playlist_button"),
                     ) {
                         Icon(Icons.Filled.CloudUpload, contentDescription = "Publish", tint = Color.White)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isPublishing) "Publishing..." else "Publish", color = Color.White)
+                        val btnLabel = when (val st = publishState) {
+                            is LiveSportsPublishState.Publishing ->
+                                if (st.totalChunks > 0 && st.currentChunk > 0) "Chunk ${st.currentChunk}/${st.totalChunks}..."
+                                else "Publishing..."
+                            else -> "Publish"
+                        }
+                        Text(btnLabel, color = Color.White)
                     }
                 }
             }
+        }
+
+        // Live Publish Progress / Result / Error Banner
+        when (val st = publishState) {
+            is LiveSportsPublishState.Publishing -> {
+                item(key = "publish_progress_banner") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("publish_progress_card"),
+                        colors = CardDefaults.cardColors(containerColor = CinetraColors.Charcoal),
+                        border = BorderStroke(1.dp, CinetraColors.GoldStar.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = LiveSportsPublishLogic.formatProgressLabel(st),
+                                color = CinetraColors.GoldStar,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                            )
+                            LinearProgressIndicator(
+                                progress = { st.progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = CinetraColors.GoldStar,
+                                trackColor = CinetraColors.Obsidian,
+                            )
+                        }
+                    }
+                }
+            }
+
+            is LiveSportsPublishState.Success -> {
+                item(key = "publish_success_banner") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("publish_success_card"),
+                        colors = CardDefaults.cardColors(containerColor = CinetraColors.Charcoal),
+                        border = BorderStroke(1.dp, CinetraColors.Emerald.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Published", tint = CinetraColors.Emerald)
+                                Text(
+                                    text = "Published ${st.channelCount} channels (${st.chunksCount} chunk doc(s))",
+                                    color = CinetraColors.Emerald,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                            if (st.staleDeletedCount > 0) {
+                                Text(
+                                    text = "Cleaned up ${st.staleDeletedCount} old chunk doc(s).",
+                                    color = CinetraColors.Ash,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            st.warning?.let { warn ->
+                                Text(text = warn, color = CinetraColors.Amber, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            is LiveSportsPublishState.Error -> {
+                item(key = "publish_error_banner") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("publish_error_card"),
+                        colors = CardDefaults.cardColors(containerColor = CinetraColors.Charcoal),
+                        border = BorderStroke(1.dp, CinetraColors.RoseError.copy(alpha = 0.8f)),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.ErrorOutline,
+                                    contentDescription = "Publish failed",
+                                    tint = CinetraColors.RoseError,
+                                )
+                                Text(
+                                    text = st.message,
+                                    color = CinetraColors.RoseError,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            if (st.canRetry && parsedChannels.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { viewModel.publishLiveSports(parsedChannels, sourceType) },
+                                    border = BorderStroke(1.dp, CinetraColors.GoldStar),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("retry_publish_button"),
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Retry publish", tint = CinetraColors.GoldStar)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Publish", color = CinetraColors.GoldStar)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            LiveSportsPublishState.Idle -> Unit
         }
 
         if (parsedChannels.isNotEmpty()) {
@@ -454,10 +612,7 @@ fun AdminLiveSportsScreen(viewModel: AdminViewModel) {
                 Button(
                     onClick = {
                         showRemoveConfirm = false
-                        isRemoving = true
-                        viewModel.removeLiveSports {
-                            isRemoving = false
-                        }
+                        viewModel.removeLiveSports()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CinetraColors.RoseError),
                 ) {
