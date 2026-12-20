@@ -49,6 +49,15 @@ data class OttProviderWindowParams(
     val sortBy: String = "popularity.desc",
 )
 
+data class OttProviderQueryStep(
+    val label: String,
+    val watchRegion: String?,
+    val dateGte: String?,
+    val dateLte: String?,
+    val sortBy: String = "popularity.desc",
+    val allowUndated: Boolean = false,
+)
+
 object TmdbDiscoveryQueryBuilder {
     const val LATEST_MOVIES_WINDOW_DAYS = 45L
     const val LATEST_MOVIES_MIN_VOTES = 5
@@ -57,6 +66,7 @@ object TmdbDiscoveryQueryBuilder {
     const val LATEST_TV_MIN_RESULTS = 6
     const val OTT_RECENT_WINDOW_DAYS = 540L
     const val OTT_MIN_RESULTS = 6
+    private val OTT_FALLBACK_REGIONS = listOf("US", "GB", "IN", "CA")
 
     fun latestMoviesParams(today: LocalDate = LocalDate.now()): LatestMoviesQueryParams =
         LatestMoviesQueryParams(
@@ -86,6 +96,85 @@ object TmdbDiscoveryQueryBuilder {
             releaseDateLte = today.toString(),
             sortBy = "popularity.desc",
         )
+
+    fun ottProviderFallbackSteps(
+        primaryRegion: String? = "US",
+        today: LocalDate = LocalDate.now(),
+    ): List<OttProviderQueryStep> {
+        val window = ottProviderWindowParams(today)
+        val normalizedPrimary = primaryRegion?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val steps = mutableListOf<OttProviderQueryStep>()
+
+        if (normalizedPrimary != null) {
+            steps += OttProviderQueryStep(
+                label = "primary_${normalizedPrimary}_windowed",
+                watchRegion = normalizedPrimary,
+                dateGte = window.releaseDateGte,
+                dateLte = window.releaseDateLte,
+                sortBy = window.sortBy,
+                allowUndated = false,
+            )
+            steps += OttProviderQueryStep(
+                label = "primary_${normalizedPrimary}_all_time",
+                watchRegion = normalizedPrimary,
+                dateGte = null,
+                dateLte = window.releaseDateLte,
+                sortBy = window.sortBy,
+                allowUndated = false,
+            )
+        }
+
+        val secondaryRegions = OTT_FALLBACK_REGIONS
+            .filter { !it.equals(normalizedPrimary, ignoreCase = true) }
+            .take(2)
+        for (region in secondaryRegions) {
+            steps += OttProviderQueryStep(
+                label = "fallback_${region}_all_time",
+                watchRegion = region,
+                dateGte = null,
+                dateLte = window.releaseDateLte,
+                sortBy = window.sortBy,
+                allowUndated = false,
+            )
+        }
+
+        steps += OttProviderQueryStep(
+            label = "global_no_region",
+            watchRegion = null,
+            dateGte = null,
+            dateLte = window.releaseDateLte,
+            sortBy = window.sortBy,
+            allowUndated = false,
+        )
+        steps += OttProviderQueryStep(
+            label = "global_unfiltered",
+            watchRegion = null,
+            dateGte = null,
+            dateLte = null,
+            sortBy = window.sortBy,
+            allowUndated = true,
+        )
+        return steps
+    }
+
+    fun shouldContinueOttFallback(
+        currentResultCount: Int,
+        page: Int,
+        minResults: Int = OTT_MIN_RESULTS,
+    ): Boolean = if (page <= 1) {
+        currentResultCount < minResults
+    } else {
+        currentResultCount == 0
+    }
+
+    fun isOttItemEligible(
+        dateStr: String?,
+        today: LocalDate = LocalDate.now(),
+        allowUndated: Boolean = false,
+    ): Boolean {
+        val parsed = ReleaseEligibilityGate.parseDate(dateStr) ?: return allowUndated
+        return !parsed.isAfter(today)
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -630,12 +719,13 @@ class TmdbRepository(private val apiKey: String) {
         providerId: String,
         region: String = "US",
         today: LocalDate = LocalDate.now(),
-    ): Result<List<TmdbMediaDto>> {
-        val pageRes = discoverMoviesByProviderPage(providerId = providerId, page = 1, region = region, today = today)
-        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
-        if (items.isNotEmpty()) return Result.success(items)
-        return fetchPopularMovies()
-    }
+    ): Result<List<TmdbMediaDto>> =
+        discoverMoviesByProviderPage(
+            providerId = providerId,
+            page = 1,
+            region = region,
+            today = today,
+        ).map { it.items }
 
     suspend fun discoverMoviesByProviderPage(
         providerId: String,
@@ -644,56 +734,63 @@ class TmdbRepository(private val apiKey: String) {
         today: LocalDate = LocalDate.now(),
     ): Result<TmdbPagedResult> = runSafe {
         val safePage = page.coerceAtLeast(1)
-        val window = TmdbDiscoveryQueryBuilder.ottProviderWindowParams(today)
-        val windowedResp = service.discoverMovies(
-            apiKey = apiKey,
-            sortBy = window.sortBy,
-            watchProviders = providerId,
-            watchRegion = region,
-            primaryReleaseDateGte = window.releaseDateGte,
-            primaryReleaseDateLte = window.releaseDateLte,
-            page = safePage,
-        )
-        val windowedItems = windowedResp.results
-            .map { it.copy(mediaType = "movie") }
-            .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+        val steps = TmdbDiscoveryQueryBuilder.ottProviderFallbackSteps(primaryRegion = region, today = today)
+        val merged = LinkedHashMap<Long, TmdbMediaDto>()
+        var bestTotalPages = safePage
+        var anyStepSucceeded = false
+        var lastError: Throwable? = null
 
-        if (windowedItems.size >= TmdbDiscoveryQueryBuilder.OTT_MIN_RESULTS || safePage > 1) {
-            TmdbPagedResult(
-                page = windowedResp.page,
-                totalPages = windowedResp.totalPages.coerceAtLeast(windowedResp.page),
-                items = windowedItems,
-            )
-        } else {
-            val allTimeResp = service.discoverMovies(
-                apiKey = apiKey,
-                sortBy = window.sortBy,
-                watchProviders = providerId,
-                watchRegion = region,
-                primaryReleaseDateLte = window.releaseDateLte,
-                page = safePage,
-            )
-            val allTimeItems = allTimeResp.results
-                .map { it.copy(mediaType = "movie") }
-                .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
-            TmdbPagedResult(
-                page = allTimeResp.page,
-                totalPages = allTimeResp.totalPages.coerceAtLeast(allTimeResp.page),
-                items = (windowedItems + allTimeItems).distinctBy { it.id },
-            )
+        for (step in steps) {
+            val attempt = runCatching {
+                service.discoverMovies(
+                    apiKey = apiKey,
+                    sortBy = step.sortBy,
+                    watchProviders = providerId,
+                    watchRegion = step.watchRegion,
+                    primaryReleaseDateGte = step.dateGte,
+                    primaryReleaseDateLte = step.dateLte,
+                    page = safePage,
+                )
+            }
+            attempt.onSuccess { resp ->
+                anyStepSucceeded = true
+                if (resp.totalPages > bestTotalPages) bestTotalPages = resp.totalPages
+                resp.results
+                    .map { it.copy(mediaType = "movie") }
+                    .filter { TmdbDiscoveryQueryBuilder.isOttItemEligible(it.releaseDate, today, step.allowUndated) }
+                    .forEach { dto -> merged.putIfAbsent(dto.id, dto) }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                lastError = err
+            }
+
+            if (!TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(merged.size, safePage)) {
+                break
+            }
         }
+
+        if (merged.isEmpty() && !anyStepSucceeded && lastError != null) {
+            throw lastError
+        }
+
+        TmdbPagedResult(
+            page = safePage,
+            totalPages = bestTotalPages.coerceAtLeast(safePage),
+            items = merged.values.toList(),
+        )
     }
 
     suspend fun discoverTvByProvider(
         providerId: String,
         region: String = "US",
         today: LocalDate = LocalDate.now(),
-    ): Result<List<TmdbMediaDto>> {
-        val pageRes = discoverTvByProviderPage(providerId = providerId, page = 1, region = region, today = today)
-        val items = pageRes.getOrDefault(TmdbPagedResult(1, 1, emptyList())).items
-        if (items.isNotEmpty()) return Result.success(items)
-        return fetchPopularTv()
-    }
+    ): Result<List<TmdbMediaDto>> =
+        discoverTvByProviderPage(
+            providerId = providerId,
+            page = 1,
+            region = region,
+            today = today,
+        ).map { it.items }
 
     suspend fun discoverTvByProviderPage(
         providerId: String,
@@ -702,44 +799,50 @@ class TmdbRepository(private val apiKey: String) {
         today: LocalDate = LocalDate.now(),
     ): Result<TmdbPagedResult> = runSafe {
         val safePage = page.coerceAtLeast(1)
-        val window = TmdbDiscoveryQueryBuilder.ottProviderWindowParams(today)
-        val windowedResp = service.discoverTv(
-            apiKey = apiKey,
-            sortBy = window.sortBy,
-            watchProviders = providerId,
-            watchRegion = region,
-            firstAirDateGte = window.releaseDateGte,
-            firstAirDateLte = window.releaseDateLte,
-            page = safePage,
-        )
-        val windowedItems = windowedResp.results
-            .map { it.copy(mediaType = "tv") }
-            .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+        val steps = TmdbDiscoveryQueryBuilder.ottProviderFallbackSteps(primaryRegion = region, today = today)
+        val merged = LinkedHashMap<Long, TmdbMediaDto>()
+        var bestTotalPages = safePage
+        var anyStepSucceeded = false
+        var lastError: Throwable? = null
 
-        if (windowedItems.size >= TmdbDiscoveryQueryBuilder.OTT_MIN_RESULTS || safePage > 1) {
-            TmdbPagedResult(
-                page = windowedResp.page,
-                totalPages = windowedResp.totalPages.coerceAtLeast(windowedResp.page),
-                items = windowedItems,
-            )
-        } else {
-            val allTimeResp = service.discoverTv(
-                apiKey = apiKey,
-                sortBy = window.sortBy,
-                watchProviders = providerId,
-                watchRegion = region,
-                firstAirDateLte = window.releaseDateLte,
-                page = safePage,
-            )
-            val allTimeItems = allTimeResp.results
-                .map { it.copy(mediaType = "tv") }
-                .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
-            TmdbPagedResult(
-                page = allTimeResp.page,
-                totalPages = allTimeResp.totalPages.coerceAtLeast(allTimeResp.page),
-                items = (windowedItems + allTimeItems).distinctBy { it.id },
-            )
+        for (step in steps) {
+            val attempt = runCatching {
+                service.discoverTv(
+                    apiKey = apiKey,
+                    sortBy = step.sortBy,
+                    watchProviders = providerId,
+                    watchRegion = step.watchRegion,
+                    firstAirDateGte = step.dateGte,
+                    firstAirDateLte = step.dateLte,
+                    page = safePage,
+                )
+            }
+            attempt.onSuccess { resp ->
+                anyStepSucceeded = true
+                if (resp.totalPages > bestTotalPages) bestTotalPages = resp.totalPages
+                resp.results
+                    .map { it.copy(mediaType = "tv") }
+                    .filter { TmdbDiscoveryQueryBuilder.isOttItemEligible(it.firstAirDate, today, step.allowUndated) }
+                    .forEach { dto -> merged.putIfAbsent(dto.id, dto) }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                lastError = err
+            }
+
+            if (!TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(merged.size, safePage)) {
+                break
+            }
         }
+
+        if (merged.isEmpty() && !anyStepSucceeded && lastError != null) {
+            throw lastError
+        }
+
+        TmdbPagedResult(
+            page = safePage,
+            totalPages = bestTotalPages.coerceAtLeast(safePage),
+            items = merged.values.toList(),
+        )
     }
 
     suspend fun search(query: String): Result<List<TmdbMediaDto>> = runSafe {

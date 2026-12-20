@@ -53,6 +53,71 @@ class HomeFreshnessLogicTest {
     }
 
     @Test
+    fun `ott provider fallback steps try primary windowed, primary all-time, fallback regions, no-region, then unfiltered`() {
+        val today = LocalDate.of(2026, 12, 20)
+        val steps = TmdbDiscoveryQueryBuilder.ottProviderFallbackSteps(primaryRegion = "us", today = today)
+
+        assertEquals(
+            listOf(
+                "primary_US_windowed",
+                "primary_US_all_time",
+                "fallback_GB_all_time",
+                "fallback_IN_all_time",
+                "global_no_region",
+                "global_unfiltered",
+            ),
+            steps.map { it.label },
+        )
+        assertEquals("US", steps[0].watchRegion)
+        assertEquals(today.minusDays(540).toString(), steps[0].dateGte)
+        assertEquals(today.toString(), steps[0].dateLte)
+        assertNull(steps[1].dateGte)
+        assertEquals("GB", steps[2].watchRegion)
+        assertEquals("IN", steps[3].watchRegion)
+        assertNull(steps[4].watchRegion)
+        assertEquals(today.toString(), steps[4].dateLte)
+        assertFalse(steps[4].allowUndated)
+        assertNull(steps[5].watchRegion)
+        assertNull(steps[5].dateGte)
+        assertNull(steps[5].dateLte)
+        assertTrue(steps[5].allowUndated)
+    }
+
+    @Test
+    fun `ott provider fallback steps deduplicate primary region when it matches a fallback region`() {
+        val today = LocalDate.of(2026, 12, 20)
+        val gbSteps = TmdbDiscoveryQueryBuilder.ottProviderFallbackSteps(primaryRegion = "GB", today = today)
+        assertEquals("fallback_US_all_time", gbSteps[2].label)
+        assertEquals("fallback_IN_all_time", gbSteps[3].label)
+
+        val blankRegionSteps = TmdbDiscoveryQueryBuilder.ottProviderFallbackSteps(primaryRegion = "   ", today = today)
+        assertEquals("fallback_US_all_time", blankRegionSteps[0].label)
+        assertEquals("global_unfiltered", blankRegionSteps.last().label)
+    }
+
+    @Test
+    fun `ott fallback continuation stops once page 1 reaches minimum or page 2 has any result`() {
+        assertTrue(TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(currentResultCount = 0, page = 1))
+        assertTrue(TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(currentResultCount = 5, page = 1))
+        assertFalse(TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(currentResultCount = 6, page = 1))
+
+        assertTrue(TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(currentResultCount = 0, page = 2))
+        assertFalse(TmdbDiscoveryQueryBuilder.shouldContinueOttFallback(currentResultCount = 1, page = 2))
+    }
+
+    @Test
+    fun `ott item eligibility blocks future dates even on unfiltered fallback and controls undated items`() {
+        val today = LocalDate.of(2026, 12, 20)
+        assertTrue(TmdbDiscoveryQueryBuilder.isOttItemEligible("2026-12-20", today, allowUndated = false))
+        assertTrue(TmdbDiscoveryQueryBuilder.isOttItemEligible("2025-01-10", today, allowUndated = false))
+        assertFalse(TmdbDiscoveryQueryBuilder.isOttItemEligible("2026-12-21", today, allowUndated = false))
+        assertFalse(TmdbDiscoveryQueryBuilder.isOttItemEligible("2026-12-21", today, allowUndated = true))
+        assertFalse(TmdbDiscoveryQueryBuilder.isOttItemEligible("", today, allowUndated = false))
+        assertTrue(TmdbDiscoveryQueryBuilder.isOttItemEligible("", today, allowUndated = true))
+        assertTrue(TmdbDiscoveryQueryBuilder.isOttItemEligible(null, today, allowUndated = true))
+    }
+
+    @Test
     fun `daily rotation shuffle is deterministic within a day and changes across days`() {
         val items = (1..20).toList()
         val dec12 = LocalDate.of(2026, 12, 12)

@@ -12,10 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +88,7 @@ import com.example.player.UniversalPlaybackItem
 import com.cinetra.shared.util.UiState
 import com.example.viewmodel.MainViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class AiChatMode(val label: String) {
@@ -186,6 +194,42 @@ fun AiChatScreen(
 
     val messages = remember { mutableStateListOf<DisplayChatMessage>() }
     val historyTurns = remember { mutableStateListOf<AiChatTurn>() }
+
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    var wasImeVisible by remember { mutableStateOf(isImeVisible) }
+
+    suspend fun scrollToLatestMessage() {
+        if (messages.isEmpty()) return
+        val targetIndex = (messages.size + (if (isSending) 1 else 0) - 1).coerceAtLeast(0)
+        listState.animateScrollToItem(targetIndex)
+        val layoutInfo = listState.layoutInfo
+        val targetInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+        if (targetInfo != null) {
+            val overflow = (targetInfo.offset + targetInfo.size + layoutInfo.afterContentPadding) - layoutInfo.viewportEndOffset
+            if (overflow > 0) {
+                listState.scrollBy(overflow.toFloat())
+            }
+        }
+    }
+
+    LaunchedEffect(messages.size, isSending) {
+        if (messages.isNotEmpty()) {
+            scrollToLatestMessage()
+        }
+    }
+
+    LaunchedEffect(isImeVisible) {
+        val justOpened = isImeVisible && !wasImeVisible
+        wasImeVisible = isImeVisible
+        if (justOpened && messages.isNotEmpty()) {
+            scrollToLatestMessage()
+            delay(250L)
+            if (!listState.isScrollInProgress && messages.isNotEmpty()) {
+                scrollToLatestMessage()
+            }
+        }
+    }
 
     val proxyConfigured = aiClient.isConfigured(providerSettings)
 
@@ -330,9 +374,6 @@ fun AiChatScreen(
                 }
             }
             isSending = false
-            if (messages.isNotEmpty()) {
-                listState.animateScrollToItem(messages.lastIndex)
-            }
         }
     }
 
@@ -341,8 +382,6 @@ fun AiChatScreen(
             .fillMaxSize()
             .background(Color.Transparent)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
             .padding(horizontal = 16.dp)
             .testTag("ai_chat_screen"),
     ) {
@@ -434,41 +473,55 @@ fun AiChatScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Suggested prompts
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp),
-        ) {
-            items(suggestions) { chip ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = palette.glassSurface,
-                    border = BorderStroke(1.dp, palette.glassBorderAccent),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clickable { submitQuery(chip) },
+        // Suggested prompts (collapse while keyboard is open so messages & input stay clear)
+        AnimatedVisibility(visible = !isImeVisible) {
+            Column {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                        Text(
-                            text = chip,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.accentBright,
-                            maxLines = 1,
-                        )
+                    items(suggestions) { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = palette.glassSurface,
+                            border = BorderStroke(1.dp, palette.glassBorderAccent),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable { submitQuery(chip) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                Text(
+                                    text = chip,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.accentBright,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Conversation list
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 8.dp),
+        // Messages + pinned bottom input bar (single non-doubled bottom inset)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .consumeWindowInsets(WindowInsets.navigationBars)
+                .imePadding(),
         ) {
+            // Conversation list
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
+            ) {
             if (messages.isEmpty()) {
                 item {
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -690,6 +743,7 @@ fun AiChatScreen(
                     tint = if (inputText.isNotBlank() && !isSending) Color.Black else palette.textSecondary,
                 )
             }
+        }
         }
     }
 }

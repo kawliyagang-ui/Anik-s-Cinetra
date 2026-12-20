@@ -356,7 +356,7 @@ fun CatalogBrowseScreen(
             is BrowseDestination.Platform -> {
                 val platform = OttPlatform.fromKey(destination.platformKey) ?: OttPlatform.NETFLIX
                 val badge = platform.badgeLabel
-                val rawTmdbMovies = tmdb.ottMoviesByPlatform[platform.key] ?: when (platform.key) {
+                val rawTmdbMovies = tmdb.ottMoviesByPlatform[platform.key]?.takeIf { it.isNotEmpty() } ?: when (platform.key) {
                     OttPlatform.NETFLIX.key -> tmdb.netflixMovies
                     OttPlatform.PRIME.key -> tmdb.primeMovies
                     OttPlatform.DISNEY.key -> tmdb.disneyMovies

@@ -16,8 +16,8 @@ android {
     applicationId = "com.cinetra.admin"
     minSdk = 24
     targetSdk = 36
-    versionCode = 23
-    versionName = "1.9.0"
+    versionCode = 24
+    versionName = "1.9.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
