@@ -141,6 +141,20 @@ object FanCardUsersLogic {
 
     fun formatCountOrDash(value: Int?): String = value?.toString() ?: "—"
 
+    fun formatCountSummary(
+        totalCount: Int,
+        filteredCount: Int,
+        query: String,
+    ): String {
+        val safeTotal = totalCount.coerceAtLeast(0)
+        val safeFiltered = filteredCount.coerceIn(0, safeTotal)
+        return if (query.isBlank()) {
+            "Total Profiles: $safeTotal"
+        } else {
+            "Showing $safeFiltered filtered of $safeTotal total"
+        }
+    }
+
     fun resolveLoadResult(
         result: Result<List<AdminFanCardUserItem>>,
         loadedAtMs: Long = System.currentTimeMillis(),

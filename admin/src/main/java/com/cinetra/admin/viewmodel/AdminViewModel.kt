@@ -3,6 +3,7 @@ package com.cinetra.admin.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cinetra.admin.BuildConfig
 import com.cinetra.admin.data.CinetraAdminRepository
 import com.cinetra.shared.model.AdminRecord
 import com.cinetra.shared.model.AppNotification
@@ -28,6 +29,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -117,6 +119,8 @@ class AdminViewModel(
     private val _fanCardUsersRefreshError = MutableStateFlow<String?>(null)
     val fanCardUsersRefreshError: StateFlow<String?> = _fanCardUsersRefreshError.asStateFlow()
 
+    private var fanUsersFetchJob: Job? = null
+
     // Backward-compatible UiState mapping for screens relying on UiState
     val fanCardUsers: StateFlow<UiState<List<AdminFanCardUserItem>>> = _fanUsersState
         .map { state ->
@@ -135,9 +139,17 @@ class AdminViewModel(
             _fanCardUsersRefreshError.value = msg
             return
         }
+        if (!forceTokenRefresh && fanUsersFetchJob?.isActive == true) {
+            return
+        }
+        if (forceTokenRefresh) {
+            fanUsersFetchJob?.cancel()
+        }
 
-        viewModelScope.launch {
-            _fanUsersState.value = FanUsersUiState.Loading
+        fanUsersFetchJob = viewModelScope.launch {
+            if (_fanUsersState.value !is FanUsersUiState.Success) {
+                _fanUsersState.value = FanUsersUiState.Loading
+            }
             _isRefreshingFanCardUsers.value = true
             _fanCardUsersRefreshError.value = null
             try {
@@ -291,7 +303,7 @@ class AdminViewModel(
                             connectTimeout = 10_000
                             readTimeout = 12_000
                             instanceFollowRedirects = true
-                            setRequestProperty("User-Agent", "CinetraAdmin/1.8.8")
+                            setRequestProperty("User-Agent", "CinetraAdmin/${BuildConfig.VERSION_NAME}")
                         }
                         try {
                             val code = conn.responseCode
@@ -460,19 +472,21 @@ class AdminViewModel(
         viewModelScope.launch {
             _verificationState.value = AdminVerificationState.Checking
             val res = repository.verifyBackendAdminAccess(forceTokenRefresh = forceTokenRefresh)
-            _verificationState.value = res.fold(
-                onSuccess = { record ->
-                    AdminVerificationState.Authorized(record).also {
-                        loadFanCardUsers(forceTokenRefresh = false)
-                    }
-                },
+            val outcome = res.fold(
+                onSuccess = { record -> AdminVerificationState.Authorized(record) },
                 onFailure = { err ->
                     val msg = err.localizedMessage ?: "Permission denied"
-                    AdminVerificationState.Unauthorized(msg).also {
-                        _fanUsersState.value = FanUsersUiState.Error(msg, canRetry = true)
-                    }
+                    AdminVerificationState.Unauthorized(msg)
                 },
             )
+            _verificationState.value = outcome
+            when (outcome) {
+                is AdminVerificationState.Authorized -> loadFanCardUsers(forceTokenRefresh = false)
+                is AdminVerificationState.Unauthorized -> {
+                    _fanUsersState.value = FanUsersUiState.Error(outcome.reason, canRetry = true)
+                }
+                AdminVerificationState.Checking -> Unit
+            }
         }
     }
 

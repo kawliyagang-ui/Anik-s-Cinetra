@@ -309,7 +309,48 @@ object M3uParser {
     }
 
     /**
+     * Splits a raw M3U `group-title` string on `;`, trims segments, drops empties,
+     * and deduplicates case-insensitively while keeping the first seen casing form.
+     * Returns [DEFAULT_GROUP] if no non-empty segments remain.
+     */
+    fun splitChannelGroups(groupTitle: String): List<String> {
+        val parts = groupTitle.split(';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return listOf(DEFAULT_GROUP)
+        val deduped = LinkedHashMap<String, String>(parts.size)
+        for (part in parts) {
+            val key = part.lowercase(java.util.Locale.US)
+            if (!deduped.containsKey(key)) {
+                deduped[key] = part
+            }
+        }
+        return deduped.values.toList()
+    }
+
+    /**
+     * Extracts unique group chips across all channels: splits each `groupTitle` on `;`,
+     * trims, drops empties, deduplicates case-insensitively keeping the first form encountered,
+     * sorts alphabetically, and places `"All"` strictly first.
+     */
+    fun extractGroupChips(channels: List<LiveSportsChannel>): List<String> {
+        val seen = LinkedHashMap<String, String>()
+        for (channel in channels) {
+            for (group in splitChannelGroups(channel.groupTitle)) {
+                if (group.equals("All", ignoreCase = true)) continue
+                val key = group.lowercase(java.util.Locale.US)
+                if (!seen.containsKey(key)) {
+                    seen[key] = group
+                }
+            }
+        }
+        val sorted = seen.values.sortedBy { it.lowercase(java.util.Locale.US) }
+        return listOf("All") + sorted
+    }
+
+    /**
      * Pure filter helper shared across Admin preview and Main app read-only view.
+     * Matches `selectedGroup` if ANY split group segment of the channel matches case-insensitively.
      */
     fun filterChannels(
         channels: List<LiveSportsChannel>,
@@ -318,15 +359,17 @@ object M3uParser {
         favoritesOnly: Boolean = false,
         favoriteIds: Set<String> = emptySet(),
     ): List<LiveSportsChannel> {
-        val needle = query.trim().lowercase()
+        val needle = query.trim().lowercase(java.util.Locale.US)
         val filterGroup = selectedGroup.trim()
         return channels.filter { ch ->
+            val splitGroups = splitChannelGroups(ch.groupTitle)
             val matchesQuery = needle.isEmpty() ||
-                ch.name.lowercase().contains(needle) ||
-                ch.groupTitle.lowercase().contains(needle)
+                ch.name.lowercase(java.util.Locale.US).contains(needle) ||
+                ch.groupTitle.lowercase(java.util.Locale.US).contains(needle) ||
+                splitGroups.any { it.lowercase(java.util.Locale.US).contains(needle) }
             val matchesGroup = filterGroup.isEmpty() ||
                 filterGroup.equals("All", ignoreCase = true) ||
-                ch.groupTitle.equals(filterGroup, ignoreCase = true)
+                splitGroups.any { it.equals(filterGroup, ignoreCase = true) }
             val matchesFav = !favoritesOnly || ch.id in favoriteIds
             matchesQuery && matchesGroup && matchesFav
         }

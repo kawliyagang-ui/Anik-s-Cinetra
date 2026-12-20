@@ -205,4 +205,61 @@ class M3uParserTest {
         assertEquals("Json Stream", parsedJson[0].name)
         assertEquals("Cricket", parsedJson[0].groupTitle)
     }
+
+    @Test
+    fun splitChannelGroupsSplitsSemicolonsTrimsDropsEmptiesAndDedupesKeepingFirst() {
+        assertEquals(
+            listOf("Sports", "Cricket", "HD"),
+            M3uParser.splitChannelGroups("  Sports ; ; Cricket ; sports ;  ; HD ; cricket "),
+        )
+        assertEquals(
+            listOf(M3uParser.DEFAULT_GROUP),
+            M3uParser.splitChannelGroups("  ;  ; "),
+        )
+        assertEquals(
+            listOf(M3uParser.DEFAULT_GROUP),
+            M3uParser.splitChannelGroups(""),
+        )
+    }
+
+    @Test
+    fun extractGroupChipsPutsAllFirstSplitsDedupesCaseInsensitiveKeepingFirstForm() {
+        val channels = listOf(
+            LiveSportsChannel("1", "Star Sports 1", "", "Cricket; Sports ; ", "https://example.invalid/1.m3u8"),
+            LiveSportsChannel("2", "Sony Ten 2", "", "  football ; sports ;All", "https://example.invalid/2.m3u8"),
+            LiveSportsChannel("3", "PTV Sports", "", "CRICKET; ;", "https://example.invalid/3.m3u8"),
+            LiveSportsChannel("4", "Live News", "", "  ", "https://example.invalid/4.m3u8"),
+        )
+
+        val chips = M3uParser.extractGroupChips(channels)
+        assertEquals("All", chips.first())
+        assertEquals(listOf("All", "Cricket", "football", "General", "Sports"), chips)
+    }
+
+    @Test
+    fun filterChannelsMatchesAnySplitGroupAndCombinesSearchAndFavorites() {
+        val channels = listOf(
+            LiveSportsChannel("ch1", "Willow Cricket HD", "", "Live;Cricket;HD", "https://example.invalid/1.m3u8"),
+            LiveSportsChannel("ch2", "T Sports Football", "", "Football ; Cricket ", "https://example.invalid/2.m3u8"),
+            LiveSportsChannel("ch3", "BeIN Sports 1", "", "Football;4K", "https://example.invalid/3.m3u8"),
+            LiveSportsChannel("ch4", "Euro Tennis", "", "Tennis", "https://example.invalid/4.m3u8"),
+        )
+
+        assertEquals(
+            listOf("ch1", "ch2"),
+            M3uParser.filterChannels(channels, query = "", selectedGroup = "Cricket").map { it.id },
+        )
+        assertEquals(
+            listOf("ch1"),
+            M3uParser.filterChannels(channels, query = "", selectedGroup = "hd").map { it.id },
+        )
+        val combined = M3uParser.filterChannels(
+            channels = channels,
+            query = "sports",
+            selectedGroup = "football",
+            favoritesOnly = true,
+            favoriteIds = setOf("ch1", "ch2"),
+        )
+        assertEquals(listOf("ch2"), combined.map { it.id })
+    }
 }

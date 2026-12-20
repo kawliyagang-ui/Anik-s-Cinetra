@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cinetra.admin.viewmodel.AdminFanCardUserItem
 import com.cinetra.admin.viewmodel.AdminVerificationState
@@ -139,6 +142,14 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
         return
     }
 
+    LaunchedEffect(currentUser.uid, verification) {
+        viewModel.loadFanCardUsers(forceTokenRefresh = false)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.loadFanCardUsers(forceTokenRefresh = false)
+    }
+
     val fanUsersState by viewModel.fanUsersState.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshingFanCardUsers.collectAsStateWithLifecycle()
 
@@ -184,13 +195,13 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                         )
                         Text(
                             text = when (val st = fanUsersState) {
-                                FanUsersUiState.Loading -> "Loading profiles..."
+                                FanUsersUiState.Loading -> "Loading profiles from server..."
                                 is FanUsersUiState.Error -> "Error loading profiles"
-                                is FanUsersUiState.Success -> if (searchQuery.isBlank()) {
-                                    "Total Profiles: ${st.users.size}"
-                                } else {
-                                    "Showing ${filteredUsers.size} of ${st.users.size} profiles"
-                                }
+                                is FanUsersUiState.Success -> FanCardUsersLogic.formatCountSummary(
+                                    totalCount = st.users.size,
+                                    filteredCount = filteredUsers.size,
+                                    query = searchQuery,
+                                )
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = CinetraColors.Ash,
@@ -212,7 +223,7 @@ fun FanCardUsersPane(viewModel: AdminViewModel) {
                     ) {
                         StatusPill(
                             label = when (fanUsersState) {
-                                is FanUsersUiState.Success -> "${allUsers.size} USERS"
+                                is FanUsersUiState.Success -> "${allUsers.size} PROFILES"
                                 is FanUsersUiState.Error -> "ERROR"
                                 FanUsersUiState.Loading -> "LOADING"
                             },

@@ -184,9 +184,6 @@ class CinetraAdminRepository(
                         Log.w(TAG, "profiles fetch PERMISSION_DENIED; refreshing token and retrying once")
                         runCatching { user.getIdToken(true).await() }
                         db.collection("profiles").get(Source.SERVER).await()
-                    } else if (fe.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
-                        Log.w(TAG, "profiles SERVER source UNAVAILABLE, falling back to default source")
-                        db.collection("profiles").get(Source.DEFAULT).await()
                     } else {
                         throw fe
                     }

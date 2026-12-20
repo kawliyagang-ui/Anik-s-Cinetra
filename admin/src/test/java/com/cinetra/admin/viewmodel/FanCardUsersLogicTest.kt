@@ -332,4 +332,78 @@ class FanCardUsersLogicTest {
         )
         assertNull(activeAdminDoc)
     }
+
+    @Test
+    fun `newestFirst always places missing createdAt last even when lastActiveAtMs is newer`() {
+        val olderWithCreated = AdminFanCardUserItem(
+            docId = "CT-WITH1",
+            displayName = "Created Earlier",
+            ctId = "CT-WITH1",
+            createdAtMs = 1_700_000_000_000L,
+            lastActiveAtMs = 1_700_000_100_000L,
+            deviceCount = 1,
+            watchlistCount = 0,
+            historyCount = 0,
+            followedCount = 0,
+            googleLinked = false,
+            devices = emptyList(),
+        )
+        val newerWithCreated = AdminFanCardUserItem(
+            docId = "CT-WITH2",
+            displayName = "Created Newer",
+            ctId = "CT-WITH2",
+            createdAtMs = 1_700_500_000_000L,
+            lastActiveAtMs = 1_700_500_100_000L,
+            deviceCount = 1,
+            watchlistCount = 0,
+            historyCount = 0,
+            followedCount = 0,
+            googleLinked = true,
+            devices = emptyList(),
+        )
+        val missingCreatedVeryRecentActive = AdminFanCardUserItem(
+            docId = "CT-NOCREATE",
+            displayName = "No CreatedAt",
+            ctId = "CT-NOCREATE",
+            createdAtMs = null,
+            lastActiveAtMs = 1_800_000_000_000L,
+            deviceCount = 1,
+            watchlistCount = 0,
+            historyCount = 0,
+            followedCount = 0,
+            googleLinked = false,
+            devices = emptyList(),
+        )
+
+        val sorted = FanCardUsersLogic.filterAndSort(
+            users = listOf(missingCreatedVeryRecentActive, olderWithCreated, newerWithCreated),
+            query = "",
+            sortOrder = FanCardUserSortOrder.NEWEST_FIRST,
+        )
+        assertEquals(listOf("CT-WITH2", "CT-WITH1", "CT-NOCREATE"), sorted.map { it.ctId })
+    }
+
+    @Test
+    fun `formatCountSummary reconciles total vs filtered profile counts accurately`() {
+        assertEquals(
+            "Total Profiles: 42",
+            FanCardUsersLogic.formatCountSummary(totalCount = 42, filteredCount = 42, query = ""),
+        )
+        assertEquals(
+            "Total Profiles: 42",
+            FanCardUsersLogic.formatCountSummary(totalCount = 42, filteredCount = 42, query = "   "),
+        )
+        assertEquals(
+            "Showing 3 filtered of 42 total",
+            FanCardUsersLogic.formatCountSummary(totalCount = 42, filteredCount = 3, query = "anik"),
+        )
+        assertEquals(
+            "Showing 0 filtered of 42 total",
+            FanCardUsersLogic.formatCountSummary(totalCount = 42, filteredCount = 0, query = "none"),
+        )
+        assertEquals(
+            "Showing 5 filtered of 5 total",
+            FanCardUsersLogic.formatCountSummary(totalCount = 5, filteredCount = 9, query = "ct"),
+        )
+    }
 }
