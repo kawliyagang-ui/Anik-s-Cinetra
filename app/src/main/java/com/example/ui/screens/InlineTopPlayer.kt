@@ -25,58 +25,29 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -85,7 +56,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.PlaybackServerOption
-import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.example.player.CinetraEngineSink
 import com.example.player.CinetraMpvEngine
@@ -95,120 +65,176 @@ import com.example.player.UnifiedTrackInfo
 import com.example.ui.player.NavigationDecision
 import com.example.ui.player.SmartWebViewSecurityManager
 import com.example.ui.player.WebViewSecurityProfile
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 
-private const val INLINE_EMBED_TIMEOUT_MS = 18_000L
+private const val INLINE_PLAYER_LOG_TAG = "CinetraInlinePlayer"
+private const val INLINE_JS_BRIDGE_NAME = "CinetraFrameBridge"
+private const val INLINE_PREVIEW_TIMEOUT_MS = 9_000L
 
 private class InlineEmbedFrameBridge(
     private val onReady: () -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (InlinePreviewFailureReason) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val released = AtomicBoolean(false)
 
     @JavascriptInterface
     fun onFrameEvent(event: String?) {
+        if (released.get()) return
         val kind = event?.trim()?.lowercase().orEmpty()
-        mainHandler.post {
-            when (kind) {
-                "load" -> onReady()
-                "error" -> onError("Preview unavailable. Tap Watch Now below or Retry.")
+        try {
+            mainHandler.post {
+                if (released.get()) return@post
+                when (kind) {
+                    "load" -> onReady()
+                    "error" -> onError(InlinePreviewFailureReason.LOAD_ERROR)
+                }
             }
+        } catch (t: Throwable) {
+            Log.w(INLINE_PLAYER_LOG_TAG, "JS bridge dispatch failed", t)
+        }
+    }
+
+    fun release() {
+        if (released.compareAndSet(false, true)) {
+            runCatching { mainHandler.removeCallbacksAndMessages(null) }
         }
     }
 }
 
 /**
- * 16:9 top inline autoplay player shared by MovieDetailScreen and TvSeriesDetailScreen.
+ * Simple, fail-open inline top player shared by MovieDetailScreen and TvSeriesDetailScreen.
  *
- * - Placed above the scrollable LazyColumn so scroll/recomposition never recreates the player.
- * - Uses existing direct-stream engine (CinetraMpvEngine) when the active source is direct media,
- *   or existing WebView + SmartWebViewSecurityManager when the active source is an HTTPS embed.
- * - Starts muted autoplay cleanly, exposes unmute / play-pause / seek (direct) / fullscreen controls,
- *   pauses on lifecycle ON_PAUSE/ON_STOP or scroll-away flag, and releases resources on dispose.
+ * - Taller than 16:9 (16:10.5 clamped to 250–290dp) and positioned slightly lower below status bar.
+ * - ZERO custom overlay controls inside/on top of the player (no back, play/pause, mute, HD,
+ *   or fullscreen icons) so the embed's own UI is shown cleanly and unobstructed.
+ * - Minimal fail-open fallback: poster/backdrop image only (no extra buttons inside player;
+ *   the Watch Now button below remains the primary action).
+ * - Preserves full crash guards: try/catch on init/load/surface/lifecycle/dispose,
+ *   onRenderProcessGone recovery returning true, main-frame error fallback, 9s timeout,
+ *   single-dispose AtomicBoolean guards, CinetraInlinePlayer logging (no URLs/tokens).
  */
 @Composable
 fun InlineTopPlayerArea(
     playbackKey: String,
     title: String,
-    subtitle: String?,
     backdropUrl: String,
     posterUrl: String,
     activeSource: PlaybackServerOption?,
     pauseForScroll: Boolean = false,
     initialPositionMs: Long = 0L,
-    onBack: () -> Unit,
-    onExpandFullscreen: (PlaybackServerOption, Long) -> Unit,
     onDirectProgressSave: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onEmbedAutoplayStarted: (PlaybackServerOption) -> Unit = {},
 ) {
-    val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var isMuted by remember { mutableStateOf(true) }
-    var isManuallyPaused by remember(playbackKey) { mutableStateOf(false) }
+    var previewState by remember(playbackKey) {
+        mutableStateOf(DetailsRedesignLogic.resolveInitialInlinePreviewState(activeSource))
+    }
     var isLifecyclePaused by remember { mutableStateOf(false) }
-    var positionMs by remember(playbackKey) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
-    var durationMs by remember(playbackKey) { mutableLongStateOf(0L) }
-    var pendingSeekTargetMs by remember(playbackKey) { mutableStateOf<Long?>(null) }
-    var isLoading by remember(playbackKey) { mutableStateOf(activeSource != null) }
-    var errorMessage by remember(playbackKey) { mutableStateOf<String?>(null) }
-    var reloadNonce by remember(playbackKey) { mutableIntStateOf(0) }
 
-    val shouldPause = isManuallyPaused || isLifecyclePaused || pauseForScroll
     val latestOnEmbedStarted by rememberUpdatedState(onEmbedAutoplayStarted)
+
+    val triggerFallback: (InlinePreviewFailureReason, String?) -> Unit = remember(playbackKey) {
+        { reason, detail ->
+            Log.w(
+                INLINE_PLAYER_LOG_TAG,
+                "Inline preview fallback triggered (reason=$reason${if (!detail.isNullOrBlank()) ", detail=$detail" else ""})",
+            )
+            previewState = DetailsRedesignLogic.resolveFailureState(reason)
+        }
+    }
+
+    val isCurrentlyFallback = previewState is InlinePreviewState.Fallback
+    val effectivePaused = isLifecyclePaused || pauseForScroll || isCurrentlyFallback
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecyclePaused = true
-                Lifecycle.Event.ON_RESUME -> isLifecyclePaused = false
-                else -> Unit
+            try {
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecyclePaused = true
+                    Lifecycle.Event.ON_RESUME -> isLifecyclePaused = false
+                    else -> Unit
+                }
+            } catch (t: Throwable) {
+                Log.w(INLINE_PLAYER_LOG_TAG, "Lifecycle observer error", t)
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(playbackKey, activeSource?.url) {
-        if (activeSource != null && activeSource.embedMode) {
-            latestOnEmbedStarted(activeSource)
+        runCatching { lifecycleOwner.lifecycle.addObserver(observer) }
+            .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "Failed adding lifecycle observer", it) }
+        onDispose {
+            runCatching { lifecycleOwner.lifecycle.removeObserver(observer) }
+                .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "Failed removing lifecycle observer", it) }
         }
     }
+
+    // Fail-open timeout: if no ready/playback signal arrives within 9s, fall back to poster/backdrop.
+    LaunchedEffect(playbackKey, previewState) {
+        if (previewState is InlinePreviewState.Loading) {
+            delay(INLINE_PREVIEW_TIMEOUT_MS)
+            val fallback = DetailsRedesignLogic.resolveTimeoutFallback(
+                isReady = previewState is InlinePreviewState.Ready,
+                currentState = previewState,
+            )
+            if (fallback != null) {
+                Log.w(INLINE_PLAYER_LOG_TAG, "Inline preview timeout reached (${INLINE_PREVIEW_TIMEOUT_MS}ms); showing poster fallback")
+                previewState = fallback
+            }
+        }
+    }
+
+    LaunchedEffect(playbackKey, activeSource?.id, previewState) {
+        if (activeSource != null && activeSource.embedMode && previewState is InlinePreviewState.Ready) {
+            runCatching { latestOnEmbedStarted(activeSource) }
+                .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "onEmbedAutoplayStarted callback error", it) }
+        }
+    }
+
+    val safeFallbackImage = backdropUrl.ifBlank { posterUrl }
+    val validSource = activeSource?.takeIf { DetailsRedesignLogic.isValidInlineSourceUrl(it.url) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
+            .statusBarsPadding()
+            .padding(top = 12.dp)
+            .heightIn(min = 250.dp, max = 290.dp)
+            .aspectRatio(16f / 10.5f)
             .background(Color.Black)
             .testTag("details_top_player_area"),
     ) {
         when {
-            activeSource == null -> {
-                InlinePlayerPlaceholder(
+            activeSource == null || previewState is InlinePreviewState.Fallback -> {
+                InlinePlayerPosterFallback(
                     title = title,
-                    imageUrl = backdropUrl.ifBlank { posterUrl },
-                    message = "Preview unavailable — use Watch Now below",
+                    imageUrl = safeFallbackImage,
                 )
             }
 
-            !activeSource.embedMode -> {
-                key(playbackKey, reloadNonce) {
+            validSource == null -> {
+                LaunchedEffect(playbackKey) {
+                    Log.w(INLINE_PLAYER_LOG_TAG, "Rejected invalid inline preview URL before load")
+                }
+                InlinePlayerPosterFallback(
+                    title = title,
+                    imageUrl = safeFallbackImage,
+                )
+            }
+
+            !validSource.embedMode -> {
+                key(playbackKey) {
                     InlineDirectStreamPlayer(
-                        streamUrl = activeSource.url,
-                        initialPositionMs = positionMs,
-                        muted = isMuted,
-                        paused = shouldPause,
-                        seekRequestMs = pendingSeekTargetMs,
-                        onSeekConsumed = { pendingSeekTargetMs = null },
-                        onLoadingChange = { isLoading = it },
-                        onError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
+                        streamUrl = validSource.url,
+                        initialPositionMs = initialPositionMs,
+                        paused = effectivePaused,
+                        onReady = {
+                            if (previewState !is InlinePreviewState.Fallback) {
+                                previewState = InlinePreviewState.Ready(muted = false)
+                            }
                         },
-                        onProgress = { pos, dur ->
-                            positionMs = pos
-                            durationMs = dur
+                        onError = { reason, detail ->
+                            triggerFallback(reason, detail)
                         },
                         onSaveProgress = onDirectProgressSave,
                     )
@@ -216,195 +242,19 @@ fun InlineTopPlayerArea(
             }
 
             else -> {
-                key(playbackKey, reloadNonce) {
+                key(playbackKey) {
                     InlineEmbedWebViewPlayer(
-                        embedUrl = activeSource.url,
-                        muted = isMuted,
-                        paused = shouldPause,
-                        onLoadingChange = { isLoading = it },
-                        onError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
+                        embedUrl = validSource.url,
+                        paused = effectivePaused,
+                        onReady = {
+                            if (previewState !is InlinePreviewState.Fallback) {
+                                previewState = InlinePreviewState.Ready(muted = false)
+                            }
+                        },
+                        onError = { reason, detail ->
+                            triggerFallback(reason, detail)
                         },
                     )
-                }
-            }
-        }
-
-        // Top gradient scrim with floating back button & active episode/server label
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent),
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .testTag("detail_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                    )
-                }
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        // Loading indicator
-        if (activeSource != null && isLoading && errorMessage == null) {
-            CircularProgressIndicator(
-                color = goldAccent,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(34.dp)
-                    .testTag("details_player_loading"),
-            )
-        }
-
-        // Error overlay with Retry
-        errorMessage?.let { msg ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            reloadNonce++
-                        },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(goldAccent.copy(alpha = 0.25f))
-                            .border(1.dp, goldAccent, CircleShape)
-                            .testTag("details_player_retry_button"),
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Retry preview", tint = goldAccent)
-                    }
-                }
-            }
-        }
-
-        // Visible bottom controls bar (play/pause, mute/unmute, seek for direct, quality, fullscreen)
-        if (activeSource != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f)),
-                        )
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { isManuallyPaused = !isManuallyPaused },
-                        modifier = Modifier.testTag("details_player_play_pause_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (shouldPause) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (shouldPause) "Play preview" else "Pause preview",
-                            tint = Color.White,
-                        )
-                    }
-                    IconButton(
-                        onClick = { isMuted = !isMuted },
-                        modifier = Modifier.testTag("details_player_mute_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
-                            tint = if (isMuted) goldAccent else Color.White,
-                        )
-                    }
-                    if (!activeSource.embedMode && durationMs > 0L) {
-                        IconButton(
-                            onClick = { pendingSeekTargetMs = (positionMs - 10_000L).coerceAtLeast(0L) },
-                            modifier = Modifier.testTag("details_player_seek_back_button"),
-                        ) {
-                            Icon(Icons.Default.Replay10, contentDescription = "Seek back 10 seconds", tint = Color.White)
-                        }
-                        IconButton(
-                            onClick = { pendingSeekTargetMs = (positionMs + 10_000L).coerceAtMost(durationMs) },
-                            modifier = Modifier.testTag("details_player_seek_forward_button"),
-                        ) {
-                            Icon(Icons.Default.Forward10, contentDescription = "Seek forward 10 seconds", tint = Color.White)
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (activeSource.quality.isNotBlank() && !activeSource.quality.equals("unknown", ignoreCase = true)) {
-                        Text(
-                            text = activeSource.quality,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(goldAccent)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    IconButton(
-                        onClick = { onExpandFullscreen(activeSource, positionMs) },
-                        modifier = Modifier.testTag("details_player_fullscreen_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Fullscreen,
-                            contentDescription = "Open fullscreen player",
-                            tint = Color.White,
-                        )
-                    }
                 }
             }
         }
@@ -412,17 +262,21 @@ fun InlineTopPlayerArea(
 }
 
 @Composable
-private fun InlinePlayerPlaceholder(
+private fun InlinePlayerPosterFallback(
     title: String,
     imageUrl: String,
-    message: String,
 ) {
-    val palette = CinetraTheme.palette
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("details_player_fallback"),
+    ) {
         if (imageUrl.isNotBlank()) {
             AsyncImage(
                 model = imageUrl,
                 contentDescription = title,
+                placeholder = painterResource(id = SharedR.drawable.img_hero_fallback),
+                error = painterResource(id = SharedR.drawable.img_hero_fallback),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -434,28 +288,6 @@ private fun InlinePlayerPlaceholder(
                 contentScale = ContentScale.Crop,
             )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.72f)),
-                    )
-                ),
-        )
-        Text(
-            text = message,
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.goldStar,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.Black.copy(alpha = 0.70f))
-                .border(1.dp, palette.goldStar.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        )
     }
 }
 
@@ -463,176 +295,210 @@ private fun InlinePlayerPlaceholder(
 private fun InlineDirectStreamPlayer(
     streamUrl: String,
     initialPositionMs: Long,
-    muted: Boolean,
     paused: Boolean,
-    seekRequestMs: Long?,
-    onSeekConsumed: () -> Unit,
-    onLoadingChange: (Boolean) -> Unit,
-    onError: (String) -> Unit,
-    onProgress: (Long, Long) -> Unit,
+    onReady: () -> Unit,
+    onError: (InlinePreviewFailureReason, String?) -> Unit,
     onSaveProgress: (Long, Long) -> Unit,
 ) {
     val context = LocalContext.current
-    val latestOnLoading by rememberUpdatedState(onLoadingChange)
+    val latestOnReady by rememberUpdatedState(onReady)
     val latestOnError by rememberUpdatedState(onError)
-    val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
-    var lastPosMs by remember(streamUrl) { mutableLongStateOf(initialPositionMs) }
+    var lastPosMs by remember(streamUrl) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var lastDurMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    val released = remember(streamUrl) { AtomicBoolean(false) }
 
     val engine = remember(streamUrl) {
-        CinetraMpvEngine(
-            context = context,
-            sink = object : CinetraEngineSink {
-                override fun onFileLoaded(generationId: Long, durationMs: Long) {
-                    lastDurMs = durationMs
-                    latestOnLoading(false)
-                }
-
-                override fun onPlaybackRestart(generationId: Long) {
-                    latestOnLoading(false)
-                }
-
-                override fun onEndFile(
-                    generationId: Long,
-                    reason: Int,
-                    errorCode: Int,
-                    errorMessage: String?,
-                ) {
-                    if (reason == CinetraMpvEngine.END_FILE_REASON_ERROR) {
-                        latestOnError(errorMessage?.takeIf { it.isNotBlank() } ?: "Stream preview unavailable.")
+        try {
+            CinetraMpvEngine(
+                context = context,
+                sink = object : CinetraEngineSink {
+                    override fun onFileLoaded(generationId: Long, durationMs: Long) {
+                        if (released.get()) return
+                        lastDurMs = durationMs
+                        latestOnReady()
                     }
-                }
 
-                override fun onPauseChanged(generationId: Long, paused: Boolean) {}
+                    override fun onPlaybackRestart(generationId: Long) {
+                        if (released.get()) return
+                        latestOnReady()
+                    }
 
-                override fun onBufferingChanged(generationId: Long, buffering: Boolean, cacheBufferingPercent: Int) {
-                    latestOnLoading(buffering)
-                }
+                    override fun onEndFile(
+                        generationId: Long,
+                        reason: Int,
+                        errorCode: Int,
+                        errorMessage: String?,
+                    ) {
+                        if (released.get()) return
+                        if (reason == CinetraMpvEngine.END_FILE_REASON_ERROR) {
+                            latestOnError(InlinePreviewFailureReason.LOAD_ERROR, "mpv_end_error_$errorCode")
+                        }
+                    }
 
-                override fun onPositionChanged(
-                    generationId: Long,
-                    positionMs: Long,
-                    durationMs: Long,
-                    demuxerCacheEndMs: Long,
-                ) {
-                    lastPosMs = positionMs
-                    lastDurMs = durationMs
-                    latestOnProgress(positionMs, durationMs)
-                }
+                    override fun onPauseChanged(generationId: Long, paused: Boolean) {}
 
-                override fun onVideoParamsChanged(
-                    generationId: Long,
-                    width: Int,
-                    height: Int,
-                    codec: String?,
-                    fps: Float,
-                    hwdecCurrent: String?,
-                ) {}
+                    override fun onBufferingChanged(generationId: Long, buffering: Boolean, cacheBufferingPercent: Int) {}
 
-                override fun onAudioParamsChanged(
-                    generationId: Long,
-                    codec: String?,
-                    channelCount: Int,
-                    sampleRate: Int,
-                ) {}
+                    override fun onPositionChanged(
+                        generationId: Long,
+                        positionMs: Long,
+                        durationMs: Long,
+                        demuxerCacheEndMs: Long,
+                    ) {
+                        if (released.get()) return
+                        lastPosMs = positionMs
+                        lastDurMs = durationMs
+                        if (positionMs > 0L) {
+                            latestOnReady()
+                        }
+                    }
 
-                override fun onTracksChanged(
-                    generationId: Long,
-                    videoTracks: List<UnifiedTrackInfo>,
-                    audioTracks: List<UnifiedTrackInfo>,
-                    subtitleTracks: List<UnifiedTrackInfo>,
-                ) {}
+                    override fun onVideoParamsChanged(
+                        generationId: Long,
+                        width: Int,
+                        height: Int,
+                        codec: String?,
+                        fps: Float,
+                        hwdecCurrent: String?,
+                    ) {}
 
-                override fun onLogWarningOrError(generationId: Long, level: Int, prefix: String, text: String) {}
-            },
-        )
+                    override fun onAudioParamsChanged(
+                        generationId: Long,
+                        codec: String?,
+                        channelCount: Int,
+                        sampleRate: Int,
+                    ) {}
+
+                    override fun onTracksChanged(
+                        generationId: Long,
+                        videoTracks: List<UnifiedTrackInfo>,
+                        audioTracks: List<UnifiedTrackInfo>,
+                        subtitleTracks: List<UnifiedTrackInfo>,
+                    ) {}
+
+                    override fun onLogWarningOrError(generationId: Long, level: Int, prefix: String, text: String) {}
+                },
+            )
+        } catch (t: Throwable) {
+            Log.e(INLINE_PLAYER_LOG_TAG, "CinetraMpvEngine construction failed", t)
+            null
+        }
     }
 
     LaunchedEffect(engine, streamUrl) {
-        val ok = engine.initialize(
-            generationId = 1L,
-            decoderPreference = DecoderPreference.AUTOMATIC,
-            subtitleSettings = SubtitleStyleSettings(),
-            controlsInsetActive = false,
-            subtitleDelayMs = 0L,
-        )
-        if (!ok) {
-            latestOnError("Unable to initialize preview player.")
+        if (engine == null) {
+            latestOnError(InlinePreviewFailureReason.INIT_FAILED, "engine_null")
             return@LaunchedEffect
         }
-        engine.setMuted(muted)
-        engine.load(
-            generationId = 1L,
-            uri = Uri.parse(streamUrl),
-            startPositionMs = initialPositionMs.coerceAtLeast(0L),
-            playWhenReady = !paused,
-            speed = 1.0f,
-            httpHeaders = emptyMap(),
-            externalSubtitles = emptyList(),
-            decoderPreference = DecoderPreference.AUTOMATIC,
-        )
-    }
-
-    LaunchedEffect(engine, muted) {
-        engine.setMuted(muted)
+        try {
+            if (!DetailsRedesignLogic.isValidInlineSourceUrl(streamUrl)) {
+                latestOnError(InlinePreviewFailureReason.INVALID_URL, "invalid_direct_url")
+                return@LaunchedEffect
+            }
+            val ok = engine.initialize(
+                generationId = 1L,
+                decoderPreference = DecoderPreference.AUTOMATIC,
+                subtitleSettings = SubtitleStyleSettings(),
+                controlsInsetActive = false,
+                subtitleDelayMs = 0L,
+            )
+            if (!ok || released.get()) {
+                if (!released.get()) {
+                    latestOnError(InlinePreviewFailureReason.INIT_FAILED, "mpv_init_false")
+                }
+                return@LaunchedEffect
+            }
+            val parsedUri = Uri.parse(streamUrl)
+            engine.load(
+                generationId = 1L,
+                uri = parsedUri,
+                startPositionMs = initialPositionMs.coerceAtLeast(0L),
+                playWhenReady = !paused,
+                speed = 1.0f,
+                httpHeaders = emptyMap(),
+                externalSubtitles = emptyList(),
+                decoderPreference = DecoderPreference.AUTOMATIC,
+            )
+        } catch (t: Throwable) {
+            Log.e(INLINE_PLAYER_LOG_TAG, "Inline direct stream init/load threw", t)
+            if (!released.get()) {
+                latestOnError(InlinePreviewFailureReason.INIT_FAILED, t.javaClass.simpleName)
+            }
+        }
     }
 
     LaunchedEffect(engine, paused) {
-        if (paused) engine.pause() else engine.play()
-    }
-
-    LaunchedEffect(engine, seekRequestMs) {
-        val target = seekRequestMs ?: return@LaunchedEffect
-        engine.seekTo(target, exact = false)
-        onSeekConsumed()
+        if (engine == null || released.get()) return@LaunchedEffect
+        runCatching { if (paused) engine.pause() else engine.play() }
+            .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "play/pause failed", it) }
     }
 
     DisposableEffect(engine) {
         onDispose {
-            if (lastPosMs > 0L) {
-                latestOnSaveProgress(lastPosMs, lastDurMs)
+            if (released.compareAndSet(false, true)) {
+                if (lastPosMs > 0L) {
+                    runCatching { latestOnSaveProgress(lastPosMs, lastDurMs) }
+                }
+                runCatching { engine?.detachSurface() }
+                runCatching { engine?.release() }
+                    .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "engine.release failed", it) }
             }
-            engine.release()
         }
     }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            SurfaceView(ctx).apply {
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) {
-                        engine.attachSurface(holder.surface, width.coerceAtLeast(1), height.coerceAtLeast(1))
-                    }
+    if (engine != null) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("details_inline_direct_surface"),
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            if (released.get() || holder.surface?.isValid != true) return
+                            runCatching {
+                                engine.attachSurface(holder.surface, width.coerceAtLeast(1), height.coerceAtLeast(1))
+                            }.onFailure {
+                                Log.e(INLINE_PLAYER_LOG_TAG, "attachSurface failed on create", it)
+                                latestOnError(InlinePreviewFailureReason.INIT_FAILED, "surface_attach")
+                            }
+                        }
 
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        engine.attachSurface(holder.surface, width.coerceAtLeast(1), height.coerceAtLeast(1))
-                    }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            if (released.get() || holder.surface?.isValid != true) return
+                            runCatching {
+                                engine.attachSurface(holder.surface, width.coerceAtLeast(1), height.coerceAtLeast(1))
+                            }.onFailure {
+                                Log.w(INLINE_PLAYER_LOG_TAG, "attachSurface failed on change", it)
+                            }
+                        }
 
-                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        engine.detachSurface()
-                    }
-                })
-            }
-        },
-        onRelease = {
-            engine.detachSurface()
-        },
-    )
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            runCatching { engine.detachSurface() }
+                                .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "detachSurface failed", it) }
+                        }
+                    })
+                }
+            },
+            onRelease = {
+                runCatching { engine.detachSurface() }
+            },
+        )
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun InlineEmbedWebViewPlayer(
     embedUrl: String,
-    muted: Boolean,
     paused: Boolean,
-    onLoadingChange: (Boolean) -> Unit,
-    onError: (String) -> Unit,
+    onReady: () -> Unit,
+    onError: (InlinePreviewFailureReason, String?) -> Unit,
 ) {
-    val latestOnLoading by rememberUpdatedState(onLoadingChange)
+    val latestOnReady by rememberUpdatedState(onReady)
     val latestOnError by rememberUpdatedState(onError)
+
     val securityManager = remember(embedUrl) {
         SmartWebViewSecurityManager(
             profile = WebViewSecurityProfile.VIDRIFT_PLAYER,
@@ -640,37 +506,42 @@ private fun InlineEmbedWebViewPlayer(
         )
     }
     var webViewRef by remember(embedUrl) { mutableStateOf<WebView?>(null) }
+    val disposed = remember(embedUrl) { AtomicBoolean(false) }
+    val bridge = remember(embedUrl) {
+        InlineEmbedFrameBridge(
+            onReady = {
+                if (!disposed.get()) latestOnReady()
+            },
+            onError = { reason ->
+                if (!disposed.get()) latestOnError(reason, "bridge_event")
+            },
+        )
+    }
     val isVidRiftEmbed = remember(embedUrl) { embedUrl.startsWith(ProviderUrlBuilder.VIDRIFT_ORIGIN) }
 
-    LaunchedEffect(embedUrl) {
-        delay(INLINE_EMBED_TIMEOUT_MS)
-        latestOnLoading(false)
-    }
-
-    LaunchedEffect(webViewRef, muted) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        runCatching {
-            wv.evaluateJavascript("window.__cinetraSetMuted && window.__cinetraSetMuted(${if (muted) "true" else "false"});", null)
+    fun safeDisposeWebView(target: WebView?, skipClearHistory: Boolean = false) {
+        if (disposed.compareAndSet(false, true)) {
+            bridge.release()
+            webViewRef = null
+            SmartWebViewSecurityManager.disposeWebViewSafely(
+                webView = target,
+                jsInterfaceName = INLINE_JS_BRIDGE_NAME,
+                skipClearHistory = skipClearHistory,
+            )
         }
     }
 
     LaunchedEffect(webViewRef, paused) {
         val wv = webViewRef ?: return@LaunchedEffect
+        if (disposed.get()) return@LaunchedEffect
         runCatching {
-            if (paused) {
-                wv.evaluateJavascript("window.__cinetraSetPaused && window.__cinetraSetPaused(true);", null)
-                wv.onPause()
-            } else {
-                wv.onResume()
-                wv.evaluateJavascript("window.__cinetraSetPaused && window.__cinetraSetPaused(false);", null)
-            }
-        }
+            if (paused) wv.onPause() else wv.onResume()
+        }.onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "WebView pause/resume failed", it) }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(embedUrl) {
         onDispose {
-            SmartWebViewSecurityManager.disposeWebViewSafely(webViewRef)
-            webViewRef = null
+            safeDisposeWebView(webViewRef)
         }
     }
 
@@ -679,152 +550,178 @@ private fun InlineEmbedWebViewPlayer(
             .fillMaxSize()
             .testTag("details_inline_embed_webview"),
         factory = { ctx ->
-            WebView(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                securityManager.configureWebView(
-                    webView = this,
-                    requireJavaScript = true,
-                    allowMediaAutoplay = true,
-                )
-                addJavascriptInterface(
-                    InlineEmbedFrameBridge(
-                        onReady = { latestOnLoading(false) },
-                        onError = { msg -> latestOnError(msg) },
-                    ),
-                    "CinetraFrameBridge",
-                )
-                webChromeClient = object : WebChromeClient() {
-                    override fun onCreateWindow(
-                        view: WebView?,
-                        isDialog: Boolean,
-                        isUserGesture: Boolean,
-                        resultMsg: Message?,
-                    ): Boolean = false
-
-                    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                        result?.cancel(); return true
-                    }
-
-                    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                        result?.cancel(); return true
-                    }
-
-                    override fun onJsPrompt(
-                        view: WebView?,
-                        url: String?,
-                        message: String?,
-                        defaultValue: String?,
-                        result: JsPromptResult?,
-                    ): Boolean {
-                        result?.cancel(); return true
-                    }
-
-                    override fun onGeolocationPermissionsShowPrompt(
-                        origin: String?,
-                        callback: GeolocationPermissions.Callback?,
-                    ) {
-                        callback?.invoke(origin, false, false)
-                    }
-
-                    override fun onPermissionRequest(request: PermissionRequest?) {
-                        securityManager.handlePermissionRequest(request)
-                    }
-
-                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                        if (securityManager.isEmbeddingRestrictionConsoleMessage(consoleMessage?.message())) {
-                            latestOnError("Source blocks inline preview. Tap Watch Now below.")
-                        }
-                        return super.onConsoleMessage(consoleMessage)
-                    }
-
-                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                        callback?.onCustomViewHidden()
-                    }
+            try {
+                if (!DetailsRedesignLogic.isValidInlineSourceUrl(embedUrl)) {
+                    latestOnError(InlinePreviewFailureReason.INVALID_URL, "invalid_embed_url")
+                    return@AndroidView View(ctx)
                 }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): WebResourceResponse? = securityManager.shouldBlockResourceRequest(request)
+                WebView(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    runCatching { setLayerType(View.LAYER_TYPE_HARDWARE, null) }
+                    securityManager.configureWebView(
+                        webView = this,
+                        requireJavaScript = true,
+                        allowMediaAutoplay = true,
+                    )
+                    runCatching { addJavascriptInterface(bridge, INLINE_JS_BRIDGE_NAME) }
+                        .onFailure { Log.w(INLINE_PLAYER_LOG_TAG, "addJavascriptInterface failed", it) }
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onCreateWindow(
+                            view: WebView?,
+                            isDialog: Boolean,
+                            isUserGesture: Boolean,
+                            resultMsg: Message?,
+                        ): Boolean = false
 
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        if (!isVidRiftEmbed || (url != null && !url.startsWith(SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN))) {
-                            latestOnLoading(false)
+                        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                            runCatching { result?.cancel() }
+                            return true
                         }
-                    }
 
-                    override fun onReceivedError(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                        error: WebResourceError?,
-                    ) {
-                        if (securityManager.isCriticalEmbedNavigation(request) && error?.errorCode != -3) {
-                            latestOnError(securityManager.mapWebErrorToMessage(error))
+                        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                            runCatching { result?.cancel() }
+                            return true
                         }
-                    }
 
-                    override fun onReceivedHttpError(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                        errorResponse: WebResourceResponse?,
-                    ) {
-                        val status = errorResponse?.statusCode ?: 200
-                        if (securityManager.isCriticalEmbedNavigation(request) && status >= 400) {
-                            latestOnError(SmartWebViewSecurityManager.mapHttpErrorToMessage(status))
+                        override fun onJsPrompt(
+                            view: WebView?,
+                            url: String?,
+                            message: String?,
+                            defaultValue: String?,
+                            result: JsPromptResult?,
+                        ): Boolean {
+                            runCatching { result?.cancel() }
+                            return true
                         }
-                    }
 
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): Boolean {
-                        val target = request?.url?.toString().orEmpty()
-                        return when (
-                            val decision = securityManager.evaluateNavigation(
-                                url = target,
-                                currentPageHost = SmartWebViewSecurityManager.extractHost(embedUrl),
-                                isMainFrame = request?.isForMainFrame == true,
-                                hasUserGesture = request?.hasGesture() == true,
-                                isRedirect = request?.isRedirect == true,
-                            )
+                        override fun onGeolocationPermissionsShowPrompt(
+                            origin: String?,
+                            callback: GeolocationPermissions.Callback?,
                         ) {
-                            NavigationDecision.Allow -> false
-                            NavigationDecision.TriggerAppExit -> true
-                            is NavigationDecision.Block -> {
-                                Log.d("InlineTopPlayer", decision.reason)
-                                true
+                            runCatching { callback?.invoke(origin, false, false) }
+                        }
+
+                        override fun onPermissionRequest(request: PermissionRequest?) {
+                            runCatching { securityManager.handlePermissionRequest(request) }
+                        }
+
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                            runCatching {
+                                if (securityManager.isEmbeddingRestrictionConsoleMessage(consoleMessage?.message())) {
+                                    latestOnError(InlinePreviewFailureReason.EMBEDDING_BLOCKED, "console_frame_block")
+                                }
+                            }
+                            return false
+                        }
+
+                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            runCatching { callback?.onCustomViewHidden() }
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? = runCatching {
+                            securityManager.shouldBlockResourceRequest(request)
+                        }.getOrNull()
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (disposed.get()) return
+                            if (!isVidRiftEmbed || (url != null && !url.startsWith(SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN))) {
+                                latestOnReady()
                             }
                         }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (disposed.get()) return
+                            val isCritical = runCatching { securityManager.isCriticalEmbedNavigation(request) }.getOrDefault(false)
+                            if (isCritical && error?.errorCode != -3) {
+                                latestOnError(InlinePreviewFailureReason.LOAD_ERROR, "web_error_${error?.errorCode}")
+                            }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?,
+                        ) {
+                            if (disposed.get()) return
+                            val status = errorResponse?.statusCode ?: 200
+                            val isCritical = runCatching { securityManager.isCriticalEmbedNavigation(request) }.getOrDefault(false)
+                            if (isCritical && status >= 400) {
+                                latestOnError(InlinePreviewFailureReason.HTTP_ERROR, "http_$status")
+                            }
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            return runCatching {
+                                val target = request?.url?.toString().orEmpty()
+                                when (
+                                    val decision = securityManager.evaluateNavigation(
+                                        url = target,
+                                        currentPageHost = SmartWebViewSecurityManager.extractHost(embedUrl),
+                                        isMainFrame = request?.isForMainFrame == true,
+                                        hasUserGesture = request?.hasGesture() == true,
+                                        isRedirect = request?.isRedirect == true,
+                                    )
+                                ) {
+                                    NavigationDecision.Allow -> false
+                                    NavigationDecision.TriggerAppExit -> true
+                                    is NavigationDecision.Block -> {
+                                        Log.d(INLINE_PLAYER_LOG_TAG, "Blocked navigation in inline preview")
+                                        true
+                                    }
+                                }
+                            }.getOrDefault(true)
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?,
+                        ): Boolean {
+                            val didCrash = runCatching { detail?.didCrash() == true }.getOrDefault(false)
+                            Log.e(INLINE_PLAYER_LOG_TAG, "WebView render process gone (didCrash=$didCrash)")
+                            Handler(Looper.getMainLooper()).post {
+                                safeDisposeWebView(view, skipClearHistory = true)
+                            }
+                            latestOnError(InlinePreviewFailureReason.RENDER_PROCESS_GONE, "didCrash=$didCrash")
+                            return true
+                        }
                     }
 
-                    override fun onRenderProcessGone(
-                        view: WebView?,
-                        detail: RenderProcessGoneDetail?,
-                    ): Boolean {
-                        SmartWebViewSecurityManager.disposeWebViewSafely(view)
-                        if (webViewRef === view) webViewRef = null
-                        latestOnError("Preview encountered a display issue. Tap Retry.")
-                        return true
-                    }
+                    webViewRef = this
+                    loadDataWithBaseURL(
+                        SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN,
+                        DetailsRedesignLogic.buildInlineEmbedHostHtml(embedUrl = embedUrl),
+                        "text/html",
+                        "UTF-8",
+                        null,
+                    )
                 }
-
-                webViewRef = this
-                loadDataWithBaseURL(
-                    SmartWebViewSecurityManager.LOCAL_WRAPPER_ORIGIN,
-                    DetailsRedesignLogic.buildInlineEmbedHostHtml(embedUrl = embedUrl, muted = muted),
-                    "text/html",
-                    "UTF-8",
-                    null,
-                )
+            } catch (t: Throwable) {
+                Log.e(INLINE_PLAYER_LOG_TAG, "Failed to initialize inline embed WebView", t)
+                latestOnError(InlinePreviewFailureReason.INIT_FAILED, t.javaClass.simpleName)
+                View(ctx)
             }
         },
         onRelease = { view ->
-            if (webViewRef === view) webViewRef = null
-            SmartWebViewSecurityManager.disposeWebViewSafely(view)
+            if (view is WebView) {
+                safeDisposeWebView(view)
+            } else {
+                bridge.release()
+            }
         },
     )
 }

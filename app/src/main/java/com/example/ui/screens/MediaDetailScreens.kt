@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
@@ -47,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -212,6 +214,12 @@ fun MovieDetailScreen(
     var synopsisExpanded by remember(movie.id) { mutableStateOf(false) }
     var showCustomWatchSheet by remember { mutableStateOf(false) }
     var showCustomDownloadSheet by remember { mutableStateOf(false) }
+    val movieListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val pauseMoviePreviewForScroll by remember {
+        androidx.compose.runtime.derivedStateOf {
+            movieListState.firstVisibleItemIndex > 0 || movieListState.firstVisibleItemScrollOffset > 360
+        }
+    }
 
     val tmdbLanguageById = remember(tmdbState) {
         buildMap {
@@ -272,8 +280,11 @@ fun MovieDetailScreen(
     val serverOptions = remember(watchLinks, fallbackVidRiftUrl) {
         buildPlaybackServerOptions(watchLinks, fallbackVidRiftUrl)
     }
-    val activeTopSource = remember(canWatchNow, serverOptions, activeServerIndex) {
-        if (!canWatchNow) null else DetailsRedesignLogic.resolveTopPlayerSource(serverOptions, activeServerIndex)
+    val detailsServerOptions = remember(watchLinks, fallbackVidRiftUrl) {
+        DetailsRedesignLogic.buildDetailsServerOptions(watchLinks, fallbackVidRiftUrl)
+    }
+    val activeTopSource = remember(canWatchNow, detailsServerOptions, activeServerIndex) {
+        if (!canWatchNow) null else DetailsRedesignLogic.resolveTopPlayerSource(detailsServerOptions, activeServerIndex)
     }
 
     val moreLikeThisMovies = remember(moviesState, tmdbState, enrichedMovie.id, enrichedMovie.genres, securityState, tmdbLanguageById) {
@@ -358,61 +369,22 @@ fun MovieDetailScreen(
             .background(Color.Transparent)
             .navigationBarsPadding(),
     ) {
-        // 1) TOP 16:9 AUTOPLAY PLAYER (pinned above LazyColumn so scroll never restarts it)
+        // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
         InlineTopPlayerArea(
-            playbackKey = "movie_${enrichedMovie.id}_${activeTopSource?.url.orEmpty()}",
+            playbackKey = "movie_${enrichedMovie.id}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
             title = enrichedMovie.title,
-            subtitle = activeTopSource?.label,
             backdropUrl = enrichedMovie.backdropUrl,
             posterUrl = enrichedMovie.posterUrl,
             activeSource = activeTopSource,
+            pauseForScroll = pauseMoviePreviewForScroll,
             initialPositionMs = localDownload?.lastPositionMs ?: 0L,
-            onBack = onBack,
-            onExpandFullscreen = { src, posMs ->
-                if (!src.embedMode || isLikelyDirectStreamUrl(src.url, src.embedMode)) {
-                    val idx = serverOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
-                    onRequireAdGate {
-                        onOpenUniversalPlayer(
-                            UniversalPlaybackItem(
-                                playbackId = "stream_movie_${enrichedMovie.id}",
-                                uri = Uri.parse(src.url),
-                                title = enrichedMovie.title,
-                                subtitle = src.label,
-                                posterUrl = enrichedMovie.posterUrl,
-                                initialPositionMs = posMs,
-                                isLocalOffline = false,
-                                mediaType = "movie",
-                                contentId = enrichedMovie.id,
-                                knownMimeType = MediaFormatCatalog.extractExtension(src.url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
-                                serverOptions = serverOptions,
-                                activeServerIndex = idx,
-                            )
-                        )
-                    }
-                } else {
-                    val idx = serverOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
-                    onOpenPlayer(
-                        ActivePlayerRequest(
-                            title = enrichedMovie.title,
-                            subtitle = src.label,
-                            embedUrl = src.url,
-                            serverOptions = serverOptions,
-                            activeServerIndex = idx,
-                            mediaType = "movie",
-                            contentId = enrichedMovie.id,
-                            posterUrl = enrichedMovie.posterUrl,
-                            tmdbId = effectiveTmdbId,
-                            anilistId = effectiveAnilistId,
-                        )
-                    )
-                }
-            },
             onDirectProgressSave = { posMs, durMs ->
                 activeTopSource?.let { src ->
+                    val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
                     viewModel.saveUniversalPlaybackPosition(
                         playbackItem = UniversalPlaybackItem(
                             playbackId = "stream_movie_${enrichedMovie.id}",
-                            uri = Uri.parse(src.url),
+                            uri = parsedUri,
                             title = enrichedMovie.title,
                             subtitle = src.label,
                             posterUrl = enrichedMovie.posterUrl,
@@ -442,7 +414,62 @@ fun MovieDetailScreen(
             },
         )
 
+        // External Server Selector row (outside/below player — default Server 1 embed, Admin links if present)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag("movie_top_server_bar"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("detail_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = palette.textPrimary,
+                )
+            }
+            if (canWatchNow && detailsServerOptions.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(detailsServerOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, option ->
+                        GlassChip(
+                            selected = idx == activeServerIndex.coerceIn(0, (detailsServerOptions.size - 1).coerceAtLeast(0)),
+                            onClick = {
+                                if (activeServerIndex != idx) {
+                                    android.util.Log.i("CinetraInlinePlayer", "Switched movie inline server (embedMode=${option.embedMode}, index=$idx)")
+                                    activeServerIndex = idx
+                                }
+                            },
+                            label = option.label,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("movie_server_chip_$idx"),
+                        )
+                    }
+                    if (watchLinks.size > 1) {
+                        item(key = "movie_more_servers") {
+                            GlassChip(
+                                selected = false,
+                                onClick = { showCustomWatchSheet = true },
+                                label = "All (${watchLinks.size})",
+                                modifier = Modifier.height(48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         LazyColumn(
+            state = movieListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -611,44 +638,7 @@ fun MovieDetailScreen(
                 }
             }
 
-            // Server selector strip (updates top player live!)
-            if (serverOptions.size > 1 && canWatchNow) {
-                item(key = "movie_servers_strip") {
-                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                        Text(
-                            text = "Servers",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(serverOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, option ->
-                                GlassChip(
-                                    selected = idx == activeServerIndex,
-                                    onClick = { activeServerIndex = idx },
-                                    label = option.label,
-                                    modifier = Modifier.height(48.dp).testTag("movie_server_chip_$idx"),
-                                )
-                            }
-                            if (watchLinks.isNotEmpty()) {
-                                item(key = "movie_more_servers") {
-                                    GlassChip(
-                                        selected = false,
-                                        onClick = { showCustomWatchSheet = true },
-                                        label = "All Sources (${watchLinks.size})",
-                                        modifier = Modifier.height(48.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // Server chips moved directly under the top player (outside player area)
 
             // 4) SYNOPSIS / OVERVIEW (expandable)
             item(key = "movie_synopsis") {
@@ -791,6 +781,12 @@ fun TvSeriesDetailScreen(
     var synopsisExpanded by remember(series.id) { mutableStateOf(false) }
     var watchTargetEpisode by remember { mutableStateOf<Episode?>(null) }
     var downloadTargetEpisode by remember { mutableStateOf<Episode?>(null) }
+    val tvListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val pauseTvPreviewForScroll by remember {
+        androidx.compose.runtime.derivedStateOf {
+            tvListState.firstVisibleItemIndex > 0 || tvListState.firstVisibleItemScrollOffset > 360
+        }
+    }
 
     val seriesCompletedDownloads = remember(allDownloads, series.id) {
         allDownloads
@@ -890,8 +886,11 @@ fun TvSeriesDetailScreen(
     val activeServerOptions = remember(activeEpWatchLinks, activeFallbackVidRift) {
         buildPlaybackServerOptions(activeEpWatchLinks, activeFallbackVidRift)
     }
-    val activeTopSource = remember(canWatchSeries, activeServerOptions, activeServerIndex) {
-        if (!canWatchSeries) null else DetailsRedesignLogic.resolveTopPlayerSource(activeServerOptions, activeServerIndex)
+    val detailsTvServerOptions = remember(activeEpWatchLinks, activeFallbackVidRift) {
+        DetailsRedesignLogic.buildDetailsServerOptions(activeEpWatchLinks, activeFallbackVidRift)
+    }
+    val activeTopSource = remember(canWatchSeries, detailsTvServerOptions, activeServerIndex) {
+        if (!canWatchSeries) null else DetailsRedesignLogic.resolveTopPlayerSource(detailsTvServerOptions, activeServerIndex)
     }
 
     val displayTitle = tmdbDetail?.name?.ifBlank { series.title } ?: series.title
@@ -995,73 +994,22 @@ fun TvSeriesDetailScreen(
             .background(Color.Transparent)
             .navigationBarsPadding(),
     ) {
-        // 1) TOP 16:9 AUTOPLAY PLAYER (autoplays first / last-watched / selected episode)
+        // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
         InlineTopPlayerArea(
-            playbackKey = "tv_${series.id}_${activeEpisode?.id ?: "none"}_${activeTopSource?.url.orEmpty()}",
+            playbackKey = "tv_${series.id}_${activeEpisode?.id ?: "none"}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
             title = displayTitle,
-            subtitle = activeEpisode?.let { "S${it.seasonNumber} • E${it.episodeNumber}: ${it.title}" } ?: activeTopSource?.label,
             backdropUrl = activeEpisode?.thumbnailUrl?.ifBlank { displayBackdropUrl } ?: displayBackdropUrl,
             posterUrl = displayPosterUrl,
             activeSource = activeTopSource,
-            onBack = onBack,
-            onExpandFullscreen = { src, posMs ->
-                val ep = activeEpisode ?: return@InlineTopPlayerArea
-                if (!src.embedMode || isLikelyDirectStreamUrl(src.url, src.embedMode)) {
-                    val idx = activeServerOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
-                    onRequireAdGate {
-                        onOpenUniversalPlayer(
-                            UniversalPlaybackItem(
-                                playbackId = "stream_ep_${ep.id}",
-                                uri = Uri.parse(src.url),
-                                title = series.title,
-                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
-                                initialPositionMs = posMs,
-                                isLocalOffline = false,
-                                mediaType = "episode",
-                                contentId = ep.id,
-                                seriesId = series.id,
-                                seriesTitle = series.title,
-                                seasonNumber = ep.seasonNumber,
-                                episodeNumber = ep.episodeNumber,
-                                knownMimeType = MediaFormatCatalog.extractExtension(src.url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
-                                serverOptions = activeServerOptions,
-                                activeServerIndex = idx,
-                            )
-                        )
-                    }
-                } else {
-                    val idx = activeServerOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
-                    onOpenPlayer(
-                        ActivePlayerRequest(
-                            title = series.title,
-                            subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                            embedUrl = src.url,
-                            episodes = episodesForSeason,
-                            currentEpisodeId = ep.id,
-                            seriesTmdbId = effectiveTmdbId,
-                            seriesAnilistId = activeEpAnilist,
-                            serverOptions = activeServerOptions,
-                            activeServerIndex = idx,
-                            mediaType = "episode",
-                            contentId = ep.id,
-                            seriesId = series.id,
-                            seasonNumber = ep.seasonNumber,
-                            episodeNumber = ep.episodeNumber,
-                            posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
-                            tmdbId = effectiveTmdbId,
-                            anilistId = activeEpAnilist,
-                        )
-                    )
-                }
-            },
+            pauseForScroll = pauseTvPreviewForScroll,
             onDirectProgressSave = { posMs, durMs ->
                 val ep = activeEpisode ?: return@InlineTopPlayerArea
                 activeTopSource?.let { src ->
+                    val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
                     viewModel.saveUniversalPlaybackPosition(
                         playbackItem = UniversalPlaybackItem(
                             playbackId = "stream_ep_${ep.id}",
-                            uri = Uri.parse(src.url),
+                            uri = parsedUri,
                             title = ep.title,
                             subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
                             posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
@@ -1096,7 +1044,52 @@ fun TvSeriesDetailScreen(
             },
         )
 
+        // External Server Selector row (outside/below player — default Server 1 embed, Admin links if present)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag("tv_top_server_bar"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("detail_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = palette.textPrimary,
+                )
+            }
+            if (canWatchSeries && detailsTvServerOptions.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(detailsTvServerOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, opt ->
+                        GlassChip(
+                            selected = idx == activeServerIndex.coerceIn(0, (detailsTvServerOptions.size - 1).coerceAtLeast(0)),
+                            onClick = {
+                                if (activeServerIndex != idx) {
+                                    android.util.Log.i("CinetraInlinePlayer", "Switched tv inline server (embedMode=${opt.embedMode}, index=$idx)")
+                                    activeServerIndex = idx
+                                }
+                            },
+                            label = opt.label,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("tv_server_chip_$idx"),
+                        )
+                    }
+                }
+            }
+        }
+
         LazyColumn(
+            state = tvListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -1238,34 +1231,7 @@ fun TvSeriesDetailScreen(
                 }
             }
 
-            // Active episode server switcher (updates top player live!)
-            if (activeServerOptions.size > 1 && canWatchSeries) {
-                item(key = "tv_servers_strip") {
-                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                        Text(
-                            text = "Servers",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(activeServerOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, opt ->
-                                GlassChip(
-                                    selected = idx == activeServerIndex,
-                                    onClick = { activeServerIndex = idx },
-                                    label = opt.label,
-                                    modifier = Modifier.height(48.dp).testTag("tv_server_chip_$idx"),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            // Active episode server chips moved directly under the top player (outside player area)
 
             // 4) SYNOPSIS / OVERVIEW (expandable)
             item(key = "tv_synopsis") {

@@ -66,8 +66,10 @@ class SmartWebViewSecurityManager(
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        runCatching {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        }
     }
 
     fun evaluateNavigation(
@@ -534,17 +536,32 @@ class SmartWebViewSecurityManager(
                 "Streaming source returned an error (HTTP $statusCode)."
         }
 
-        fun disposeWebViewSafely(webView: WebView?) {
+        private val disposedWebViews: MutableSet<WebView> =
+            java.util.Collections.synchronizedSet(
+                java.util.Collections.newSetFromMap(java.util.WeakHashMap<WebView, Boolean>())
+            )
+
+        fun disposeWebViewSafely(
+            webView: WebView?,
+            jsInterfaceName: String? = null,
+            skipClearHistory: Boolean = false,
+        ) {
             webView ?: return
-            runCatching {
-                webView.stopLoading()
-                webView.setDownloadListener(null)
-                webView.webChromeClient = null
-                webView.webViewClient = WebViewClient()
-                (webView.parent as? ViewGroup)?.removeView(webView)
-                webView.clearHistory()
-                webView.destroy()
+            if (!disposedWebViews.add(webView)) {
+                return
             }
+            runCatching { webView.stopLoading() }
+            if (!jsInterfaceName.isNullOrBlank()) {
+                runCatching { webView.removeJavascriptInterface(jsInterfaceName) }
+            }
+            runCatching { webView.setDownloadListener(null) }
+            runCatching { webView.webChromeClient = null }
+            runCatching { webView.webViewClient = WebViewClient() }
+            runCatching { (webView.parent as? ViewGroup)?.removeView(webView) }
+            if (!skipClearHistory) {
+                runCatching { webView.clearHistory() }
+            }
+            runCatching { webView.destroy() }
         }
     }
 }

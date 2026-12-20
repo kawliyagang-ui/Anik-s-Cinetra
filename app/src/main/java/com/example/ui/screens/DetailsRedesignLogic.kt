@@ -23,6 +23,27 @@ data class SimilarTitleItem(
     val tvSeries: TvSeries? = null,
 )
 
+enum class InlinePreviewFailureReason {
+    INVALID_URL,
+    INIT_FAILED,
+    RENDER_PROCESS_GONE,
+    LOAD_ERROR,
+    HTTP_ERROR,
+    TIMEOUT,
+    EMBEDDING_BLOCKED,
+}
+
+sealed interface InlinePreviewState {
+    data object Placeholder : InlinePreviewState
+    data class Loading(val attemptUnmuted: Boolean) : InlinePreviewState
+    data class Ready(val muted: Boolean) : InlinePreviewState
+    data class Fallback(
+        val reason: InlinePreviewFailureReason,
+        val message: String,
+        val retryable: Boolean = true,
+    ) : InlinePreviewState
+}
+
 internal object DetailsRedesignLogic {
 
     private val UNKNOWN_LANG_CODES = setOf("xx", "und", "zxx", "mul", "unknown", "n/a")
@@ -194,14 +215,118 @@ internal object DetailsRedesignLogic {
         return episodes.first()
     }
 
+    fun isValidInlineSourceUrl(rawUrl: String?): Boolean {
+        val candidate = rawUrl?.trim().orEmpty()
+        if (candidate.isEmpty()) return false
+        if (candidate.any { it.isWhitespace() || it.code < 0x20 }) return false
+        val lower = candidate.lowercase(Locale.US)
+        if (!lower.startsWith("https://")) return false
+        if (!UrlValidator.isValidHttpsUrl(candidate)) return false
+        val parsed = runCatching { java.net.URI(candidate) }.getOrNull() ?: return false
+        val host = parsed.host?.trim().orEmpty()
+        return host.isNotEmpty() && host.contains('.')
+    }
+
     fun resolveTopPlayerSource(
         serverOptions: List<PlaybackServerOption>,
         activeServerIndex: Int,
     ): PlaybackServerOption? {
-        val valid = serverOptions.filter { UrlValidator.isValidHttpsUrl(it.url) }
+        val valid = serverOptions.filter { isValidInlineSourceUrl(it.url) }
         if (valid.isEmpty()) return null
         return valid.getOrNull(activeServerIndex) ?: valid.first()
     }
+
+    /**
+     * Server options for the inline details player chip strip (outside/below player).
+     * - Default (index 0) is ALWAYS the existing embed server ("Server 1") when available.
+     * - Any valid existing Admin watch_links (direct or embed) are appended as "Server 2 (Admin)", etc.
+     * - If no Admin link exists, returns only the default embed server (no fake/disabled server).
+     */
+    fun buildDetailsServerOptions(
+        watchLinks: List<WatchLink>,
+        fallbackEmbedUrl: String?,
+    ): List<PlaybackServerOption> {
+        val result = mutableListOf<PlaybackServerOption>()
+        val seenUrls = mutableSetOf<String>()
+
+        val cleanFallback = fallbackEmbedUrl?.trim().orEmpty()
+        if (isValidInlineSourceUrl(cleanFallback)) {
+            result += PlaybackServerOption(
+                id = "server_1_embed",
+                label = "Server 1",
+                provider = "VidRift",
+                quality = "Auto",
+                url = cleanFallback,
+                embedMode = true,
+            )
+            seenUrls += cleanFallback
+        }
+
+        val adminLinks = watchLinks
+            .filter { isValidInlineSourceUrl(it.url) }
+            .distinctBy { it.url.trim() }
+            .filter { seenUrls.add(it.url.trim()) }
+
+        adminLinks.forEachIndexed { idx, link ->
+            val trimmedUrl = link.url.trim()
+            val isDirect = isLikelyDirectStreamUrl(trimmedUrl, link.embedMode)
+            val slot = result.size + 1
+            val baseLabel = if (result.isEmpty() && idx == 0) {
+                "Server 1 (Admin)"
+            } else {
+                "Server $slot (Admin)"
+            }
+            result += PlaybackServerOption(
+                id = link.id.ifBlank { "admin_link_${idx + 1}" },
+                label = baseLabel,
+                provider = link.provider.ifBlank { "Admin" },
+                quality = link.quality.ifBlank { "Auto" },
+                url = trimmedUrl,
+                embedMode = !isDirect,
+            )
+        }
+        return result
+    }
+
+    fun resolveInitialInlinePreviewState(source: PlaybackServerOption?): InlinePreviewState {
+        if (source == null) return InlinePreviewState.Placeholder
+        if (!isValidInlineSourceUrl(source.url)) {
+            return resolveFailureState(InlinePreviewFailureReason.INVALID_URL)
+        }
+        return InlinePreviewState.Loading(attemptUnmuted = true)
+    }
+
+    fun resolveFailureState(reason: InlinePreviewFailureReason): InlinePreviewState.Fallback {
+        val retryable = reason != InlinePreviewFailureReason.INVALID_URL
+        return InlinePreviewState.Fallback(
+            reason = reason,
+            message = "Preview unavailable",
+            retryable = retryable,
+        )
+    }
+
+    fun resolveTimeoutFallback(
+        isReady: Boolean,
+        currentState: InlinePreviewState,
+    ): InlinePreviewState.Fallback? {
+        if (isReady) return null
+        return when (currentState) {
+            is InlinePreviewState.Loading -> resolveFailureState(InlinePreviewFailureReason.TIMEOUT)
+            else -> null
+        }
+    }
+
+    fun shouldFallbackToMutedOnAutoplayBlock(
+        wasAttemptedUnmuted: Boolean,
+        alreadyFellBackToMuted: Boolean,
+    ): Boolean = wasAttemptedUnmuted && !alreadyFellBackToMuted
+
+    fun shouldResumeAfterLifecycleOrScroll(
+        wasPlayingBeforePause: Boolean,
+        isManuallyPaused: Boolean,
+        isPageVisible: Boolean,
+        isScrolledAway: Boolean,
+    ): Boolean = wasPlayingBeforePause && !isManuallyPaused && isPageVisible && !isScrolledAway
 
     fun buildShareText(
         title: String,
@@ -223,14 +348,12 @@ internal object DetailsRedesignLogic {
 
     fun buildInlineEmbedHostHtml(
         embedUrl: String,
-        muted: Boolean,
     ): String {
         val safeUrl = embedUrl
             .replace("&", "&amp;")
             .replace("\"", "&quot;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
-        val mutedJs = if (muted) "true" else "false"
         return """
             <!DOCTYPE html>
             <html lang="en">
@@ -268,29 +391,19 @@ internal object DetailsRedesignLogic {
               <script>
                 (function() {
                   var frame = document.getElementById("cinetra-inline-player");
-                  window.__cinetraSetMuted = function(m) {
-                    if (!frame || !frame.contentWindow) return;
+                  function emit(evt) {
                     try {
-                      frame.contentWindow.postMessage({ type: m ? 'mute' : 'unmute', muted: !!m }, '*');
+                      if (window.CinetraFrameBridge && window.CinetraFrameBridge.onFrameEvent) {
+                        window.CinetraFrameBridge.onFrameEvent(evt);
+                      }
                     } catch (e) {}
-                  };
-                  window.__cinetraSetPaused = function(p) {
-                    if (!frame || !frame.contentWindow) return;
-                    try {
-                      frame.contentWindow.postMessage({ type: p ? 'pause' : 'play', paused: !!p }, '*');
-                    } catch (e) {}
-                  };
+                  }
                   if (frame) {
                     frame.addEventListener("load", function() {
-                      if ($mutedJs) { window.__cinetraSetMuted(true); }
-                      if (window.CinetraFrameBridge && window.CinetraFrameBridge.onFrameEvent) {
-                        window.CinetraFrameBridge.onFrameEvent("load");
-                      }
+                      emit("load");
                     });
                     frame.addEventListener("error", function() {
-                      if (window.CinetraFrameBridge && window.CinetraFrameBridge.onFrameEvent) {
-                        window.CinetraFrameBridge.onFrameEvent("error");
-                      }
+                      emit("error");
                     });
                   }
                 })();

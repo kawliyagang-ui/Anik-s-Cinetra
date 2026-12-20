@@ -7,6 +7,8 @@ import com.cinetra.shared.model.PlaybackServerOption
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.model.WatchLink
 import com.example.ui.screens.DetailsRedesignLogic
+import com.example.ui.screens.InlinePreviewFailureReason
+import com.example.ui.screens.InlinePreviewState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -138,5 +140,124 @@ class DetailsRedesignLogicTest {
         assertTrue(text.contains("https://www.cinetra.site/"))
         assertFalse(text.contains(".m3u8"))
         assertFalse(text.contains("embed.vidrift.net"))
+    }
+
+    @Test
+    fun `isValidInlineSourceUrl rejects blank malformed non-https and control-char urls`() {
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl(null))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl(""))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("   "))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("http://example.com/v.mp4"))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("javascript:alert(1)"))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("file:///sdcard/a.mp4"))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("https://example.com/bad url.mp4"))
+        assertFalse(DetailsRedesignLogic.isValidInlineSourceUrl("https://localhost/v.mp4"))
+        assertTrue(DetailsRedesignLogic.isValidInlineSourceUrl("https://embed.vidrift.net/embed/movie/123"))
+        assertTrue(DetailsRedesignLogic.isValidInlineSourceUrl("https://cdn.example.com/stream.m3u8"))
+    }
+
+    @Test
+    fun `resolveInitialInlinePreviewState routes null invalid and valid sources properly`() {
+        assertEquals(InlinePreviewState.Placeholder, DetailsRedesignLogic.resolveInitialInlinePreviewState(null))
+
+        val bad = PlaybackServerOption(id = "bad", label = "Bad", provider = "T", quality = "HD", url = "http://insecure.example.com/a", embedMode = true)
+        val badState = DetailsRedesignLogic.resolveInitialInlinePreviewState(bad)
+        assertTrue(badState is InlinePreviewState.Fallback)
+        assertEquals(InlinePreviewFailureReason.INVALID_URL, (badState as InlinePreviewState.Fallback).reason)
+        assertFalse(badState.retryable)
+
+        val valid = PlaybackServerOption(id = "ok", label = "S1", provider = "T", quality = "HD", url = "https://cdn.example.com/a.mp4", embedMode = false)
+        assertEquals(InlinePreviewState.Loading(attemptUnmuted = true), DetailsRedesignLogic.resolveInitialInlinePreviewState(valid))
+    }
+
+    @Test
+    fun `resolveFailureState returns Preview unavailable fallback for every failure reason`() {
+        listOf(
+            InlinePreviewFailureReason.RENDER_PROCESS_GONE,
+            InlinePreviewFailureReason.LOAD_ERROR,
+            InlinePreviewFailureReason.HTTP_ERROR,
+            InlinePreviewFailureReason.INIT_FAILED,
+            InlinePreviewFailureReason.TIMEOUT,
+            InlinePreviewFailureReason.EMBEDDING_BLOCKED,
+        ).forEach { reason ->
+            val fb = DetailsRedesignLogic.resolveFailureState(reason)
+            assertEquals("Preview unavailable", fb.message)
+            assertEquals(reason, fb.reason)
+            assertTrue(fb.retryable)
+        }
+        assertFalse(DetailsRedesignLogic.resolveFailureState(InlinePreviewFailureReason.INVALID_URL).retryable)
+    }
+
+    @Test
+    fun `resolveTimeoutFallback triggers only when still loading and not ready`() {
+        val timeout = DetailsRedesignLogic.resolveTimeoutFallback(
+            isReady = false,
+            currentState = InlinePreviewState.Loading(attemptUnmuted = true),
+        )
+        assertEquals(InlinePreviewFailureReason.TIMEOUT, timeout?.reason)
+        assertEquals("Preview unavailable", timeout?.message)
+
+        assertNull(
+            DetailsRedesignLogic.resolveTimeoutFallback(
+                isReady = true,
+                currentState = InlinePreviewState.Loading(attemptUnmuted = true),
+            )
+        )
+        assertNull(
+            DetailsRedesignLogic.resolveTimeoutFallback(
+                isReady = false,
+                currentState = InlinePreviewState.Ready(muted = false),
+            )
+        )
+    }
+
+    @Test
+    fun `unmuted fallback happens at most once and lifecycle resume respects manual pause`() {
+        assertTrue(DetailsRedesignLogic.shouldFallbackToMutedOnAutoplayBlock(wasAttemptedUnmuted = true, alreadyFellBackToMuted = false))
+        assertFalse(DetailsRedesignLogic.shouldFallbackToMutedOnAutoplayBlock(wasAttemptedUnmuted = true, alreadyFellBackToMuted = true))
+        assertFalse(DetailsRedesignLogic.shouldFallbackToMutedOnAutoplayBlock(wasAttemptedUnmuted = false, alreadyFellBackToMuted = false))
+
+        assertTrue(DetailsRedesignLogic.shouldResumeAfterLifecycleOrScroll(wasPlayingBeforePause = true, isManuallyPaused = false, isPageVisible = true, isScrolledAway = false))
+        assertFalse(DetailsRedesignLogic.shouldResumeAfterLifecycleOrScroll(wasPlayingBeforePause = true, isManuallyPaused = true, isPageVisible = true, isScrolledAway = false))
+        assertFalse(DetailsRedesignLogic.shouldResumeAfterLifecycleOrScroll(wasPlayingBeforePause = false, isManuallyPaused = false, isPageVisible = true, isScrolledAway = false))
+        assertFalse(DetailsRedesignLogic.shouldResumeAfterLifecycleOrScroll(wasPlayingBeforePause = true, isManuallyPaused = false, isPageVisible = false, isScrolledAway = false))
+        assertFalse(DetailsRedesignLogic.shouldResumeAfterLifecycleOrScroll(wasPlayingBeforePause = true, isManuallyPaused = false, isPageVisible = true, isScrolledAway = true))
+    }
+
+    @Test
+    fun `buildDetailsServerOptions defaults to Server 1 embed and appends Admin links as Server 2+`() {
+        val embedOnly = DetailsRedesignLogic.buildDetailsServerOptions(
+            watchLinks = emptyList(),
+            fallbackEmbedUrl = "https://embed.vidrift.net/embed/movie/550",
+        )
+        assertEquals(1, embedOnly.size)
+        assertEquals("Server 1", embedOnly[0].label)
+        assertTrue(embedOnly[0].embedMode)
+
+        val withAdmin = DetailsRedesignLogic.buildDetailsServerOptions(
+            watchLinks = listOf(
+                WatchLink(id = "bad", label = "Bad", url = "http://insecure.example.com/a.mp4", embedMode = false),
+                WatchLink(id = "adm1", label = "Admin Direct", provider = "Admin", url = "https://cdn.example.com/movie.mp4", embedMode = false, quality = "1080p"),
+                WatchLink(id = "adm2", label = "Admin Mirror", provider = "Admin", url = "https://embed.example.com/m/550", embedMode = true, quality = "720p"),
+            ),
+            fallbackEmbedUrl = "https://embed.vidrift.net/embed/movie/550",
+        )
+        assertEquals(3, withAdmin.size)
+        assertEquals("Server 1", withAdmin[0].label)
+        assertTrue(withAdmin[0].embedMode)
+        assertEquals("Server 2 (Admin)", withAdmin[1].label)
+        assertFalse(withAdmin[1].embedMode)
+        assertEquals("Server 3 (Admin)", withAdmin[2].label)
+        assertTrue(withAdmin[2].embedMode)
+
+        val adminOnly = DetailsRedesignLogic.buildDetailsServerOptions(
+            watchLinks = listOf(
+                WatchLink(id = "adm1", label = "Direct", provider = "Admin", url = "https://cdn.example.com/ep1.m3u8", embedMode = false),
+            ),
+            fallbackEmbedUrl = null,
+        )
+        assertEquals(1, adminOnly.size)
+        assertEquals("Server 1 (Admin)", adminOnly[0].label)
+        assertFalse(adminOnly[0].embedMode)
     }
 }
