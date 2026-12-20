@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,7 +85,7 @@ import com.example.sports.SportsMatchesRepository
 import com.google.firebase.firestore.FirebaseFirestore
 
 /**
- * Live Sports Match Centre — all times formatted in Asia/Dhaka.
+ * Live Sports Match Centre — all labels in English, all times in Asia/Dhaka.
  * Reads ONLY Admin-published `live_sports_matches` and published `live_sports` channels.
  * Honest empty state ("No matches scheduled") — never invents fixtures, scores, or channels.
  */
@@ -111,6 +114,7 @@ fun MatchCentreScreen(
     var selectedTab by remember { mutableStateOf(MatchTab.LIVE_NOW) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var fixtures by remember { mutableStateOf<List<SportsMatchFixture>>(emptyList()) }
     var publishedChannels by remember { mutableStateOf<List<LiveSportsChannel>>(sportsRepo.loadCachedChannels()) }
     var reminderIds by remember { mutableStateOf(reminderManager.savedIds()) }
@@ -128,18 +132,24 @@ fun MatchCentreScreen(
                 feedbackBanner = "Reminder set for ${pending.displayTitle} (${pending.dhakaStartLabel})."
             }
         } else if (!granted) {
-            feedbackBanner = "Notification permission denied — reminders unavailable."
+            feedbackBanner = "Notification permission denied. Reminders are unavailable."
         }
     }
 
     LaunchedEffect(refreshTrigger) {
         isLoading = true
-        val chState = sportsRepo.loadLiveSports()
-        if (chState is LiveSportsUiState.Success) {
-            publishedChannels = chState.channels
+        loadError = null
+        try {
+            val chState = sportsRepo.loadLiveSports()
+            if (chState is LiveSportsUiState.Success) {
+                publishedChannels = chState.channels
+            }
+            fixtures = matchesRepo.fetchPublishedMatches()
+        } catch (_: Exception) {
+            loadError = "Unable to load matches right now. Please try again."
+        } finally {
+            isLoading = false
         }
-        fixtures = matchesRepo.fetchPublishedMatches()
-        isLoading = false
     }
 
     val resolvedItems = remember(fixtures, publishedChannels, refreshTrigger) {
@@ -222,18 +232,23 @@ fun MatchCentreScreen(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = palette.accentBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "All times in Asia/Dhaka",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
+                        maxLines = 1,
                     )
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onOpenChannelFinder,
-                    modifier = Modifier.size(48.dp).testTag("match_centre_ask_ai_button"),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("match_centre_ask_ai_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Default.LiveTv,
@@ -243,7 +258,9 @@ fun MatchCentreScreen(
                 }
                 IconButton(
                     onClick = { refreshTrigger++ },
-                    modifier = Modifier.size(48.dp).testTag("match_centre_refresh_button"),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("match_centre_refresh_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -263,182 +280,366 @@ fun MatchCentreScreen(
                 FilterChip(
                     selected = selectedTab == tab,
                     onClick = { selectedTab = tab },
-                    label = { Text(tab.label) },
+                    label = {
+                        Text(
+                            text = tab.label,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
+                        containerColor = palette.glassSurface,
+                        labelColor = palette.textPrimary,
                         selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.Black,
+                        selectedLabelColor = palette.onAccent,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedTab == tab,
+                        borderColor = palette.glassBorder,
+                        selectedBorderColor = palette.accentBright,
                     ),
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("match_tab_${tab.name.lowercase()}"),
                 )
             }
         }
 
         if (!feedbackBanner.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = palette.glassSurface,
-                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, palette.glassBorderAccent),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = feedbackBanner.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.accentBright,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        if (isLoading) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(color = palette.accentBright)
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Loading published fixtures...", color = palette.textSecondary)
+        when {
+            isLoading -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = palette.accentBright)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Loading matches...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                    )
+                }
             }
-        } else if (tabItems.isEmpty()) {
-            EmptyStateView(
-                title = "No matches scheduled",
-                subtitle = "Published fixtures for ${selectedTab.label} will appear here once added by Admin. Times are always shown in Asia/Dhaka.",
-                icon = Icons.Default.SportsSoccer,
-            )
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(tabItems, key = { it.fixture.id.ifBlank { it.displayTitle + it.fixture.startTimeEpochMs } }) { item ->
-                    val isReminded = item.fixture.id.ifBlank { item.displayTitle } in reminderIds
-                    GlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        accentBorder = item.phase == MatchPhase.LIVE,
+
+            !loadError.isNullOrBlank() && tabItems.isEmpty() -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { refreshTrigger++ },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("match_centre_retry_button"),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = item.fixture.competition.ifBlank { item.fixture.sport.ifBlank { "Live Sports" } },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                        Text(
+                            text = "Retry",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            tabItems.isEmpty() -> {
+                EmptyStateView(
+                    title = "No matches scheduled",
+                    subtitle = "Published fixtures for ${selectedTab.label} will appear here once added. All times are shown in Asia/Dhaka.",
+                    icon = Icons.Default.SportsSoccer,
+                )
+            }
+
+            else -> {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(
+                        items = tabItems,
+                        key = { it.fixture.id.ifBlank { it.displayTitle + it.fixture.startTimeEpochMs } },
+                    ) { item ->
+                        val isReminded = item.fixture.id.ifBlank { item.displayTitle } in reminderIds
+                        MatchFixtureCard(
+                            item = item,
+                            isReminded = isReminded,
+                            onWatchChannel = { ch ->
+                                onPlayChannel(
+                                    UniversalPlaybackItem(
+                                        playbackId = ch.id,
+                                        uri = Uri.parse(ch.streamUrl),
+                                        title = ch.name,
+                                        subtitle = ch.groupTitle,
+                                        posterUrl = ch.logoUrl,
+                                        isLocalOffline = false,
+                                        mediaType = "live_sports",
+                                    )
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = when (item.phase) {
-                                        MatchPhase.LIVE -> Color(0xFFB71C1C)
-                                        MatchPhase.UPCOMING -> palette.accent.copy(alpha = 0.22f)
-                                        MatchPhase.FINISHED -> palette.glassSurface
-                                    },
-                                ) {
-                                    Text(
-                                        text = item.statusLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (item.phase == MatchPhase.LIVE) Color.White else palette.accentBright,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
+                            },
+                            onToggleReminder = { toggleReminder(item) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
-                            Spacer(modifier = Modifier.height(6.dp))
+@Composable
+private fun MatchFixtureCard(
+    item: ResolvedMatchItem,
+    isReminded: Boolean,
+    onWatchChannel: (LiveSportsChannel) -> Unit,
+    onToggleReminder: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val metaLabel = listOf(
+        item.fixture.competition.trim(),
+        item.fixture.sport.trim(),
+    ).filter { it.isNotBlank() }.distinct().joinToString(" • ").ifBlank { "Live Sports" }
+
+    val statusText = when {
+        item.phase == MatchPhase.LIVE -> "LIVE"
+        item.phase == MatchPhase.UPCOMING && item.isTodayInDhaka -> "Today"
+        else -> item.statusLabel
+    }
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        accentBorder = item.phase == MatchPhase.LIVE,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Top metadata row: competition + sport and tidy gold status chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = metaLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when (item.phase) {
+                        MatchPhase.LIVE -> palette.accent
+                        MatchPhase.UPCOMING -> palette.accent.copy(alpha = 0.18f)
+                        MatchPhase.FINISHED -> palette.glassSurface
+                    },
+                    border = if (item.phase == MatchPhase.UPCOMING) {
+                        BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                    } else null,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (item.phase == MatchPhase.LIVE) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.onAccent)
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = when (item.phase) {
+                                MatchPhase.LIVE -> palette.onAccent
+                                MatchPhase.UPCOMING -> palette.accentBright
+                                MatchPhase.FINISHED -> palette.textSecondary
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Match title / teams
+            Text(
+                text = item.displayTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Asia/Dhaka date & start time
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = "Match start time",
+                    tint = palette.accentBright,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = listOf(item.dhakaDateLabel, item.dhakaStartLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.accentBright,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Channel row (never invents channel or shows stream URL)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LiveTv,
+                    contentDescription = "Broadcast channel",
+                    tint = if (item.matchedChannel != null) palette.textPrimary else palette.textMuted,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = item.matchedChannel?.name ?: "Channel not confirmed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (item.matchedChannel != null) palette.textPrimary else palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val hasWatch = item.matchedChannel != null
+            val hasReminder = item.canSetReminder
+            if (hasWatch || hasReminder) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hasWatch) {
+                        val ch = item.matchedChannel!!
+                        Button(
+                            onClick = { onWatchChannel(ch) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("match_watch_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Watch on ${ch.name}",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = item.displayTitle,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Watch",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = listOf(item.dhakaDateLabel, item.dhakaStartLabel)
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.accentBright,
-                            )
+                        }
+                    }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (item.matchedChannel != null) {
-                                    val ch = item.matchedChannel
-                                    Button(
-                                        onClick = {
-                                            onPlayChannel(
-                                                UniversalPlaybackItem(
-                                                    playbackId = ch.id,
-                                                    uri = Uri.parse(ch.streamUrl),
-                                                    title = ch.name,
-                                                    subtitle = ch.groupTitle,
-                                                    posterUrl = ch.logoUrl,
-                                                    isLocalOffline = false,
-                                                    mediaType = "live_sports",
-                                                )
-                                            )
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = palette.accent,
-                                            contentColor = Color.Black,
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.height(48.dp).testTag("match_watch_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "Watch on ${ch.name}",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Watch • ${ch.name}",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                    if (hasReminder) {
+                        OutlinedButton(
+                            onClick = onToggleReminder,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isReminded) {
+                                    palette.accent.copy(alpha = 0.16f)
                                 } else {
-                                    Text(
-                                        text = "Channel not confirmed",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.textSecondary,
-                                    )
-                                }
-
-                                if (item.canSetReminder) {
-                                    OutlinedButton(
-                                        onClick = { toggleReminder(item) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.height(48.dp).testTag("match_reminder_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isReminded) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
-                                            contentDescription = if (isReminded) "Cancel reminder" else "Remind me",
-                                            tint = palette.accentBright,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (isReminded) "Reminded" else "Remind me",
-                                            color = palette.accentBright,
-                                        )
-                                    }
-                                }
-                            }
+                                    palette.glassSurface
+                                },
+                                contentColor = palette.accentBright,
+                            ),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isReminded) palette.accentBright else palette.glassBorderAccent,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("match_reminder_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isReminded) {
+                                    Icons.Default.NotificationsActive
+                                } else {
+                                    Icons.Default.NotificationsNone
+                                },
+                                contentDescription = if (isReminded) "Cancel reminder" else "Remind me",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isReminded) "Reminder set" else "Remind me",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.accentBright,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
