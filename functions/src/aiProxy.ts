@@ -5,7 +5,7 @@ import { onRequest } from "firebase-functions/v2/https";
 import { createHash } from "crypto";
 
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
-const GEMINI_MODEL = "gemini-2.5-flash-lite";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_DAILY_LIMIT = 30;
 const MAX_PAYLOAD_BYTES = 32_768;
 const DHAKA_TIMEZONE = "Asia/Dhaka";

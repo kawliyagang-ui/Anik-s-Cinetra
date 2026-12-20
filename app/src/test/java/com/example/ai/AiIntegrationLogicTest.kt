@@ -150,4 +150,67 @@ class AiIntegrationLogicTest {
         assertEquals(1, recs.size)
         assertEquals("Interstellar", recs.first().title)
     }
+
+    @Test
+    fun authTokenCoordinator_signsInAnonymouslyOnlyWhenNoUserExists() = kotlinx.coroutines.test.runTest {
+        var signedInUser = false
+        var signInCalls = 0
+        val refreshFlags = mutableListOf<Boolean>()
+
+        val anonToken = AiAuthTokenCoordinator.ensureIdToken(
+            hasCurrentUser = { signedInUser },
+            signInAnonymously = {
+                signInCalls++
+                signedInUser = true
+                true
+            },
+            fetchIdToken = { refresh ->
+                refreshFlags.add(refresh)
+                if (signedInUser) "anon-id-token" else null
+            },
+        )
+        assertEquals("anon-id-token", anonToken)
+        assertEquals(1, signInCalls)
+        assertEquals(listOf(false), refreshFlags)
+
+        // Existing real user must NEVER trigger anonymous sign-in
+        var realSignInCalls = 0
+        val realToken = AiAuthTokenCoordinator.ensureIdToken(
+            hasCurrentUser = { true },
+            signInAnonymously = {
+                realSignInCalls++
+                true
+            },
+            fetchIdToken = { "real-user-token" },
+        )
+        assertEquals("real-user-token", realToken)
+        assertEquals(0, realSignInCalls)
+    }
+
+    @Test
+    fun authTokenCoordinator_refreshesOnExpiredOrBlankAndFailsClosed() = kotlinx.coroutines.test.runTest {
+        val attempts = mutableListOf<Boolean>()
+        val refreshed = AiAuthTokenCoordinator.ensureIdToken(
+            hasCurrentUser = { true },
+            signInAnonymously = { false },
+            fetchIdToken = { refresh ->
+                attempts.add(refresh)
+                if (refresh) "fresh-token" else null
+            },
+        )
+        assertEquals("fresh-token", refreshed)
+        assertEquals(listOf(false, true), attempts)
+
+        // Anonymous sign-in failure must fail closed (null -> never send token-less request)
+        val failed = AiAuthTokenCoordinator.ensureIdToken(
+            hasCurrentUser = { false },
+            signInAnonymously = { false },
+            fetchIdToken = { "should-not-be-called" },
+        )
+        assertNull(failed)
+
+        assertTrue(AiAuthTokenCoordinator.shouldRetryUnauthorized(401, alreadyRetried = false))
+        assertFalse(AiAuthTokenCoordinator.shouldRetryUnauthorized(401, alreadyRetried = true))
+        assertFalse(AiAuthTokenCoordinator.shouldRetryUnauthorized(429, alreadyRetried = false))
+    }
 }

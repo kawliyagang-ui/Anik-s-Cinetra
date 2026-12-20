@@ -5,7 +5,7 @@
 // - Never log prompts, URLs, tokens, stream URLs, or user identifiers.
 // - Strips URLs and sensitive keys on both inbound payloads and outbound model JSON.
 
-const GEMINI_MODEL = "gemini-2.5-flash-lite";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const FIREBASE_PROJECT_ID = "gen-lang-client-0534089753";
 const FIREBASE_ISSUER = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;

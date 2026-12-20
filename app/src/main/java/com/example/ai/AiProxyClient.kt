@@ -6,8 +6,11 @@ import com.cinetra.shared.model.LiveSportsChannel
 import com.cinetra.shared.model.ProviderSettings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -102,6 +105,35 @@ class AiLocalStore(context: Context) {
 }
 
 /**
+ * Pure coordinator for ensuring a Firebase ID token before AI proxy calls.
+ * Never replaces or signs out an existing real signed-in user.
+ */
+object AiAuthTokenCoordinator {
+    const val SIGN_IN_TIMEOUT_MS = 10_000L
+
+    suspend fun ensureIdToken(
+        hasCurrentUser: () -> Boolean,
+        signInAnonymously: suspend () -> Boolean,
+        fetchIdToken: suspend (forceRefresh: Boolean) -> String?,
+        forceRefresh: Boolean = false,
+    ): String? {
+        if (!hasCurrentUser()) {
+            val ok = signInAnonymously()
+            if (!ok || !hasCurrentUser()) return null
+        }
+        val primary = fetchIdToken(forceRefresh)?.trim().orEmpty()
+        if (primary.isNotBlank()) return primary
+        if (!forceRefresh) {
+            return fetchIdToken(true)?.trim()?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    fun shouldRetryUnauthorized(httpStatus: Int, alreadyRetried: Boolean): Boolean =
+        httpStatus == 401 && !alreadyRetried
+}
+
+/**
  * Proxy-only Gemini AI client.
  * Reads the non-secret HTTPS proxy URL from Firestore `app_settings/providers`.
  * ZERO API keys exist in the APK, BuildConfig, or resources.
@@ -115,6 +147,7 @@ class AiProxyClient(
         .build(),
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val anonymousSignInMutex = Mutex()
 
     fun isConfigured(settings: ProviderSettings?): Boolean {
         val url = settings?.ai_proxy_url?.trim().orEmpty()
@@ -336,61 +369,109 @@ class AiProxyClient(
         val clientId = localStore.getOrCreateInstallId()
         payload.put("clientId", clientId)
 
-        val authToken = runCatching {
-            val user = FirebaseAuth.getInstance().currentUser
-            if (user != null) user.getIdToken(false).await().token else null
-        }.getOrNull()
+        val payloadJson = payload.toString()
+        var retriedAfter401 = false
+        var forceRefreshToken = false
 
-        val requestBuilder = Request.Builder()
-            .url(proxyUrl)
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .header("Accept", "application/json")
-        if (!authToken.isNullOrBlank()) {
-            requestBuilder.header("Authorization", "Bearer $authToken")
-        }
-
-        try {
-            httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(rawBody) }.getOrNull()
-
-                val serverUsed = json?.optInt("used", -1) ?: -1
-                val serverLimit = json?.optInt("limit", limit) ?: limit
-                val serverDate = json?.optString("resetDate", "").orEmpty().ifBlank { currentQuota.dateKey }
-                val updatedQuota = if (serverUsed >= 0) {
-                    AiQuotaState(used = serverUsed, limit = serverLimit.coerceIn(1, 200), dateKey = serverDate).also {
-                        localStore.saveQuotaState(it)
-                    }
-                } else {
-                    currentQuota
-                }
-
-                when (response.code) {
-                    200 -> {
-                        val data = json?.optJSONObject("data")
-                            ?: return@withContext AiResult.Error("AI returned an unexpected format.", updatedQuota)
-                        if (serverUsed < 0) {
-                            val incremented = AiDailyLimitTracker.recordUse(currentQuota)
-                            localStore.saveQuotaState(incremented)
-                            return@withContext AiResult.Success(data, fromCache = false, quota = incremented)
-                        }
-                        AiResult.Success(data, fromCache = false, quota = updatedQuota)
-                    }
-                    429 -> {
-                        val msg = json?.optString("message", "").orEmpty().ifBlank { updatedQuota.limitMessage() }
-                        AiResult.LimitReached(updatedQuota, msg)
-                    }
-                    503 -> AiResult.Unavailable(
-                        json?.optString("message", "").orEmpty().ifBlank { AiConstants.AI_UNAVAILABLE_MESSAGE }
-                    )
-                    else -> AiResult.Error(
-                        json?.optString("message", "").orEmpty().ifBlank { "AI request failed (HTTP ${response.code})." },
-                        updatedQuota,
-                    )
-                }
+        while (true) {
+            val authToken = resolveProxyAuthToken(forceRefresh = forceRefreshToken)
+            if (authToken.isNullOrBlank()) {
+                return@withContext AiResult.Unavailable(
+                    "AI unavailable — could not authenticate session. Please check your connection and try again."
+                )
             }
-        } catch (_: Exception) {
-            AiResult.Unavailable("AI unavailable — check your connection or try again.")
+
+            val request = Request.Builder()
+                .url(proxyUrl)
+                .post(payloadJson.toRequestBody(jsonMediaType))
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $authToken")
+                .build()
+
+            val retryResult = try {
+                httpClient.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(rawBody) }.getOrNull()
+
+                    val serverUsed = json?.optInt("used", -1) ?: -1
+                    val serverLimit = json?.optInt("limit", limit) ?: limit
+                    val serverDate = json?.optString("resetDate", "").orEmpty().ifBlank { currentQuota.dateKey }
+                    val updatedQuota = if (serverUsed >= 0) {
+                        AiQuotaState(used = serverUsed, limit = serverLimit.coerceIn(1, 200), dateKey = serverDate).also {
+                            localStore.saveQuotaState(it)
+                        }
+                    } else {
+                        currentQuota
+                    }
+
+                    if (AiAuthTokenCoordinator.shouldRetryUnauthorized(response.code, retriedAfter401)) {
+                        return@use null
+                    }
+
+                    when (response.code) {
+                        200 -> {
+                            val data = json?.optJSONObject("data")
+                                ?: return@use AiResult.Error("AI returned an unexpected format.", updatedQuota)
+                            if (serverUsed < 0) {
+                                val incremented = AiDailyLimitTracker.recordUse(currentQuota)
+                                localStore.saveQuotaState(incremented)
+                                return@use AiResult.Success(data, fromCache = false, quota = incremented)
+                            }
+                            AiResult.Success(data, fromCache = false, quota = updatedQuota)
+                        }
+                        429 -> {
+                            val msg = json?.optString("message", "").orEmpty().ifBlank { updatedQuota.limitMessage() }
+                            AiResult.LimitReached(updatedQuota, msg)
+                        }
+                        503 -> AiResult.Unavailable(
+                            json?.optString("message", "").orEmpty().ifBlank { AiConstants.AI_UNAVAILABLE_MESSAGE }
+                        )
+                        else -> AiResult.Error(
+                            json?.optString("message", "").orEmpty().ifBlank { "AI request failed (HTTP ${response.code})." },
+                            updatedQuota,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                return@withContext AiResult.Unavailable("AI unavailable — check your connection or try again.")
+            }
+
+            if (retryResult != null) {
+                return@withContext retryResult
+            }
+
+            // Single retry on HTTP 401 with force-refreshed token (or anonymous sign-in if user became null)
+            retriedAfter401 = true
+            forceRefreshToken = true
         }
+        @Suppress("UNREACHABLE_CODE")
+        AiResult.Unavailable(AiConstants.AI_UNAVAILABLE_MESSAGE)
+    }
+
+    private suspend fun resolveProxyAuthToken(forceRefresh: Boolean): String? {
+        val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull() ?: return null
+        return AiAuthTokenCoordinator.ensureIdToken(
+            hasCurrentUser = { auth.currentUser != null },
+            signInAnonymously = {
+                anonymousSignInMutex.withLock {
+                    if (auth.currentUser != null) {
+                        true
+                    } else {
+                        withTimeoutOrNull(AiAuthTokenCoordinator.SIGN_IN_TIMEOUT_MS) {
+                            runCatching {
+                                auth.signInAnonymously().await().user != null
+                            }.getOrDefault(false)
+                        } ?: false
+                    }
+                }
+            },
+            fetchIdToken = { refresh ->
+                runCatching {
+                    val user = auth.currentUser ?: return@runCatching null
+                    user.getIdToken(refresh).await().token
+                }.getOrNull()
+            },
+            forceRefresh = forceRefresh,
+        )
     }
 }
