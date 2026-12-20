@@ -1,0 +1,72 @@
+name: Deploy Cinetra AI Proxy (Cloudflare Workers)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-ai-proxy:
+    runs-on: ubuntu-latest
+
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Wrangler CLI
+        run: npm i -g wrangler@4
+
+      - name: Ensure AI_QUOTA KV namespace and bind ID
+        working-directory: cloudflare
+        run: |
+          if ! wrangler kv namespace create AI_QUOTA; then
+            echo "KV namespace AI_QUOTA may already exist; checking existing namespaces..."
+          fi
+          KV_LIST_JSON="$(wrangler kv namespace list)"
+          KV_ID="$(node -e '
+            const raw = process.argv[1];
+            const list = JSON.parse(raw);
+            if (!Array.isArray(list)) process.exit(1);
+            const match = list.find((ns) => typeof ns.title === "string" && ns.title.includes("AI_QUOTA"));
+            if (!match || !match.id) process.exit(1);
+            process.stdout.write(match.id);
+          ' "$KV_LIST_JSON")"
+          if [ -z "$KV_ID" ]; then
+            echo "ERROR: Could not locate AI_QUOTA KV namespace ID."
+            exit 1
+          fi
+          sed -i "s/__AI_QUOTA_ID__/${KV_ID}/g" wrangler.toml
+          if grep -q "__AI_QUOTA_ID__" wrangler.toml; then
+            echo "ERROR: Placeholder __AI_QUOTA_ID__ was not replaced."
+            exit 1
+          fi
+          echo "Bound AI_QUOTA KV namespace."
+
+      - name: Deploy Worker (initial)
+        working-directory: cloudflare
+        run: wrangler deploy
+
+      - name: Upload GEMINI_API_KEY secret
+        working-directory: cloudflare
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: printf '%s' "$GEMINI_API_KEY" | wrangler secret put GEMINI_API_KEY
+
+      - name: Deploy Worker (final)
+        working-directory: cloudflare
+        run: |
+          DEPLOY_OUT="$(wrangler deploy 2>&1)"
+          echo "$DEPLOY_OUT"
+          WORKER_URL="$(echo "$DEPLOY_OUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n1 || true)"
+          if [ -n "$WORKER_URL" ]; then
+            echo "### Cinetra AI Proxy Deployed" >> "$GITHUB_STEP_SUMMARY"
+            echo "Proxy URL: \`$WORKER_URL\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "Set this HTTPS URL in Firestore \`app_settings/providers.ai_proxy_url\`." >> "$GITHUB_STEP_SUMMARY"
+          fi

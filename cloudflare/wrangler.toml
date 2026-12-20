@@ -1,0 +1,11 @@
+name = "cinetra-ai-proxy"
+main = "worker.js"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+[vars]
+AI_DAILY_LIMIT = "30"
+
+[[kv_namespaces]]
+binding = "AI_QUOTA"
+id = "__AI_QUOTA_ID__"
