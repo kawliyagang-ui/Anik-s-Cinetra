@@ -158,6 +158,7 @@ data class TmdbMovieDetailDto(
     @Json(name = "release_date") val releaseDate: String? = null,
     val runtime: Int? = null,
     val genres: List<TmdbGenreDto> = emptyList(),
+    @Json(name = "original_language") val originalLanguage: String? = null,
     val adult: Boolean = false,
 )
 
@@ -194,6 +195,7 @@ data class TmdbTvDetailDto(
     @Json(name = "last_episode_to_air") val lastEpisodeToAir: TmdbLastEpisodeDto? = null,
     val genres: List<TmdbGenreDto> = emptyList(),
     val seasons: List<TmdbSeasonSummaryDto> = emptyList(),
+    @Json(name = "original_language") val originalLanguage: String? = null,
     val adult: Boolean = false,
 )
 

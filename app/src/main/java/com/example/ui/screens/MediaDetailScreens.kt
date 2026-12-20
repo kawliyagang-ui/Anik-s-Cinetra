@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,44 +15,43 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import android.net.Uri
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -72,6 +75,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.DownloadLink
 import com.cinetra.shared.model.Episode
@@ -84,11 +89,11 @@ import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbImageUrl
 import com.cinetra.shared.tmdb.TmdbSeasonDetailDto
 import com.cinetra.shared.tmdb.TmdbTvDetailDto
+import com.cinetra.shared.ui.BrandedPosterPlaceholder
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.GlassChip
-import com.cinetra.shared.ui.PosterCard
 import com.cinetra.shared.ui.StatusPill
 import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
@@ -99,7 +104,6 @@ import com.example.data.downloads.DownloadValidator
 import com.example.data.downloads.DownloadedMediaEntity
 import com.example.player.MediaFormatCatalog
 import com.example.player.UniversalPlaybackItem
-import com.example.ui.player.ExternalDownloadLauncher
 import com.example.viewmodel.AdGateLaunchPolicy
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.WatchNowDecision
@@ -183,6 +187,9 @@ fun MovieDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val palette = CinetraTheme.palette
+    val goldAccent = palette.goldStar
+
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val providerSettings by viewModel.providerSettings.collectAsStateWithLifecycle()
@@ -193,40 +200,36 @@ fun MovieDetailScreen(
     val tmdbState by viewModel.tmdbState.collectAsStateWithLifecycle()
     val watchLinks by viewModel.observeWatchLinks("movie", movie.id).collectAsStateWithLifecycle(emptyList())
     val downloadLinks by viewModel.observeDownloadLinks("movie", movie.id).collectAsStateWithLifecycle(emptyList())
+
     val detailsLayout = appUiPrefs.detailsLayout
     val (heroPosterW, heroPosterH) = remember(detailsLayout.posterSize) { detailsPosterDimensions(detailsLayout.posterSize) }
-
     val movieDownloadId = remember(movie.id) { DownloadValidator.buildDownloadIdForMovie(movie.id) }
-    val localDownload = remember(allDownloads, movieDownloadId) {
-        allDownloads.find { it.id == movieDownloadId }
-    }
+    val localDownload = remember(allDownloads, movieDownloadId) { allDownloads.find { it.id == movieDownloadId } }
 
     var enrichedMovie by remember(movie.id) { mutableStateOf(movie) }
+    var movieLanguageCode by remember(movie.id) { mutableStateOf<String?>(null) }
+    var activeServerIndex by remember(movie.id) { mutableIntStateOf(0) }
+    var synopsisExpanded by remember(movie.id) { mutableStateOf(false) }
     var showCustomWatchSheet by remember { mutableStateOf(false) }
     var showCustomDownloadSheet by remember { mutableStateOf(false) }
 
-    val similarMovies = remember(moviesState, tmdbState, enrichedMovie.id, enrichedMovie.genres, securityState) {
-        val genreMap = tmdbState.genres.associate { it.id to it.name }
-        val pool = (
-            (moviesState as? UiState.Success)?.data.orEmpty() +
-                tmdbState.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
-            ).distinctBy { it.id }
-            .filter { it.id != enrichedMovie.id && it.published }
-        val filtered = viewModel.filterMoviesForSafety(pool)
-        if (enrichedMovie.genres.isNotEmpty()) {
-            filtered.sortedByDescending { candidate ->
-                candidate.genres.count { g -> enrichedMovie.genres.any { it.equals(g, ignoreCase = true) } }
-            }.take(10)
-        } else {
-            filtered.take(10)
+    val tmdbLanguageById = remember(tmdbState) {
+        buildMap {
+            (tmdbState.trendingMovies + tmdbState.latestMovies + tmdbState.popularMovies + tmdbState.topRatedMovies + tmdbState.upcomingMovies)
+                .forEach { dto ->
+                    val code = dto.originalLanguage?.trim().orEmpty()
+                    if (code.isNotEmpty()) put("tmdb_${dto.id}", code)
+                }
         }
     }
 
     LaunchedEffect(movie.id) {
         viewModel.recordViewed("movie", movie.id, movie.title, movie.posterUrl, movie.rating)
         val tmdbId = ProviderUrlBuilder.resolveTmdbId(movie.tmdbId, movie.id)
-        if (tmdbId != null && (movie.runtimeMinutes == 0 || movie.genres.isEmpty())) {
+        if (tmdbId != null) {
+            movieLanguageCode = tmdbLanguageById["tmdb_$tmdbId"]
             viewModel.loadTmdbMovieDetail(tmdbId)?.let { detail ->
+                movieLanguageCode = detail.originalLanguage?.takeIf { it.isNotBlank() } ?: movieLanguageCode
                 enrichedMovie = movie.copy(
                     tmdbId = movie.tmdbId ?: tmdbId,
                     overview = movie.overview.ifBlank { detail.overview },
@@ -245,17 +248,60 @@ fun MovieDetailScreen(
     val canWatchNow = providerSettings.watch_now_enabled && providerSettings.movies_enabled && enrichedMovie.streamEnabled
     val canDownload = providerSettings.download_enabled && providerSettings.movies_enabled && enrichedMovie.downloadEnabled
     val isFav = favorites.any { it.targetId == movie.id }
-    val isInWatchlist = watchlist.any { it.targetId == movie.id }
+    val isInMyList = watchlist.any { it.targetId == movie.id }
+    val readyMovieDownload = localDownload?.takeIf { it.isCompletedPlayable && File(it.localFilePath).exists() }
+    val isMovieOfflineReady = readyMovieDownload != null
+    val primaryQualityBadge = remember(watchLinks, downloadLinks) {
+        DetailsRedesignLogic.resolvePrimaryQualityBadge(watchLinks, downloadLinks)
+    }
+    val yearLabel = remember(enrichedMovie.releaseDate) { DetailsRedesignLogic.resolveYearLabel(enrichedMovie.releaseDate) }
+    val cleanedGenres = remember(enrichedMovie.genres) { DetailsRedesignLogic.cleanGenres(enrichedMovie.genres) }
+    val metaTokens = remember(yearLabel, enrichedMovie.runtimeMinutes, movieLanguageCode) {
+        DetailsRedesignLogic.buildMetaTokens(
+            year = yearLabel,
+            runtimeMinutes = enrichedMovie.runtimeMinutes,
+            languageCode = movieLanguageCode,
+        )
+    }
+
+    val fallbackVidRiftUrl = remember(effectiveTmdbId, effectiveAnilistId, providerSettings.vidrift_enabled) {
+        if (providerSettings.vidrift_enabled) {
+            ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
+        } else null
+    }
+    val serverOptions = remember(watchLinks, fallbackVidRiftUrl) {
+        buildPlaybackServerOptions(watchLinks, fallbackVidRiftUrl)
+    }
+    val activeTopSource = remember(canWatchNow, serverOptions, activeServerIndex) {
+        if (!canWatchNow) null else DetailsRedesignLogic.resolveTopPlayerSource(serverOptions, activeServerIndex)
+    }
+
+    val moreLikeThisMovies = remember(moviesState, tmdbState, enrichedMovie.id, enrichedMovie.genres, securityState, tmdbLanguageById) {
+        val genreMap = tmdbState.genres.associate { it.id to it.name }
+        val pool = (
+            (moviesState as? UiState.Success)?.data.orEmpty() +
+                tmdbState.popularMovies.map { viewModel.tmdbDtoToMovie(it, genreMap) }
+            ).distinctBy { it.id }
+        val safePool = viewModel.filterMoviesForSafety(pool)
+        DetailsRedesignLogic.buildSimilarMovieItems(
+            currentMovieId = enrichedMovie.id,
+            currentGenres = enrichedMovie.genres,
+            candidates = safePool,
+            languageByMovieId = tmdbLanguageById,
+            qualityByMovieId = emptyMap(),
+            shouldShowAdultBadge = { viewModel.shouldShowAdultBadge(it) },
+            limit = 10,
+        )
+    }
 
     fun launchWatchNow() {
         val preferVidRift = providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled
-        val vidriftUrl = ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
         val hasAnilist = effectiveAnilistId != null && effectiveAnilistId > 0L
         when (
             val decision = AdGateLaunchPolicy.resolveMovieWatchNow(
                 preferVidRift = preferVidRift,
                 vidriftEnabled = providerSettings.vidrift_enabled,
-                vidriftUrl = vidriftUrl,
+                vidriftUrl = fallbackVidRiftUrl,
                 hasAnilistId = hasAnilist,
                 customWatchLinksCount = watchLinks.size,
             )
@@ -266,6 +312,8 @@ fun MovieDetailScreen(
                         title = enrichedMovie.title,
                         subtitle = if (decision.isAnime) "Anime Stream" else "VidRift HD Stream",
                         embedUrl = decision.embedUrl,
+                        serverOptions = serverOptions,
+                        activeServerIndex = activeServerIndex.coerceIn(0, (serverOptions.size - 1).coerceAtLeast(0)),
                         mediaType = "movie",
                         contentId = enrichedMovie.id,
                         posterUrl = enrichedMovie.posterUrl,
@@ -274,18 +322,14 @@ fun MovieDetailScreen(
                     )
                 )
             }
-            WatchNowDecision.OpenCustomSheet -> {
-                showCustomWatchSheet = true
-            }
-            is WatchNowDecision.ShowUnavailable -> {
-                viewModel.showMessage(decision.message)
-            }
+            WatchNowDecision.OpenCustomSheet -> showCustomWatchSheet = true
+            is WatchNowDecision.ShowUnavailable -> viewModel.showMessage(decision.message)
         }
     }
 
     fun launchDownload() {
-        if (localDownload?.isCompletedPlayable == true && File(localDownload.localFilePath).exists()) {
-            onPlayOffline(localDownload, listOf(localDownload))
+        if (readyMovieDownload != null) {
+            onPlayOffline(readyMovieDownload, listOf(readyMovieDownload))
             return
         }
         viewModel.requestMovieDownload(
@@ -295,249 +339,309 @@ fun MovieDetailScreen(
         )
     }
 
-    val palette = CinetraTheme.palette
-    LazyColumn(
+    fun shareMovie() {
+        val text = DetailsRedesignLogic.buildShareText(
+            title = enrichedMovie.title,
+            year = yearLabel,
+            isSeries = false,
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { context.startActivity(Intent.createChooser(intent, "Share ${enrichedMovie.title}")) }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        item(key = "movie_hero") {
-            DetailHeroHeader(
-                title = enrichedMovie.title,
-                backdropUrl = enrichedMovie.backdropUrl.ifBlank { enrichedMovie.posterUrl },
-                posterUrl = enrichedMovie.posterUrl,
-                rating = enrichedMovie.rating,
-                metaText = buildString {
-                    if (enrichedMovie.releaseDate.isNotBlank()) append(enrichedMovie.releaseDate)
-                    if (enrichedMovie.runtimeMinutes > 0) {
-                        if (isNotEmpty()) append("  •  ")
-                        append("${enrichedMovie.runtimeMinutes / 60}h ${enrichedMovie.runtimeMinutes % 60}m")
+        // 1) TOP 16:9 AUTOPLAY PLAYER (pinned above LazyColumn so scroll never restarts it)
+        InlineTopPlayerArea(
+            playbackKey = "movie_${enrichedMovie.id}_${activeTopSource?.url.orEmpty()}",
+            title = enrichedMovie.title,
+            subtitle = activeTopSource?.label,
+            backdropUrl = enrichedMovie.backdropUrl,
+            posterUrl = enrichedMovie.posterUrl,
+            activeSource = activeTopSource,
+            initialPositionMs = localDownload?.lastPositionMs ?: 0L,
+            onBack = onBack,
+            onExpandFullscreen = { src, posMs ->
+                if (!src.embedMode || isLikelyDirectStreamUrl(src.url, src.embedMode)) {
+                    val idx = serverOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
+                    onRequireAdGate {
+                        onOpenUniversalPlayer(
+                            UniversalPlaybackItem(
+                                playbackId = "stream_movie_${enrichedMovie.id}",
+                                uri = Uri.parse(src.url),
+                                title = enrichedMovie.title,
+                                subtitle = src.label,
+                                posterUrl = enrichedMovie.posterUrl,
+                                initialPositionMs = posMs,
+                                isLocalOffline = false,
+                                mediaType = "movie",
+                                contentId = enrichedMovie.id,
+                                knownMimeType = MediaFormatCatalog.extractExtension(src.url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+                                serverOptions = serverOptions,
+                                activeServerIndex = idx,
+                            )
+                        )
                     }
-                },
-                isAdultBadge = viewModel.shouldShowAdultBadge(enrichedMovie.adult),
-                posterWidthDp = heroPosterW,
-                posterHeightDp = heroPosterH,
-                onBack = onBack,
-            )
-        }
+                } else {
+                    val idx = serverOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
+                    onOpenPlayer(
+                        ActivePlayerRequest(
+                            title = enrichedMovie.title,
+                            subtitle = src.label,
+                            embedUrl = src.url,
+                            serverOptions = serverOptions,
+                            activeServerIndex = idx,
+                            mediaType = "movie",
+                            contentId = enrichedMovie.id,
+                            posterUrl = enrichedMovie.posterUrl,
+                            tmdbId = effectiveTmdbId,
+                            anilistId = effectiveAnilistId,
+                        )
+                    )
+                }
+            },
+            onDirectProgressSave = { posMs, durMs ->
+                activeTopSource?.let { src ->
+                    viewModel.saveUniversalPlaybackPosition(
+                        playbackItem = UniversalPlaybackItem(
+                            playbackId = "stream_movie_${enrichedMovie.id}",
+                            uri = Uri.parse(src.url),
+                            title = enrichedMovie.title,
+                            subtitle = src.label,
+                            posterUrl = enrichedMovie.posterUrl,
+                            isLocalOffline = false,
+                            mediaType = "movie",
+                            contentId = enrichedMovie.id,
+                        ),
+                        positionMs = posMs,
+                        durationMs = durMs,
+                    )
+                }
+            },
+            onEmbedAutoplayStarted = { src ->
+                viewModel.recordEmbedWatch(
+                    mediaType = "movie",
+                    contentId = enrichedMovie.id,
+                    seriesId = null,
+                    tmdbId = effectiveTmdbId,
+                    anilistId = effectiveAnilistId,
+                    title = enrichedMovie.title,
+                    subtitle = src.label,
+                    posterUrl = enrichedMovie.posterUrl,
+                    seasonNumber = null,
+                    episodeNumber = null,
+                    embedUrl = src.url,
+                )
+            },
+        )
 
-        if (enrichedMovie.genres.isNotEmpty()) {
-            item(key = "movie_genres") {
-                FlowRow(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            // 2) POSTER + TITLE + RATING / YEAR / LANGUAGE + GOLD GENRE CHIPS
+            item(key = "movie_info_header") {
+                DetailsMetadataHeader(
+                    title = enrichedMovie.title,
+                    posterUrl = enrichedMovie.posterUrl,
+                    rating = enrichedMovie.rating,
+                    metaTokens = metaTokens,
+                    qualityBadge = primaryQualityBadge,
+                    isAdultBadge = viewModel.shouldShowAdultBadge(enrichedMovie.adult),
+                    genres = cleanedGenres,
+                    posterWidthDp = heroPosterW,
+                    posterHeightDp = heroPosterH,
+                )
+            }
+
+            // 3) WATCH NOW (GOLD) + MY LIST / DOWNLOAD / SHARE
+            item(key = "movie_primary_actions") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    enrichedMovie.genres.forEach { genre ->
-                        StatusPill(label = genre, color = palette.textSecondary)
+                    if (readyMovieDownload != null) {
+                        Button(
+                            onClick = { onPlayOffline(readyMovieDownload, listOf(readyMovieDownload)) },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("movie_play_offline_button"),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("PLAY OFFLINE", fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (canWatchNow) launchWatchNow()
+                            else viewModel.showMessage("Streaming is currently unavailable for this title.")
+                        },
+                        enabled = canWatchNow,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = goldAccent,
+                            contentColor = Color(0xFF0A0A0E),
+                            disabledContainerColor = palette.surfaceVariant,
+                            disabledContentColor = palette.textMuted,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("movie_watch_button"),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (canWatchNow) "Watch Now" else "Watch Now Unavailable",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DetailsActionButton(
+                            icon = if (isInMyList) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            label = if (isInMyList) "In My List" else "My List",
+                            contentDescription = if (isInMyList) "Remove from My List" else "Add to My List",
+                            highlighted = isInMyList,
+                            onClick = {
+                                viewModel.toggleWatchlist("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("movie_my_list_button"),
+                        )
+                        DetailsActionButton(
+                            icon = Icons.Default.Download,
+                            label = when {
+                                isMovieOfflineReady -> "Downloaded"
+                                !canDownload -> "Unavailable"
+                                else -> "Download"
+                            },
+                            contentDescription = if (canDownload) "Download movie" else "Download disabled for this title",
+                            enabled = canDownload || isMovieOfflineReady,
+                            highlighted = isMovieOfflineReady,
+                            onClick = { onRequireAdGate { launchDownload() } },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("movie_download_button"),
+                        )
+                        DetailsActionButton(
+                            icon = Icons.Default.Share,
+                            label = "Share",
+                            contentDescription = "Share ${enrichedMovie.title}",
+                            onClick = { shareMovie() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("movie_share_button"),
+                        )
+                    }
+
+                    if (!canDownload && !isMovieOfflineReady) {
+                        Text(
+                            text = "Download disabled for this title.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlassButton(
+                            onClick = {
+                                viewModel.toggleFavorite("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
+                            },
+                            accentGlow = false,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("movie_favorite_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (isFav) "Remove favorite" else "Add favorite",
+                                tint = if (isFav) goldAccent else palette.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary, maxLines = 1)
+                        }
+                        if (downloadLinks.isNotEmpty() && canDownload) {
+                            GlassButton(
+                                onClick = { showCustomDownloadSheet = true },
+                                accentGlow = false,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                            ) {
+                                Text("Mirrors (${downloadLinks.size})", color = palette.textPrimary, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    if (localDownload != null && !isMovieOfflineReady) {
+                        InlineDownloadProgressCard(
+                            entity = localDownload,
+                            onPause = { viewModel.pauseDownload(localDownload.id) },
+                            onResume = { onRequireAdGate { viewModel.resumeDownload(localDownload.id) } },
+                            onRetry = { onRequireAdGate { viewModel.retryDownload(localDownload.id) } },
+                            onCancel = { viewModel.cancelDownload(localDownload.id) },
+                        )
                     }
                 }
             }
-        }
 
-        val readyMovieDownload = localDownload?.takeIf { it.isCompletedPlayable && File(it.localFilePath).exists() }
-        val isMovieOfflineReady = readyMovieDownload != null
-
-        detailsLayout.orderedVisibleKeys().forEach { sectionKey ->
-            when (sectionKey) {
-                "actions" -> item(key = "movie_sec_actions") {
-                    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
-                        if (readyMovieDownload != null) {
-                            Button(
-                                onClick = { onPlayOffline(readyMovieDownload, listOf(readyMovieDownload)) },
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("movie_play_offline_button"),
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("PLAY OFFLINE (Built-in Player)", fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
-
-                        if (canWatchNow || canDownload) {
-                            val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (canWatchNow) {
-                                    GlassButton(
-                                        onClick = { launchWatchNow() },
-                                        accentGlow = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(52.dp)
-                                            .testTag("movie_watch_button"),
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("WATCH NOW", fontWeight = FontWeight.Bold, color = watchContentColor)
-                                    }
-                                }
-                                if (canDownload) {
-                                    GlassButton(
-                                        onClick = { onRequireAdGate { launchDownload() } },
-                                        accentGlow = false,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(52.dp)
-                                            .testTag("movie_download_button"),
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, tint = palette.textPrimary)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isMovieOfflineReady) "DOWNLOADED" else "DOWNLOAD",
-                                            fontWeight = FontWeight.Bold,
-                                            color = palette.textPrimary,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "Playback and downloads are currently disabled for this title.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textSecondary,
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassButton(
-                                onClick = {
-                                    viewModel.toggleFavorite("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
-                                },
-                                accentGlow = false,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("movie_favorite_button"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = "Favorite",
-                                    tint = if (isFav) palette.accentBright else palette.textPrimary,
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary)
-                            }
-                            GlassButton(
-                                onClick = {
-                                    viewModel.toggleWatchlist("movie", movie.id, enrichedMovie.title, enrichedMovie.posterUrl, enrichedMovie.rating)
-                                },
-                                accentGlow = false,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("movie_watchlist_button"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isInWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = "Watchlist",
-                                    tint = if (isInWatchlist) palette.goldStar else palette.textPrimary,
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isInWatchlist) "In Watchlist" else "Watchlist", color = palette.textPrimary)
-                            }
-                        }
-                    }
-                }
-
-                "content" -> if ((localDownload != null && !isMovieOfflineReady) || watchLinks.isNotEmpty() || downloadLinks.isNotEmpty()) {
-                    item(key = "movie_sec_content") {
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-                            if (localDownload != null && !isMovieOfflineReady) {
-                                InlineDownloadProgressCard(
-                                    entity = localDownload,
-                                    onPause = { viewModel.pauseDownload(localDownload.id) },
-                                    onResume = { onRequireAdGate { viewModel.resumeDownload(localDownload.id) } },
-                                    onRetry = { onRequireAdGate { viewModel.retryDownload(localDownload.id) } },
-                                    onCancel = { viewModel.cancelDownload(localDownload.id) },
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-                            if (watchLinks.isNotEmpty() || downloadLinks.isNotEmpty()) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (watchLinks.isNotEmpty() && canWatchNow) {
-                                        GlassButton(
-                                            onClick = { showCustomWatchSheet = true },
-                                            accentGlow = false,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f).height(48.dp),
-                                        ) {
-                                            Text("More Servers (${watchLinks.size})", color = palette.textPrimary)
-                                        }
-                                    }
-                                    if (downloadLinks.isNotEmpty() && canDownload) {
-                                        GlassButton(
-                                            onClick = { showCustomDownloadSheet = true },
-                                            accentGlow = false,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f).height(48.dp),
-                                        ) {
-                                            Text("Mirror Downloads (${downloadLinks.size})", color = palette.textPrimary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                "overview" -> item(key = "movie_sec_overview") {
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                    ) {
-                        Text("Overview", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                        Spacer(modifier = Modifier.height(6.dp))
+            // Server selector strip (updates top player live!)
+            if (serverOptions.size > 1 && canWatchNow) {
+                item(key = "movie_servers_strip") {
+                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                         Text(
-                            text = enrichedMovie.overview.ifBlank { "No overview provided yet." },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textSecondary,
+                            text = "Servers",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
-                    }
-                }
-
-                "reviews" -> item(key = "movie_sec_reviews") {
-                    Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
-                        MediaReviewsSection(
-                            tmdbIdKey = effectiveTmdbId?.toString() ?: movie.id,
-                            mediaType = "movie",
-                            viewModel = viewModel,
-                        )
-                    }
-                }
-
-                "similar" -> if (similarMovies.isNotEmpty()) {
-                    item(key = "movie_sec_similar") {
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
-                            Text(
-                                text = "Similar & Recommended",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(similarMovies, key = { it.id }) { sim ->
-                                    PosterCard(
-                                        title = sim.title,
-                                        posterUrl = sim.posterUrl,
-                                        rating = sim.rating,
-                                        badgeLabel = if (viewModel.shouldShowAdultBadge(sim.adult)) "18+" else null,
-                                        onClick = { onOpenMovie(sim) },
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(serverOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, option ->
+                                GlassChip(
+                                    selected = idx == activeServerIndex,
+                                    onClick = { activeServerIndex = idx },
+                                    label = option.label,
+                                    modifier = Modifier.height(48.dp).testTag("movie_server_chip_$idx"),
+                                )
+                            }
+                            if (watchLinks.isNotEmpty()) {
+                                item(key = "movie_more_servers") {
+                                    GlassChip(
+                                        selected = false,
+                                        onClick = { showCustomWatchSheet = true },
+                                        label = "All Sources (${watchLinks.size})",
+                                        modifier = Modifier.height(48.dp),
                                     )
                                 }
                             }
@@ -545,14 +649,41 @@ fun MovieDetailScreen(
                     }
                 }
             }
+
+            // 4) SYNOPSIS / OVERVIEW (expandable)
+            item(key = "movie_synopsis") {
+                SynopsisSection(
+                    title = "Synopsis",
+                    overview = enrichedMovie.overview,
+                    expanded = synopsisExpanded,
+                    onToggleExpanded = { synopsisExpanded = !synopsisExpanded },
+                )
+            }
+
+            // 5) MORE LIKE THIS (literal heading, horizontal poster cards with quality + language badges)
+            if (moreLikeThisMovies.isNotEmpty()) {
+                item(key = "movie_more_like_this") {
+                    MoreLikeThisRow(
+                        items = moreLikeThisMovies,
+                        onItemClick = { item -> item.movie?.let(onOpenMovie) },
+                    )
+                }
+            }
+
+            // Reviews (preserved)
+            item(key = "movie_reviews") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    MediaReviewsSection(
+                        tmdbIdKey = effectiveTmdbId?.toString() ?: movie.id,
+                        mediaType = "movie",
+                        viewModel = viewModel,
+                    )
+                }
+            }
         }
     }
 
     if (showCustomWatchSheet) {
-        val fallbackVidRift = if (providerSettings.vidrift_enabled) {
-            ProviderUrlBuilder.buildVidRiftMovieUrl(effectiveTmdbId, effectiveAnilistId)
-        } else null
-        val serverOptions = buildPlaybackServerOptions(watchLinks, fallbackVidRift)
         WatchLinksSheet(
             title = enrichedMovie.title,
             links = watchLinks,
@@ -633,6 +764,9 @@ fun TvSeriesDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val palette = CinetraTheme.palette
+    val goldAccent = palette.goldStar
+
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val followedSeries by viewModel.followedSeries.collectAsStateWithLifecycle()
@@ -648,14 +782,13 @@ fun TvSeriesDetailScreen(
 
     val detailsLayout = appUiPrefs.detailsLayout
     val (heroPosterW, heroPosterH) = remember(detailsLayout.posterSize) { detailsPosterDimensions(detailsLayout.posterSize) }
-    var selectedFocusTab by remember(series.id, detailsLayout.defaultTvFirstTab) {
-        mutableStateOf(detailsLayout.defaultTvFirstTab)
-    }
-
+    var selectedFocusTab by remember(series.id, detailsLayout.defaultTvFirstTab) { mutableStateOf(detailsLayout.defaultTvFirstTab) }
     var tmdbDetail by remember(series.id) { mutableStateOf<TmdbTvDetailDto?>(null) }
     var tmdbSeasonDetail by remember(series.id) { mutableStateOf<TmdbSeasonDetailDto?>(null) }
     var selectedSeasonNumber by remember(series.id) { mutableIntStateOf(1) }
-
+    var explicitEpisodeId by remember(series.id) { mutableStateOf<String?>(null) }
+    var activeServerIndex by remember(series.id) { mutableIntStateOf(0) }
+    var synopsisExpanded by remember(series.id) { mutableStateOf(false) }
     var watchTargetEpisode by remember { mutableStateOf<Episode?>(null) }
     var downloadTargetEpisode by remember { mutableStateOf<Episode?>(null) }
 
@@ -664,16 +797,26 @@ fun TvSeriesDetailScreen(
             .filter { it.seriesId == series.id && it.isCompletedPlayable && File(it.localFilePath).exists() }
             .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
     }
-    val lastWatchedHistory = remember(seriesHistory, series.id) {
-        seriesHistory.find { it.seriesId == series.id }
-    }
-
+    val lastWatchedHistory = remember(seriesHistory, series.id) { seriesHistory.find { it.seriesId == series.id } }
     val effectiveTmdbId = ProviderUrlBuilder.resolveTmdbId(series.tmdbId, series.id)
+
+    val tmdbTvLanguageById = remember(tmdbState) {
+        buildMap {
+            (tmdbState.trendingTv + tmdbState.popularTv + tmdbState.upcomingTv).forEach { dto ->
+                val code = dto.originalLanguage?.trim().orEmpty()
+                if (code.isNotEmpty()) put("tmdb_tv_${dto.id}", code)
+            }
+        }
+    }
+    var seriesLanguageCode by remember(series.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(series.id) {
         viewModel.recordViewed("tv", series.id, series.title, series.posterUrl, series.rating)
         effectiveTmdbId?.let { tmdbId ->
-            tmdbDetail = viewModel.loadTmdbTvDetail(tmdbId)
+            seriesLanguageCode = tmdbTvLanguageById["tmdb_tv_$tmdbId"]
+            tmdbDetail = viewModel.loadTmdbTvDetail(tmdbId)?.also { detail ->
+                seriesLanguageCode = detail.originalLanguage?.takeIf { it.isNotBlank() } ?: seriesLanguageCode
+            }
         }
     }
 
@@ -710,136 +853,358 @@ fun TvSeriesDetailScreen(
         }.orEmpty()
     }
 
+    val activeEpisode = remember(episodesForSeason, explicitEpisodeId, lastWatchedHistory) {
+        DetailsRedesignLogic.resolveActiveEpisodeForTopPlayer(
+            episodes = episodesForSeason,
+            explicitSelectedEpisodeId = explicitEpisodeId,
+            lastWatchedSeason = lastWatchedHistory?.lastSeasonNumber,
+            lastWatchedEpisode = lastWatchedHistory?.lastEpisodeNumber,
+        )
+    }
+
+    val activeEpWatchLinks by viewModel.observeWatchLinks("episode", activeEpisode?.id ?: "__none__")
+        .collectAsStateWithLifecycle(emptyList())
+    val activeEpDownloadLinks by viewModel.observeDownloadLinks("episode", activeEpisode?.id ?: "__none__")
+        .collectAsStateWithLifecycle(emptyList())
+
+    val activeEpAnilist = activeEpisode?.anilistId ?: series.anilistId
+    val canWatchSeries = providerSettings.watch_now_enabled &&
+        providerSettings.tv_episodes_enabled &&
+        series.streamEnabled &&
+        (activeEpisode?.streamEnabled != false)
+    val canDownloadActiveEp = providerSettings.download_enabled &&
+        providerSettings.tv_episodes_enabled &&
+        series.downloadEnabled &&
+        (activeEpisode?.downloadEnabled != false)
+
+    val activeFallbackVidRift = remember(effectiveTmdbId, activeEpisode?.seasonNumber, activeEpisode?.episodeNumber, activeEpAnilist, providerSettings.vidrift_enabled) {
+        if (providerSettings.vidrift_enabled && activeEpisode != null) {
+            ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
+                tmdbId = effectiveTmdbId,
+                seasonNumber = activeEpisode.seasonNumber,
+                episodeNumber = activeEpisode.episodeNumber,
+                anilistId = activeEpAnilist,
+            )
+        } else null
+    }
+    val activeServerOptions = remember(activeEpWatchLinks, activeFallbackVidRift) {
+        buildPlaybackServerOptions(activeEpWatchLinks, activeFallbackVidRift)
+    }
+    val activeTopSource = remember(canWatchSeries, activeServerOptions, activeServerIndex) {
+        if (!canWatchSeries) null else DetailsRedesignLogic.resolveTopPlayerSource(activeServerOptions, activeServerIndex)
+    }
+
+    val displayTitle = tmdbDetail?.name?.ifBlank { series.title } ?: series.title
+    val displayPosterUrl = series.posterUrl.ifBlank { TmdbImageUrl.poster(tmdbDetail?.posterPath) }
+    val displayBackdropUrl = series.backdropUrl.ifBlank { TmdbImageUrl.backdrop(tmdbDetail?.backdropPath) }
+    val yearLabel = remember(series.firstAirDate, tmdbDetail?.firstAirDate) {
+        DetailsRedesignLogic.resolveYearLabel(series.firstAirDate.ifBlank { tmdbDetail?.firstAirDate })
+    }
+    val seasonsCount = maxOf(series.seasonCount, tmdbDetail?.numberOfSeasons ?: 0)
+    val metaTokens = remember(yearLabel, seasonsCount, seriesLanguageCode) {
+        DetailsRedesignLogic.buildMetaTokens(
+            year = yearLabel,
+            seasonsCount = seasonsCount,
+            languageCode = seriesLanguageCode,
+        )
+    }
+    val cleanedGenres = remember(series.genres, tmdbDetail?.genres) {
+        DetailsRedesignLogic.cleanGenres(series.genres.ifEmpty { tmdbDetail?.genres?.map { it.name }.orEmpty() })
+    }
+    val primaryQualityBadge = remember(activeEpWatchLinks, activeEpDownloadLinks) {
+        DetailsRedesignLogic.resolvePrimaryQualityBadge(activeEpWatchLinks, activeEpDownloadLinks)
+    }
+
     val isFav = favorites.any { it.targetId == series.id }
-    val isInWatchlist = watchlist.any { it.targetId == series.id }
+    val isInMyList = watchlist.any { it.targetId == series.id }
     val seriesFollowKey = if ((effectiveTmdbId ?: 0L) > 0L) "tv_${effectiveTmdbId}" else series.id
     val isFollowed = remember(followedSeries, seriesFollowKey, effectiveTmdbId) {
         followedSeries.any { it.seriesKey == seriesFollowKey || ((effectiveTmdbId ?: 0L) > 0L && it.tmdbId == effectiveTmdbId) }
     }
-    val similarTvShows = remember(tvState, tmdbState, series.id, series.genres, securityState) {
+
+    val moreLikeThisTv = remember(tvState, tmdbState, series.id, series.genres, securityState, tmdbTvLanguageById) {
         val genreMap = tmdbState.genres.associate { it.id to it.name }
         val pool = (
             (tvState as? UiState.Success)?.data.orEmpty() +
                 tmdbState.popularTv.map { viewModel.tmdbDtoToTv(it, genreMap) }
             ).distinctBy { it.id }
-            .filter { it.id != series.id && it.published }
-        val filtered = viewModel.filterTvForSafety(pool)
-        if (series.genres.isNotEmpty()) {
-            filtered.sortedByDescending { candidate ->
-                candidate.genres.count { g -> series.genres.any { it.equals(g, ignoreCase = true) } }
-            }.take(10)
+        val safePool = viewModel.filterTvForSafety(pool)
+        DetailsRedesignLogic.buildSimilarTvItems(
+            currentSeriesId = series.id,
+            currentGenres = series.genres,
+            candidates = safePool,
+            languageBySeriesId = tmdbTvLanguageById,
+            qualityBySeriesId = emptyMap(),
+            shouldShowAdultBadge = { viewModel.shouldShowAdultBadge(it) },
+            limit = 10,
+        )
+    }
+
+    fun openEpisodePlayer(ep: Episode) {
+        val preferVidRift = providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled
+        val epAnilist = ep.anilistId ?: series.anilistId
+        val embedUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
+            tmdbId = effectiveTmdbId,
+            seasonNumber = ep.seasonNumber,
+            episodeNumber = ep.episodeNumber,
+            anilistId = epAnilist,
+        )
+        if (preferVidRift && embedUrl != null) {
+            onOpenPlayer(
+                ActivePlayerRequest(
+                    title = series.title,
+                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                    embedUrl = embedUrl,
+                    episodes = episodesForSeason,
+                    currentEpisodeId = ep.id,
+                    seriesTmdbId = effectiveTmdbId,
+                    seriesAnilistId = epAnilist,
+                    serverOptions = activeServerOptions,
+                    activeServerIndex = activeServerIndex.coerceIn(0, (activeServerOptions.size - 1).coerceAtLeast(0)),
+                    mediaType = "episode",
+                    contentId = ep.id,
+                    seriesId = series.id,
+                    seasonNumber = ep.seasonNumber,
+                    episodeNumber = ep.episodeNumber,
+                    posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
+                    tmdbId = effectiveTmdbId,
+                    anilistId = epAnilist,
+                )
+            )
         } else {
-            filtered.take(10)
+            watchTargetEpisode = ep
         }
     }
 
-    val palette = CinetraTheme.palette
-    LazyColumn(
+    fun shareSeries() {
+        val text = DetailsRedesignLogic.buildShareText(
+            title = displayTitle,
+            year = yearLabel,
+            isSeries = true,
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { context.startActivity(Intent.createChooser(intent, "Share $displayTitle")) }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        item(key = "tv_hero") {
-            DetailHeroHeader(
-                title = tmdbDetail?.name?.ifBlank { series.title } ?: series.title,
-                backdropUrl = series.backdropUrl.ifBlank { TmdbImageUrl.backdrop(tmdbDetail?.backdropPath) },
-                posterUrl = series.posterUrl.ifBlank { TmdbImageUrl.poster(tmdbDetail?.posterPath) },
-                rating = series.rating,
-                metaText = buildString {
-                    val date = series.firstAirDate.ifBlank { tmdbDetail?.firstAirDate.orEmpty() }
-                    if (date.isNotBlank()) append(date)
-                    val seasonsCount = maxOf(series.seasonCount, tmdbDetail?.numberOfSeasons ?: 0)
-                    if (seasonsCount > 0) {
-                        if (isNotEmpty()) append("  •  ")
-                        append("$seasonsCount Seasons")
+        // 1) TOP 16:9 AUTOPLAY PLAYER (autoplays first / last-watched / selected episode)
+        InlineTopPlayerArea(
+            playbackKey = "tv_${series.id}_${activeEpisode?.id ?: "none"}_${activeTopSource?.url.orEmpty()}",
+            title = displayTitle,
+            subtitle = activeEpisode?.let { "S${it.seasonNumber} • E${it.episodeNumber}: ${it.title}" } ?: activeTopSource?.label,
+            backdropUrl = activeEpisode?.thumbnailUrl?.ifBlank { displayBackdropUrl } ?: displayBackdropUrl,
+            posterUrl = displayPosterUrl,
+            activeSource = activeTopSource,
+            onBack = onBack,
+            onExpandFullscreen = { src, posMs ->
+                val ep = activeEpisode ?: return@InlineTopPlayerArea
+                if (!src.embedMode || isLikelyDirectStreamUrl(src.url, src.embedMode)) {
+                    val idx = activeServerOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
+                    onRequireAdGate {
+                        onOpenUniversalPlayer(
+                            UniversalPlaybackItem(
+                                playbackId = "stream_ep_${ep.id}",
+                                uri = Uri.parse(src.url),
+                                title = series.title,
+                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                                posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
+                                initialPositionMs = posMs,
+                                isLocalOffline = false,
+                                mediaType = "episode",
+                                contentId = ep.id,
+                                seriesId = series.id,
+                                seriesTitle = series.title,
+                                seasonNumber = ep.seasonNumber,
+                                episodeNumber = ep.episodeNumber,
+                                knownMimeType = MediaFormatCatalog.extractExtension(src.url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+                                serverOptions = activeServerOptions,
+                                activeServerIndex = idx,
+                            )
+                        )
                     }
-                },
-                isAdultBadge = viewModel.shouldShowAdultBadge(series.adult),
-                posterWidthDp = heroPosterW,
-                posterHeightDp = heroPosterH,
-                onBack = onBack,
-            )
-        }
-
-        val genres = series.genres.ifEmpty { tmdbDetail?.genres?.map { it.name }.orEmpty() }
-        if (genres.isNotEmpty()) {
-            item(key = "tv_genres") {
-                FlowRow(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    genres.forEach { StatusPill(label = it, color = palette.textSecondary) }
-                }
-            }
-        }
-
-        item(key = "tv_focus_tabs") {
-            Row(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TvDefaultTab.entries.forEach { tab ->
-                    GlassChip(
-                        selected = selectedFocusTab == tab,
-                        onClick = { selectedFocusTab = tab },
-                        label = tab.label,
-                        modifier = Modifier.height(48.dp).testTag("tv_detail_tab_${tab.name.lowercase()}"),
+                } else {
+                    val idx = activeServerOptions.indexOfFirst { it.url == src.url }.coerceAtLeast(0)
+                    onOpenPlayer(
+                        ActivePlayerRequest(
+                            title = series.title,
+                            subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                            embedUrl = src.url,
+                            episodes = episodesForSeason,
+                            currentEpisodeId = ep.id,
+                            seriesTmdbId = effectiveTmdbId,
+                            seriesAnilistId = activeEpAnilist,
+                            serverOptions = activeServerOptions,
+                            activeServerIndex = idx,
+                            mediaType = "episode",
+                            contentId = ep.id,
+                            seriesId = series.id,
+                            seasonNumber = ep.seasonNumber,
+                            episodeNumber = ep.episodeNumber,
+                            posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
+                            tmdbId = effectiveTmdbId,
+                            anilistId = activeEpAnilist,
+                        )
                     )
                 }
-            }
-        }
+            },
+            onDirectProgressSave = { posMs, durMs ->
+                val ep = activeEpisode ?: return@InlineTopPlayerArea
+                activeTopSource?.let { src ->
+                    viewModel.saveUniversalPlaybackPosition(
+                        playbackItem = UniversalPlaybackItem(
+                            playbackId = "stream_ep_${ep.id}",
+                            uri = Uri.parse(src.url),
+                            title = ep.title,
+                            subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
+                            posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
+                            isLocalOffline = false,
+                            mediaType = "episode",
+                            contentId = ep.id,
+                            seriesId = series.id,
+                            seriesTitle = series.title,
+                            seasonNumber = ep.seasonNumber,
+                            episodeNumber = ep.episodeNumber,
+                        ),
+                        positionMs = posMs,
+                        durationMs = durMs,
+                    )
+                }
+            },
+            onEmbedAutoplayStarted = { src ->
+                val ep = activeEpisode ?: return@InlineTopPlayerArea
+                viewModel.recordEmbedWatch(
+                    mediaType = "episode",
+                    contentId = ep.id,
+                    seriesId = series.id,
+                    tmdbId = effectiveTmdbId,
+                    anilistId = activeEpAnilist,
+                    title = series.title,
+                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
+                    posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
+                    seasonNumber = ep.seasonNumber,
+                    episodeNumber = ep.episodeNumber,
+                    embedUrl = src.url,
+                )
+            },
+        )
 
-        val orderedTvKeys = detailsLayout.orderedVisibleKeys().let { base ->
-            if (selectedFocusTab == TvDefaultTab.EPISODES && "content" in base && "overview" in base) {
-                listOf("content") + base.filter { it != "content" }
-            } else {
-                base
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            // 2) POSTER + TITLE + RATING / YEAR / LANGUAGE + GOLD GENRE CHIPS
+            item(key = "tv_info_header") {
+                DetailsMetadataHeader(
+                    title = displayTitle,
+                    posterUrl = displayPosterUrl,
+                    rating = series.rating,
+                    metaTokens = metaTokens,
+                    qualityBadge = primaryQualityBadge,
+                    isAdultBadge = viewModel.shouldShowAdultBadge(series.adult),
+                    genres = cleanedGenres,
+                    posterWidthDp = heroPosterW,
+                    posterHeightDp = heroPosterH,
+                )
             }
-        }
 
-        orderedTvKeys.forEach { sectionKey ->
-            when (sectionKey) {
-                "actions" -> item(key = "tv_sec_actions") {
+            // 3) WATCH NOW (GOLD) + MY LIST / DOWNLOAD / SHARE
+            item(key = "tv_primary_actions") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            val target = activeEpisode
+                            if (canWatchSeries && target != null) {
+                                openEpisodePlayer(target)
+                            } else {
+                                viewModel.showMessage("No playable episode source available yet.")
+                            }
+                        },
+                        enabled = canWatchSeries && activeEpisode != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = goldAccent,
+                            contentColor = Color(0xFF0A0A0E),
+                            disabledContainerColor = palette.surfaceVariant,
+                            disabledContentColor = palette.textMuted,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("tv_watch_button"),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = activeEpisode?.let { "Watch Now • S${it.seasonNumber}E${it.episodeNumber}" } ?: "Watch Now",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
                     Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DetailsActionButton(
+                            icon = if (isInMyList) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            label = if (isInMyList) "In My List" else "My List",
+                            contentDescription = if (isInMyList) "Remove from My List" else "Add to My List",
+                            highlighted = isInMyList,
+                            onClick = {
+                                viewModel.toggleWatchlist("tv", series.id, series.title, displayPosterUrl, series.rating)
+                            },
+                            modifier = Modifier.weight(1f).testTag("tv_my_list_button"),
+                        )
+                        DetailsActionButton(
+                            icon = Icons.Default.Download,
+                            label = if (canDownloadActiveEp && activeEpisode != null) "Download" else "Unavailable",
+                            contentDescription = "Download selected episode",
+                            enabled = canDownloadActiveEp && activeEpisode != null,
+                            onClick = {
+                                val target = activeEpisode ?: return@DetailsActionButton
+                                onRequireAdGate { downloadTargetEpisode = target }
+                            },
+                            modifier = Modifier.weight(1f).testTag("tv_download_button"),
+                        )
+                        DetailsActionButton(
+                            icon = Icons.Default.Share,
+                            label = "Share",
+                            contentDescription = "Share $displayTitle",
+                            onClick = { shareSeries() },
+                            modifier = Modifier.weight(1f).testTag("tv_share_button"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         GlassButton(
-                            onClick = { viewModel.toggleFavorite("tv", series.id, series.title, series.posterUrl, series.rating) },
+                            onClick = { viewModel.toggleFavorite("tv", series.id, series.title, displayPosterUrl, series.rating) },
                             accentGlow = false,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("tv_favorite_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("tv_favorite_button"),
                         ) {
                             Icon(
                                 imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                tint = if (isFav) palette.accentBright else palette.textPrimary,
+                                contentDescription = if (isFav) "Remove favorite" else "Add favorite",
+                                tint = if (isFav) goldAccent else palette.textPrimary,
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        GlassButton(
-                            onClick = { viewModel.toggleWatchlist("tv", series.id, series.title, series.posterUrl, series.rating) },
-                            accentGlow = false,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("tv_watchlist_button"),
-                        ) {
-                            Icon(
-                                imageVector = if (isInWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = "Watchlist",
-                                tint = if (isInWatchlist) palette.goldStar else palette.textPrimary,
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isInWatchlist) "Saved" else "Watchlist", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         GlassButton(
                             onClick = {
@@ -852,16 +1217,14 @@ fun TvSeriesDetailScreen(
                                 )
                             },
                             accentGlow = isFollowed,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("tv_follow_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("tv_follow_button"),
                         ) {
                             Icon(
                                 imageVector = if (isFollowed) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
                                 contentDescription = if (isFollowed) "Following series" else "Follow series",
-                                tint = if (isFollowed) Color.White else palette.accentBright,
+                                tint = if (isFollowed) Color.White else goldAccent,
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
@@ -873,292 +1236,317 @@ fun TvSeriesDetailScreen(
                         }
                     }
                 }
+            }
 
-                "overview" -> item(key = "tv_sec_overview") {
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
-                    ) {
-                        Text("Series Overview", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                        Spacer(modifier = Modifier.height(6.dp))
+            // Active episode server switcher (updates top player live!)
+            if (activeServerOptions.size > 1 && canWatchSeries) {
+                item(key = "tv_servers_strip") {
+                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                         Text(
-                            text = series.overview.ifBlank { tmdbDetail?.overview.orEmpty() }.ifBlank { "No overview available." },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textSecondary,
+                            text = "Servers",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
-                    }
-                }
-
-                "content" -> {
-                    item(key = "tv_sec_seasons_header") {
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
-                            lastWatchedHistory?.let { history ->
-                                val resumeTarget = seriesCompletedDownloads.find {
-                                    it.seasonNumber == history.lastSeasonNumber && it.episodeNumber == history.lastEpisodeNumber
-                                }
-                                if (resumeTarget != null) {
-                                    GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("Continue Offline", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                                                Text(
-                                                    text = "S${history.lastSeasonNumber}E${history.lastEpisodeNumber}: ${history.lastEpisodeTitle}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = palette.textSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Button(
-                                                onClick = { onPlayOffline(resumeTarget, seriesCompletedDownloads) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
-                                                shape = RoundedCornerShape(10.dp),
-                                            ) {
-                                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Play", color = Color.White)
-                                            }
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                }
-                            }
-                            Text("Seasons", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(seasonNumbers, key = { it }) { num ->
-                                    GlassChip(
-                                        selected = selectedSeasonNumber == num,
-                                        onClick = { selectedSeasonNumber = num },
-                                        label = "Season $num",
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text("Episodes", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                        }
-                    }
-
-                    if (episodesForSeason.isEmpty()) {
-                        item(key = "tv_sec_no_episodes") {
-                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                EmptyStateView(
-                                    title = "No Published Episodes",
-                                    subtitle = "Episodes for Season $selectedSeasonNumber will appear here once published.",
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(activeServerOptions, key = { idx, opt -> "${opt.id}_$idx" }) { idx, opt ->
+                                GlassChip(
+                                    selected = idx == activeServerIndex,
+                                    onClick = { activeServerIndex = idx },
+                                    label = opt.label,
+                                    modifier = Modifier.height(48.dp).testTag("tv_server_chip_$idx"),
                                 )
                             }
                         }
-                    } else {
-                        items(episodesForSeason, key = { it.id }) { ep ->
-                            val epCanWatch = providerSettings.watch_now_enabled &&
-                                providerSettings.tv_episodes_enabled &&
-                                series.streamEnabled &&
-                                ep.streamEnabled
-                            val epCanDownload = providerSettings.download_enabled &&
-                                providerSettings.tv_episodes_enabled &&
-                                series.downloadEnabled &&
-                                ep.downloadEnabled
-                            val epAnilist = ep.anilistId ?: series.anilistId
-                            val epDownloadId = DownloadValidator.buildDownloadIdForEpisode(series.id, ep.seasonNumber, ep.episodeNumber)
-                            val epDownload = allDownloads.find { it.id == epDownloadId }
-                            val readyEpDownload = epDownload?.takeIf { it.isCompletedPlayable && File(it.localFilePath).exists() }
-                            val epOfflineReady = readyEpDownload != null
-
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 112.dp, height = 68.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(palette.surfaceVariant),
-                                    ) {
-                                        if (ep.thumbnailUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = ep.thumbnailUrl,
-                                                contentDescription = ep.title,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop,
-                                            )
-                                        } else {
-                                            Image(
-                                                painter = painterResource(id = SharedR.drawable.img_hero_fallback),
-                                                contentDescription = ep.title,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop,
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "S${ep.seasonNumber} • E${ep.episodeNumber}  ${if (ep.runtimeMinutes > 0) "• ${ep.runtimeMinutes}m" else ""}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.accentBright,
-                                        )
-                                        Text(
-                                            text = ep.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = ep.overview.ifBlank { "Episode details available." },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = palette.textSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-
-                                if (readyEpDownload != null) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = { onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) }) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("ep_play_offline_${ep.seasonNumber}_${ep.episodeNumber}"),
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Play Offline (Built-in Player)", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                    }
-                                }
-
-                                if (epCanWatch || epCanDownload) {
-                                    val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (epCanWatch) {
-                                            GlassButton(
-                                                onClick = {
-                                                    val preferVidRift = providerSettings.default_streaming_provider == "vidrift" && providerSettings.vidrift_enabled
-                                                    val embedUrl = ProviderUrlBuilder.buildVidRiftTvEpisodeUrl(
-                                                        tmdbId = effectiveTmdbId,
-                                                        seasonNumber = ep.seasonNumber,
-                                                        episodeNumber = ep.episodeNumber,
-                                                        anilistId = epAnilist,
-                                                    )
-                                                    if (preferVidRift && embedUrl != null) {
-                                                        onOpenPlayer(
-                                                            ActivePlayerRequest(
-                                                                title = series.title,
-                                                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                                                embedUrl = embedUrl,
-                                                                episodes = episodesForSeason,
-                                                                currentEpisodeId = ep.id,
-                                                                seriesTmdbId = effectiveTmdbId,
-                                                                seriesAnilistId = epAnilist,
-                                                                mediaType = "episode",
-                                                                contentId = ep.id,
-                                                                seriesId = series.id,
-                                                                seasonNumber = ep.seasonNumber,
-                                                                episodeNumber = ep.episodeNumber,
-                                                                posterUrl = series.posterUrl.ifBlank { ep.thumbnailUrl },
-                                                                tmdbId = effectiveTmdbId,
-                                                                anilistId = epAnilist,
-                                                            )
-                                                        )
-                                                    } else {
-                                                        watchTargetEpisode = ep
-                                                    }
-                                                },
-                                                accentGlow = true,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("ep_watch_${ep.seasonNumber}_${ep.episodeNumber}"),
-                                            ) {
-                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = watchContentColor)
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Watch Now", fontWeight = FontWeight.SemiBold, color = watchContentColor)
-                                            }
-                                        }
-                                        if (epCanDownload) {
-                                            GlassButton(
-                                                onClick = {
-                                                    if (readyEpDownload != null) {
-                                                        onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) })
-                                                    } else {
-                                                        onRequireAdGate { downloadTargetEpisode = ep }
-                                                    }
-                                                },
-                                                accentGlow = false,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("ep_download_${ep.seasonNumber}_${ep.episodeNumber}"),
-                                            ) {
-                                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.textPrimary)
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(if (epOfflineReady) "Saved" else "Download", fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (epDownload != null && !epOfflineReady) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    InlineDownloadProgressCard(
-                                        entity = epDownload,
-                                        onPause = { viewModel.pauseDownload(epDownload.id) },
-                                        onResume = { onRequireAdGate { viewModel.resumeDownload(epDownload.id) } },
-                                        onRetry = { onRequireAdGate { viewModel.retryDownload(epDownload.id) } },
-                                        onCancel = { viewModel.cancelDownload(epDownload.id) },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
+            }
 
-                "reviews" -> item(key = "tv_sec_reviews") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        MediaReviewsSection(
-                            tmdbIdKey = effectiveTmdbId?.toString() ?: series.id,
-                            mediaType = "tv",
-                            viewModel = viewModel,
+            // 4) SYNOPSIS / OVERVIEW (expandable)
+            item(key = "tv_synopsis") {
+                SynopsisSection(
+                    title = "Synopsis",
+                    overview = series.overview.ifBlank { tmdbDetail?.overview.orEmpty() },
+                    expanded = synopsisExpanded,
+                    onToggleExpanded = { synopsisExpanded = !synopsisExpanded },
+                )
+            }
+
+            // Focus tabs + Seasons & Episodes (preserved, tapping selects top player episode!)
+            item(key = "tv_focus_tabs") {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvDefaultTab.entries.forEach { tab ->
+                        GlassChip(
+                            selected = selectedFocusTab == tab,
+                            onClick = { selectedFocusTab = tab },
+                            label = tab.label,
+                            modifier = Modifier.height(48.dp).testTag("tv_detail_tab_${tab.name.lowercase()}"),
                         )
                     }
                 }
+            }
 
-                "similar" -> if (similarTvShows.isNotEmpty()) {
-                    item(key = "tv_sec_similar") {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                            Text(
-                                text = "Similar & Recommended Shows",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
+            item(key = "tv_sec_seasons_header") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    lastWatchedHistory?.let { history ->
+                        val resumeTarget = seriesCompletedDownloads.find {
+                            it.seasonNumber == history.lastSeasonNumber && it.episodeNumber == history.lastEpisodeNumber
+                        }
+                        if (resumeTarget != null) {
+                            GlassCard(modifier = Modifier.fillMaxWidth(), accentBorder = true) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Continue Offline", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                        Text(
+                                            text = "S${history.lastSeasonNumber}E${history.lastEpisodeNumber}: ${history.lastEpisodeTitle}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onPlayOffline(resumeTarget, seriesCompletedDownloads) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Play", color = Color.White)
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                    }
+                    Text("Seasons", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(seasonNumbers, key = { it }) { num ->
+                            GlassChip(
+                                selected = selectedSeasonNumber == num,
+                                onClick = {
+                                    selectedSeasonNumber = num
+                                    explicitEpisodeId = null
+                                    activeServerIndex = 0
+                                },
+                                label = "Season $num",
+                                modifier = Modifier.height(48.dp),
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(similarTvShows, key = { it.id }) { sim ->
-                                    PosterCard(
-                                        title = sim.title,
-                                        posterUrl = sim.posterUrl,
-                                        rating = sim.rating,
-                                        badgeLabel = if (viewModel.shouldShowAdultBadge(sim.adult)) "18+" else null,
-                                        onClick = { onOpenTv(sim) },
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Episodes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                }
+            }
+
+            if (episodesForSeason.isEmpty()) {
+                item(key = "tv_sec_no_episodes") {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        EmptyStateView(
+                            title = "No Published Episodes",
+                            subtitle = "Episodes for Season $selectedSeasonNumber will appear here once published.",
+                        )
+                    }
+                }
+            } else {
+                items(episodesForSeason, key = { it.id }) { ep ->
+                    val isSelectedForTopPlayer = activeEpisode?.id == ep.id
+                    val epCanWatch = providerSettings.watch_now_enabled &&
+                        providerSettings.tv_episodes_enabled &&
+                        series.streamEnabled &&
+                        ep.streamEnabled
+                    val epCanDownload = providerSettings.download_enabled &&
+                        providerSettings.tv_episodes_enabled &&
+                        series.downloadEnabled &&
+                        ep.downloadEnabled
+                    val epDownloadId = DownloadValidator.buildDownloadIdForEpisode(series.id, ep.seasonNumber, ep.episodeNumber)
+                    val epDownload = allDownloads.find { it.id == epDownloadId }
+                    val readyEpDownload = epDownload?.takeIf { it.isCompletedPlayable && File(it.localFilePath).exists() }
+                    val epOfflineReady = readyEpDownload != null
+
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("ep_card_${ep.seasonNumber}_${ep.episodeNumber}"),
+                        accentBorder = isSelectedForTopPlayer,
+                        onClick = {
+                            explicitEpisodeId = ep.id
+                            activeServerIndex = 0
+                        },
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 112.dp, height = 68.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surfaceVariant),
+                            ) {
+                                if (ep.thumbnailUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = ep.thumbnailUrl,
+                                        contentDescription = ep.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = SharedR.drawable.img_hero_fallback),
+                                        contentDescription = ep.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                }
+                                if (isSelectedForTopPlayer) {
+                                    Text(
+                                        text = "Playing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0A0A0E),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(goldAccent)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = buildString {
+                                        append("S${ep.seasonNumber} • E${ep.episodeNumber}")
+                                        if (ep.runtimeMinutes > 0) append(" • ${ep.runtimeMinutes}m")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = goldAccent,
+                                )
+                                Text(
+                                    text = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (ep.overview.isNotBlank()) {
+                                    Text(
+                                        text = ep.overview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
+
+                        if (readyEpDownload != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) }) },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.emerald),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("ep_play_offline_${ep.seasonNumber}_${ep.episodeNumber}"),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Play Offline", fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                        }
+
+                        if (epCanWatch || epCanDownload) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (epCanWatch) {
+                                    Button(
+                                        onClick = { openEpisodePlayer(ep) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = goldAccent,
+                                            contentColor = Color(0xFF0A0A0E),
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("ep_watch_${ep.seasonNumber}_${ep.episodeNumber}"),
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Watch Now", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (epCanDownload) {
+                                    GlassButton(
+                                        onClick = {
+                                            if (readyEpDownload != null) {
+                                                onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) })
+                                            } else {
+                                                onRequireAdGate { downloadTargetEpisode = ep }
+                                            }
+                                        },
+                                        accentGlow = false,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("ep_download_${ep.seasonNumber}_${ep.episodeNumber}"),
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.textPrimary)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (epOfflineReady) "Saved" else "Download", fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (epDownload != null && !epOfflineReady) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            InlineDownloadProgressCard(
+                                entity = epDownload,
+                                onPause = { viewModel.pauseDownload(epDownload.id) },
+                                onResume = { onRequireAdGate { viewModel.resumeDownload(epDownload.id) } },
+                                onRetry = { onRequireAdGate { viewModel.retryDownload(epDownload.id) } },
+                                onCancel = { viewModel.cancelDownload(epDownload.id) },
+                            )
+                        }
                     }
+                }
+            }
+
+            // 5) MORE LIKE THIS (literal heading, horizontal poster cards with quality + language badges)
+            if (moreLikeThisTv.isNotEmpty()) {
+                item(key = "tv_more_like_this") {
+                    MoreLikeThisRow(
+                        items = moreLikeThisTv,
+                        onItemClick = { item -> item.tvSeries?.let(onOpenTv) },
+                    )
+                }
+            }
+
+            // Reviews (preserved)
+            item(key = "tv_reviews") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    MediaReviewsSection(
+                        tmdbIdKey = effectiveTmdbId?.toString() ?: series.id,
+                        mediaType = "tv",
+                        viewModel = viewModel,
+                    )
                 }
             }
         }
@@ -1195,7 +1583,7 @@ fun TvSeriesDetailScreen(
                         seriesId = series.id,
                         seasonNumber = targetEp.seasonNumber,
                         episodeNumber = targetEp.episodeNumber,
-                        posterUrl = series.posterUrl.ifBlank { targetEp.thumbnailUrl },
+                        posterUrl = displayPosterUrl.ifBlank { targetEp.thumbnailUrl },
                         tmdbId = effectiveTmdbId,
                         anilistId = epAnilist,
                     )
@@ -1217,7 +1605,7 @@ fun TvSeriesDetailScreen(
                                     uri = Uri.parse(url),
                                     title = series.title,
                                     subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                    posterUrl = ep.thumbnailUrl.ifBlank { series.posterUrl },
+                                    posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
                                     isLocalOffline = false,
                                     mediaType = "episode",
                                     contentId = ep.id,
@@ -1249,7 +1637,7 @@ fun TvSeriesDetailScreen(
                                 seriesId = series.id,
                                 seasonNumber = ep.seasonNumber,
                                 episodeNumber = ep.episodeNumber,
-                                posterUrl = series.posterUrl.ifBlank { ep.thumbnailUrl },
+                                posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
                                 tmdbId = effectiveTmdbId,
                                 anilistId = epAnilist,
                             )
@@ -1271,6 +1659,403 @@ fun TvSeriesDetailScreen(
                 customLinks = epDownloads,
                 providerSettings = providerSettings,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailsMetadataHeader(
+    title: String,
+    posterUrl: String,
+    rating: Double,
+    metaTokens: List<String>,
+    qualityBadge: String?,
+    isAdultBadge: Boolean,
+    genres: List<String>,
+    posterWidthDp: Dp,
+    posterHeightDp: Dp,
+) {
+    val palette = CinetraTheme.palette
+    val goldAccent = palette.goldStar
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = posterWidthDp, height = posterHeightDp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.surfaceVariant)
+                    .border(1.dp, goldAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+            ) {
+                if (posterUrl.isNotBlank()) {
+                    val req = remember(posterUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(posterUrl)
+                            .placeholder(SharedR.drawable.ic_poster_placeholder)
+                            .error(SharedR.drawable.ic_poster_placeholder)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = "$title poster",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    BrandedPosterPlaceholder(title = title, modifier = Modifier.fillMaxSize())
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (rating > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(goldAccent.copy(alpha = 0.16f))
+                                .border(0.8.dp, goldAccent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = "Rating", tint = goldAccent, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = String.format(Locale.US, "%.1f", rating),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = goldAccent,
+                            )
+                        }
+                    }
+                    if (!qualityBadge.isNullOrBlank()) {
+                        Text(
+                            text = qualityBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0A0A0E),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(goldAccent)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (isAdultBadge) {
+                        StatusPill(label = "18+", color = palette.roseError)
+                    }
+                }
+
+                if (metaTokens.isNotEmpty()) {
+                    Text(
+                        text = metaTokens.joinToString("  •  "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (genres.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("details_genre_chips"),
+                    ) {
+                        genres.forEach { genre ->
+                            Text(
+                                text = genre,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = goldAccent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(goldAccent.copy(alpha = 0.12f))
+                                    .border(0.8.dp, goldAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsActionButton(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+) {
+    val palette = CinetraTheme.palette
+    val goldAccent = palette.goldStar
+    val contentColor = when {
+        !enabled -> palette.textMuted
+        highlighted -> goldAccent
+        else -> palette.textPrimary
+    }
+    Column(
+        modifier = modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (highlighted) goldAccent.copy(alpha = 0.14f) else palette.glassSurface)
+            .border(
+                width = 0.8.dp,
+                color = if (highlighted) goldAccent.copy(alpha = 0.6f) else palette.glassBorder,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = contentColor, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SynopsisSection(
+    title: String,
+    overview: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val cleanOverview = overview.trim()
+    val isLong = cleanOverview.length > 180
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("details_synopsis_section"),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = cleanOverview.ifBlank { "No synopsis available yet." },
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textSecondary,
+            maxLines = if (expanded || !isLong) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isLong) {
+            TextButton(
+                onClick = onToggleExpanded,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                modifier = Modifier.height(48.dp).testTag("details_synopsis_toggle"),
+            ) {
+                Text(
+                    text = if (expanded) "Show less" else "Read more",
+                    color = palette.goldStar,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreLikeThisRow(
+    items: List<SimilarTitleItem>,
+    onItemClick: (SimilarTitleItem) -> Unit,
+) {
+    val palette = CinetraTheme.palette
+    val goldAccent = palette.goldStar
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 8.dp)
+            .testTag("details_more_like_this_section"),
+    ) {
+        Text(
+            text = "More Like This",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { it.id }) { item ->
+                Column(
+                    modifier = Modifier
+                        .width(128.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onItemClick(item) }
+                        .testTag("more_like_this_card_${item.id}"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceVariant)
+                            .border(0.8.dp, palette.glassBorder, RoundedCornerShape(14.dp)),
+                    ) {
+                        val imgUrl = item.posterUrl.ifBlank { item.backdropUrl }
+                        if (imgUrl.isNotBlank()) {
+                            val req = remember(imgUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(imgUrl)
+                                    .placeholder(SharedR.drawable.ic_poster_placeholder)
+                                    .error(SharedR.drawable.ic_poster_placeholder)
+                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = item.title,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            BrandedPosterPlaceholder(title = item.title, modifier = Modifier.fillMaxSize())
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                                        startY = 120f,
+                                    )
+                                ),
+                        )
+
+                        // Quality + Language badges (hidden when unknown)
+                        if (!item.qualityBadge.isNullOrBlank() || !item.languageBadge.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                item.qualityBadge?.let { q ->
+                                    Text(
+                                        text = q,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0A0A0E),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(goldAccent)
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                }
+                                item.languageBadge?.let { lang ->
+                                    Text(
+                                        text = lang,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .border(0.6.dp, goldAccent.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (item.rating > 0.0) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.70f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = null, tint = goldAccent, modifier = Modifier.size(11.dp))
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", item.rating),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                        if (item.isAdultBadge) {
+                            Text(
+                                text = "18+",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0xD9991B1B))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
@@ -1305,13 +2090,13 @@ private fun InlineDownloadProgressCard(
             LinearProgressIndicator(
                 progress = { entity.progressFraction },
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = palette.accent,
+                color = palette.goldStar,
                 trackColor = palette.trackBackground,
             )
         } else if (entity.status == DownloadStatus.DOWNLOADING || entity.status == DownloadStatus.VERIFYING) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = palette.accent,
+                color = palette.goldStar,
                 trackColor = palette.trackBackground,
             )
         }
@@ -1329,14 +2114,10 @@ private fun InlineDownloadProgressCard(
                         Text("Pause", color = palette.textPrimary)
                     }
                 }
-
                 DownloadStatus.PAUSED -> {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.goldStar, contentColor = Color(0xFF0A0A0E)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -1345,14 +2126,10 @@ private fun InlineDownloadProgressCard(
                         Text("Resume")
                     }
                 }
-
                 DownloadStatus.FAILED -> {
                     Button(
                         onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.goldStar, contentColor = Color(0xFF0A0A0E)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -1374,109 +2151,7 @@ private fun InlineDownloadProgressCard(
 private fun detailsPosterDimensions(size: PosterSizePreference): Pair<Dp, Dp> = when (size) {
     PosterSizePreference.SMALL -> 84.dp to 122.dp
     PosterSizePreference.MEDIUM -> 96.dp to 140.dp
-    PosterSizePreference.LARGE -> 120.dp to 172.dp
-}
-
-@Composable
-private fun DetailHeroHeader(
-    title: String,
-    backdropUrl: String,
-    posterUrl: String,
-    rating: Double,
-    metaText: String,
-    isAdultBadge: Boolean = false,
-    posterWidthDp: Dp = 96.dp,
-    posterHeightDp: Dp = 140.dp,
-    onBack: () -> Unit,
-) {
-    val palette = CinetraTheme.palette
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(320.dp),
-    ) {
-        if (backdropUrl.isNotBlank()) {
-            AsyncImage(
-                model = backdropUrl,
-                contentDescription = title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Image(
-                painter = painterResource(id = SharedR.drawable.img_hero_fallback),
-                contentDescription = title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.40f), Color(0xEC08080A))
-                    )
-                )
-        )
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(12.dp)
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.6f))
-                .testTag("detail_back_button"),
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(16.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (posterUrl.isNotBlank()) {
-                AsyncImage(
-                    model = posterUrl,
-                    contentDescription = title,
-                    modifier = Modifier
-                        .size(width = posterWidthDp, height = posterHeightDp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = String.format(Locale.US, "%.1f", rating),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                        )
-                    }
-                    if (isAdultBadge) {
-                        StatusPill(label = "18+", color = palette.roseError)
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(text = title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                if (metaText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = metaText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD2D2DC))
-                }
-            }
-        }
-    }
+    PosterSizePreference.LARGE -> 114.dp to 166.dp
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1528,7 +2203,7 @@ private fun WatchLinksSheet(
                             Icon(
                                 imageVector = if (link.embedMode) Icons.Default.PlayArrow else Icons.Default.OpenInBrowser,
                                 contentDescription = "Play",
-                                tint = palette.accentBright,
+                                tint = palette.goldStar,
                             )
                         }
                     }
@@ -1588,7 +2263,7 @@ private fun DownloadLinksSheet(
                                     Text(link.fileSizeLabel, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                                 }
                             }
-                            Icon(Icons.Default.Download, contentDescription = "Download", tint = palette.accentBright)
+                            Icon(Icons.Default.Download, contentDescription = "Download", tint = palette.goldStar)
                         }
                     }
                 }
