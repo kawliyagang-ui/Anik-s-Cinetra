@@ -91,6 +91,7 @@ import com.example.viewmodel.HomeSectionKind
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.PagedBrowseFeedState
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private sealed interface BrowseGridEntry {
     val key: String
@@ -766,6 +767,7 @@ fun StandaloneSearchScreen(
     onAutoFocusConsumed: () -> Unit = {},
     onOpenMovie: (Movie) -> Unit,
     onOpenTv: (TvSeries) -> Unit,
+    onOpenAiChat: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -779,6 +781,13 @@ fun StandaloneSearchScreen(
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val securityState by viewModel.securityState.collectAsStateWithLifecycle()
+    val providerSettings by viewModel.providerSettings.collectAsStateWithLifecycle()
+    val searchContext = androidx.compose.ui.platform.LocalContext.current
+    val aiScope = androidx.compose.runtime.rememberCoroutineScope()
+    val aiClient = remember(searchContext) { com.example.ai.AiProxyClient(com.example.ai.AiLocalStore(searchContext)) }
+    var aiSearchEnabled by remember { mutableStateOf(false) }
+    var aiSearchStatus by remember { mutableStateOf<String?>(null) }
+    var isAiParsing by remember { mutableStateOf(false) }
 
     val voiceController = rememberVoiceSearchController(
         onResult = { spokenQuery ->
@@ -1059,6 +1068,33 @@ fun StandaloneSearchScreen(
             if (searchState.activeChip != null) {
                 StatusPill(label = searchState.activeChip!!.label.uppercase(Locale.US), color = palette.accentBright)
             }
+            GlassChip(
+                selected = aiSearchEnabled,
+                onClick = {
+                    aiSearchEnabled = !aiSearchEnabled
+                    aiSearchStatus = if (aiSearchEnabled && !aiClient.isConfigured(providerSettings)) {
+                        "AI unavailable — using normal keyword search."
+                    } else null
+                },
+                label = "AI Search",
+                testTag = "search_ai_mode_chip",
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            GlassChip(
+                selected = false,
+                onClick = onOpenAiChat,
+                label = "Ask AI",
+                testTag = "search_open_ai_chat_chip",
+            )
+        }
+
+        if (!aiSearchStatus.isNullOrBlank()) {
+            Text(
+                text = aiSearchStatus.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.accentBright,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
         }
 
         DStyleSearchBarCard(
@@ -1070,11 +1106,46 @@ fun StandaloneSearchScreen(
             onQueryChange = { viewModel.updateSearchQuery(it) },
             onSearch = {
                 focusManager.clearFocus()
-                viewModel.updateSearchQuery(searchState.query, immediate = true, commitToHistory = true)
+                val raw = searchState.query.trim()
+                if (aiSearchEnabled && raw.isNotBlank() && aiClient.isConfigured(providerSettings)) {
+                    isAiParsing = true
+                    aiSearchStatus = "Understanding query..."
+                    aiScope.launch {
+                        when (val res = aiClient.parseSearchIntent(raw, providerSettings)) {
+                            is com.example.ai.AiResult.Success -> {
+                                val effective = com.example.ai.AiSearchIntentMapper.buildEffectiveQuery(res.data, raw)
+                                aiSearchStatus = res.data.explanation.ifBlank { "Searching: $effective" }
+                                if (res.data.mediaType != "all") {
+                                    viewModel.updateSearchMediaFilter(SearchMediaFilter.fromLegacy(res.data.mediaType))
+                                }
+                                viewModel.updateSearchQuery(effective, immediate = true, commitToHistory = true)
+                            }
+                            is com.example.ai.AiResult.LimitReached -> {
+                                aiSearchStatus = res.message
+                                viewModel.updateSearchQuery(raw, immediate = true, commitToHistory = true)
+                            }
+                            is com.example.ai.AiResult.Unavailable -> {
+                                aiSearchStatus = res.reason
+                                viewModel.updateSearchQuery(raw, immediate = true, commitToHistory = true)
+                            }
+                            is com.example.ai.AiResult.Error -> {
+                                aiSearchStatus = "AI unavailable — showing keyword results."
+                                viewModel.updateSearchQuery(raw, immediate = true, commitToHistory = true)
+                            }
+                        }
+                        isAiParsing = false
+                    }
+                } else {
+                    if (aiSearchEnabled && raw.isNotBlank()) {
+                        aiSearchStatus = "AI unavailable — showing keyword results."
+                    }
+                    viewModel.updateSearchQuery(raw, immediate = true, commitToHistory = true)
+                }
             },
             onClear = {
                 voiceController.stop()
                 onGenreFilterChange(null)
+                aiSearchStatus = null
                 viewModel.clearSearchState()
             },
             onVoiceClick = {
@@ -1089,6 +1160,15 @@ fun StandaloneSearchScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+
+        if (isAiParsing) {
+            Spacer(modifier = Modifier.height(4.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)),
+                color = palette.accentBright,
+                trackColor = palette.glassSurface,
+            )
+        }
 
         if (searchState.isLoading) {
             Spacer(modifier = Modifier.height(6.dp))

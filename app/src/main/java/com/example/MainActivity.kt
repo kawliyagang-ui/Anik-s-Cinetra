@@ -172,8 +172,11 @@ import com.example.ui.screens.HomeLayoutCustomizeSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LegalDocType
 import com.example.ui.screens.LegalDocumentScreen
+import com.example.ui.screens.AiChatMode
+import com.example.ui.screens.AiChatScreen
 import com.example.ui.screens.LiveSportsScreen
 import com.example.ui.screens.LocalLibraryScreen
+import com.example.ui.screens.MatchCentreScreen
 import com.example.ui.screens.MovieDetailScreen
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.MyDownloadsScreen
@@ -450,6 +453,9 @@ private fun CinetraMainShell(
     var searchAutoFocusPending by remember { mutableStateOf(false) }
     var showNew24HoursScreen by remember { mutableStateOf(false) }
     var showLiveSportsScreen by remember { mutableStateOf(false) }
+    var showMatchCentreScreen by remember { mutableStateOf(false) }
+    var showAiChatScreen by remember { mutableStateOf(false) }
+    var aiChatInitialMode by remember { mutableStateOf(AiChatMode.ASSISTANT) }
     var showPrivateZoneScreen by remember { mutableStateOf(false) }
     var showHomeLayoutSheet by remember { mutableStateOf(false) }
     var showDetailsLayoutSheet by remember { mutableStateOf(false) }
@@ -479,6 +485,8 @@ private fun CinetraMainShell(
             showSearchScreen = false
             showNew24HoursScreen = false
             showLiveSportsScreen = false
+            showMatchCentreScreen = false
+            showAiChatScreen = false
             showPrivateZoneScreen = false
             showPlayerSettings = false
             showAppearanceSettings = false
@@ -498,6 +506,8 @@ private fun CinetraMainShell(
         showSearchScreen = false
         showNew24HoursScreen = false
         showLiveSportsScreen = false
+        showMatchCentreScreen = false
+        showAiChatScreen = false
         showPrivateZoneScreen = false
         showPlayerSettings = false
         showAppearanceSettings = false
@@ -875,6 +885,8 @@ private fun CinetraMainShell(
         showLocalLibrary ||
         showNew24HoursScreen ||
         showLiveSportsScreen ||
+        showMatchCentreScreen ||
+        showAiChatScreen ||
         showPrivateZoneScreen ||
         showPlayerSettings ||
         showAppearanceSettings ||
@@ -898,6 +910,8 @@ private fun CinetraMainShell(
         showSearchScreen = false
         showNew24HoursScreen = false
         showLiveSportsScreen = false
+        showMatchCentreScreen = false
+        showAiChatScreen = false
         showPrivateZoneScreen = false
         showPlayerSettings = false
         showAppearanceSettings = false
@@ -1084,6 +1098,8 @@ private fun CinetraMainShell(
                                                 searchAutoFocusPending = false
                                                 showNew24HoursScreen = false
                                                 showLiveSportsScreen = false
+                                                showMatchCentreScreen = false
+                                                showAiChatScreen = false
                                                 showPrivateZoneScreen = false
                                                 activeBrowseDestination = null
                                                 showPrivacyPolicy = false
@@ -1206,10 +1222,44 @@ private fun CinetraMainShell(
                     )
                 }
 
+                showAiChatScreen -> {
+                    AiChatScreen(
+                        viewModel = viewModel,
+                        initialMode = aiChatInitialMode,
+                        onOpenMovie = { movie ->
+                            showAiChatScreen = false
+                            openMovie(movie)
+                        },
+                        onOpenTv = { tv ->
+                            showAiChatScreen = false
+                            openTv(tv)
+                        },
+                        onPlayChannel = { item -> activeUniversalPlayer = item },
+                        onBack = { showAiChatScreen = false },
+                    )
+                }
+
+                showMatchCentreScreen -> {
+                    MatchCentreScreen(
+                        onPlayChannel = { item -> activeUniversalPlayer = item },
+                        onOpenChannelFinder = {
+                            showMatchCentreScreen = false
+                            aiChatInitialMode = AiChatMode.CHANNEL_FINDER
+                            showAiChatScreen = true
+                        },
+                        onBack = { showMatchCentreScreen = false },
+                    )
+                }
+
                 showLiveSportsScreen -> {
                     LiveSportsScreen(
                         onPlayChannel = { item -> activeUniversalPlayer = item },
                         onBack = { showLiveSportsScreen = false },
+                        onOpenMatchCentre = { showMatchCentreScreen = true },
+                        onOpenChannelFinder = {
+                            aiChatInitialMode = AiChatMode.CHANNEL_FINDER
+                            showAiChatScreen = true
+                        },
                     )
                 }
 
@@ -1280,6 +1330,10 @@ private fun CinetraMainShell(
                         onAutoFocusConsumed = { searchAutoFocusPending = false },
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
+                        onOpenAiChat = {
+                            aiChatInitialMode = AiChatMode.ASSISTANT
+                            showAiChatScreen = true
+                        },
                         onBack = {
                             showSearchScreen = false
                             currentTab = MainTab.HOME
@@ -1350,6 +1404,11 @@ private fun CinetraMainShell(
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                         onOpenPrivateZone = { showPrivateZoneScreen = true },
                         onOpenLiveSports = { showLiveSportsScreen = true },
+                        onOpenAiChat = {
+                            aiChatInitialMode = AiChatMode.ASSISTANT
+                            showAiChatScreen = true
+                        },
+                        onOpenMatchCentre = { showMatchCentreScreen = true },
                         onContinueWatchingClick = { item: ContinueWatchingItem ->
                             if (item.kind == ContinueWatchingKind.BUILT_IN_PLAYER && !item.downloadId.isNullOrBlank()) {
                                 val entity = allDownloads.firstOrNull { it.id == item.downloadId }

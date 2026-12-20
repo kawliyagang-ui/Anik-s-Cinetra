@@ -28,3 +28,8 @@
 -keep interface com.example.player.CinetraEngineSink { *; }
 -keepclassmembers class * implements is.xyz.mpv.MPV$EventObserver { *; }
 -keepclassmembers class * implements is.xyz.mpv.MPV$LogObserver { *; }
+
+# Keep Match Centre Firestore model and broadcast receivers for v1.9.0
+-keep class com.cinetra.shared.model.SportsMatchFixture { *; }
+-keep class com.example.sports.MatchReminderReceiver { *; }
+-keep class com.example.sports.MatchReminderBootReceiver { *; }

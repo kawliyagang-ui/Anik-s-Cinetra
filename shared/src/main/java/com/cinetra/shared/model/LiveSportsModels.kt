@@ -29,3 +29,20 @@ data class LiveSportsChunk(
     val chunkIndex: Int = 0,
     val channels: List<LiveSportsChannel> = emptyList()
 )
+
+@Keep
+@IgnoreExtraProperties
+data class SportsMatchFixture(
+    val id: String = "",
+    val title: String = "",
+    val teamA: String = "",
+    val teamB: String = "",
+    val competition: String = "",
+    val sport: String = "",
+    val startTimeEpochMs: Long = 0L,
+    val endTimeEpochMs: Long = 0L,
+    val status: String = "",
+    val channelHint: String = "",
+    val published: Boolean = true,
+)
+

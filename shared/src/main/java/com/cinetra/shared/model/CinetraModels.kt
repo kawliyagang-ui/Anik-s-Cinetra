@@ -300,6 +300,9 @@ data class ProviderSettings(
     val provider_priority: List<String> = listOf("vidrift", "streamrip", "custom"),
     val movies_enabled: Boolean = true,
     val tv_episodes_enabled: Boolean = true,
+    val ai_enabled: Boolean = true,
+    val ai_proxy_url: String = "",
+    val ai_daily_limit: Int = 30,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 

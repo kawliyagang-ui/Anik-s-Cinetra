@@ -192,6 +192,8 @@ fun HomeScreen(
     onOpenHomeLayoutCustomize: () -> Unit = {},
     onOpenPrivateZone: () -> Unit = {},
     onOpenLiveSports: () -> Unit = {},
+    onOpenAiChat: () -> Unit = {},
+    onOpenMatchCentre: () -> Unit = {},
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit = {},
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -577,6 +579,24 @@ fun HomeScreen(
                         )
                     }
                 }
+                item(key = "chip_match_centre") {
+                    GlassChip(
+                        selected = false,
+                        onClick = onOpenMatchCentre,
+                        leadingIcon = Icons.Default.Schedule,
+                        label = "Match Centre",
+                        testTag = "home_match_centre_chip",
+                    )
+                }
+                item(key = "chip_ai_assistant") {
+                    GlassChip(
+                        selected = false,
+                        onClick = onOpenAiChat,
+                        leadingIcon = Icons.Outlined.AutoAwesome,
+                        label = "Cinetra AI",
+                        testTag = "home_ai_assistant_chip",
+                    )
+                }
                 item(key = "chip_customize_home") {
                     GlassChip(
                         selected = false,
@@ -628,6 +648,137 @@ fun HomeScreen(
                     onRemoveClick = { item -> viewModel.removeContinueWatchingEntry(item) },
                     onItemLongClick = { item -> continueWatchingRemoveTarget = item },
                 )
+            }
+        }
+
+        // Honest "For You" recommendations row (real catalogue items only)
+        item(key = "sec_ai_for_you") {
+            val contextForAi = androidx.compose.ui.platform.LocalContext.current
+            val providerSettings by viewModel.providerSettings.collectAsStateWithLifecycle()
+            val hasHistory = favorites.isNotEmpty() || watchlist.isNotEmpty() || continueWatchingItems.isNotEmpty()
+            val poolMovies = remember(firestoreMovies, tmdbTrendingMovies, tmdbPopularMovies) {
+                (firestoreMovies + tmdbTrendingMovies + tmdbPopularMovies)
+                    .distinctBy { it.tmdbId?.takeIf { id -> id > 0L } ?: it.title.hashCode().toLong() }
+                    .take(24)
+            }
+            var recommendedMovies by remember(poolMovies, hasHistory) {
+                mutableStateOf(poolMovies.take(10))
+            }
+            var forYouSubtitle by remember(hasHistory) {
+                mutableStateOf(
+                    if (hasHistory) "Based on your My List, Favorites & Watch History"
+                    else "Popular trending picks"
+                )
+            }
+            LaunchedEffect(hasHistory, poolMovies, providerSettings.ai_proxy_url) {
+                if (!hasHistory || poolMovies.isEmpty()) return@LaunchedEffect
+                val favTitles = (favorites.map { it.title } + watchlist.map { it.title } + continueWatchingItems.map { it.title })
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(12)
+                val preferredGenres = poolMovies
+                    .filter { m -> favTitles.any { it.equals(m.title, ignoreCase = true) } }
+                    .flatMap { it.genres }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .take(4)
+                    .map { it.key }
+                val aiClient = com.example.ai.AiProxyClient(com.example.ai.AiLocalStore(contextForAi))
+                if (aiClient.isConfigured(providerSettings)) {
+                    val candidates = poolMovies.map {
+                        com.example.ai.SafeCatalogSummary(
+                            id = (it.tmdbId ?: 0L).toInt(),
+                            mediaType = "movie",
+                            title = it.title,
+                            genres = it.genres.joinToString(", "),
+                            year = it.releaseDate.take(4),
+                        )
+                    }
+                    when (val res = aiClient.getRecommendations(
+                        preferredGenres = preferredGenres.joinToString(", "),
+                        historyTitles = favTitles.joinToString(", "),
+                        candidates = candidates,
+                        settings = providerSettings,
+                    )) {
+                        is com.example.ai.AiResult.Success -> {
+                            val matched = res.data.mapNotNull { rec ->
+                                poolMovies.firstOrNull {
+                                    (rec.id > 0 && it.tmdbId == rec.id.toLong()) ||
+                                        it.title.equals(rec.title, ignoreCase = true)
+                                }
+                            }.distinctBy { it.title }
+                            if (matched.isNotEmpty()) {
+                                recommendedMovies = matched
+                                val firstReason = res.data.firstOrNull { it.reason.isNotBlank() }?.reason
+                                if (!firstReason.isNullOrBlank()) forYouSubtitle = firstReason
+                            }
+                        }
+                        else -> { /* Honest local fallback keeps real catalogue picks */ }
+                    }
+                } else if (preferredGenres.isNotEmpty()) {
+                    val genreMatched = poolMovies.filter { m ->
+                        m.genres.any { g -> preferredGenres.any { pg -> pg.equals(g, ignoreCase = true) } }
+                    }
+                    if (genreMatched.isNotEmpty()) {
+                        recommendedMovies = genreMatched.take(10)
+                        forYouSubtitle = "Matches your favorite genres: ${preferredGenres.take(2).joinToString(", ")}"
+                    }
+                }
+            }
+            if (recommendedMovies.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .testTag("home_for_you_section"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "For You",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = forYouSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenAiChat,
+                            modifier = Modifier.testTag("home_for_you_ask_ai_button"),
+                        ) {
+                            Text("Ask AI", color = palette.accentBright)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(recommendedMovies, key = { it.id.ifBlank { it.title } }) { movie ->
+                            com.cinetra.shared.ui.PosterCard(
+                                title = movie.title,
+                                posterUrl = movie.posterUrl,
+                                rating = movie.rating,
+                                onClick = { onOpenMovie(movie) },
+                                width = posterWidth,
+                            )
+                        }
+                    }
+                }
             }
         }
 

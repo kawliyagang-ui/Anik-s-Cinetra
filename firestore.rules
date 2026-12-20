@@ -327,7 +327,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'streamrip_enabled', 'vidrift_enabled', 'watch_now_enabled', 'download_enabled',
           'default_streaming_provider', 'default_download_provider', 'provider_priority',
-          'movies_enabled', 'tv_episodes_enabled', 'updatedAt'
+          'movies_enabled', 'tv_episodes_enabled',
+          'ai_enabled', 'ai_proxy_url', 'ai_daily_limit',
+          'updatedAt'
         ]) &&
         data.streamrip_enabled is bool &&
         data.vidrift_enabled is bool &&
@@ -339,6 +341,9 @@ service cloud.firestore {
         (data.provider_priority.size() == 0 || data.provider_priority[0] is string) &&
         data.movies_enabled is bool &&
         data.tv_episodes_enabled is bool &&
+        (!('ai_enabled' in data) || data.ai_enabled is bool) &&
+        (!('ai_proxy_url' in data) || (data.ai_proxy_url is string && data.ai_proxy_url.size() <= 300)) &&
+        (!('ai_daily_limit' in data) || (data.ai_daily_limit is int && data.ai_daily_limit >= 1 && data.ai_daily_limit <= 200)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -694,6 +699,17 @@ service cloud.firestore {
         allow get, list: if true;
         allow create, update, delete: if isAdmin();
       }
+    }
+
+    // Live Sports Match Centre fixtures (Admin publishes; Main App reads published only)
+    match /live_sports_matches/{matchId} {
+      allow get, list: if isAdmin() || existing().published == true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Server-only AI daily usage quota tracker (Cloud Functions Admin SDK only)
+    match /ai_usage/{usageId} {
+      allow read, write: if false;
     }
   }
 }

@@ -650,6 +650,18 @@ fun MovieDetailScreen(
                 )
             }
 
+            item(key = "movie_bangla_summary") {
+                BanglaSummarySection(
+                    mediaType = "movie",
+                    tmdbId = (effectiveTmdbId ?: 0L).toInt(),
+                    title = enrichedMovie.title,
+                    year = enrichedMovie.releaseDate.take(4),
+                    genres = enrichedMovie.genres.joinToString(", "),
+                    overview = enrichedMovie.overview,
+                    providerSettings = providerSettings,
+                )
+            }
+
             // 5) MORE LIKE THIS (literal heading, horizontal poster cards with quality + language badges)
             if (moreLikeThisMovies.isNotEmpty()) {
                 item(key = "movie_more_like_this") {
@@ -1240,6 +1252,18 @@ fun TvSeriesDetailScreen(
                     overview = series.overview.ifBlank { tmdbDetail?.overview.orEmpty() },
                     expanded = synopsisExpanded,
                     onToggleExpanded = { synopsisExpanded = !synopsisExpanded },
+                )
+            }
+
+            item(key = "tv_bangla_summary") {
+                BanglaSummarySection(
+                    mediaType = "tv",
+                    tmdbId = (effectiveTmdbId ?: 0L).toInt(),
+                    title = series.title,
+                    year = series.firstAirDate.take(4),
+                    genres = series.genres.joinToString(", "),
+                    overview = series.overview.ifBlank { tmdbDetail?.overview.orEmpty() },
+                    providerSettings = providerSettings,
                 )
             }
 

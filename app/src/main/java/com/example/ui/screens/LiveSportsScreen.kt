@@ -31,12 +31,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,6 +101,8 @@ import kotlinx.coroutines.CancellationException
 fun LiveSportsScreen(
     onPlayChannel: (UniversalPlaybackItem) -> Unit,
     onBack: () -> Unit,
+    onOpenMatchCentre: () -> Unit = {},
+    onOpenChannelFinder: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -256,6 +260,51 @@ fun LiveSportsScreen(
                         tint = if (showFavoritesOnly) palette.accentBright else palette.textSecondary,
                     )
                 }
+            }
+        }
+
+        // Compact Match Centre & AI Channel Finder entry chips (grid + group chips untouched below)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onOpenMatchCentre,
+                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("live_sports_match_centre_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SportsSoccer,
+                    contentDescription = "Open Match Centre",
+                    tint = palette.accentBright,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Match Centre", color = palette.accentBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onOpenChannelFinder,
+                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("live_sports_ai_finder_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = "Ask AI Channel Finder",
+                    tint = palette.accentBright,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Ask AI", color = palette.accentBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 

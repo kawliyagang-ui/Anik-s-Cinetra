@@ -5,6 +5,8 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as logger from "firebase-functions/logger";
 import { defineSecret } from "firebase-functions/params";
 
+export { cinetraAiProxy } from "./aiProxy";
+
 admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-cinetrae-197f6f22-3da7-408d-9fe8-5ba17f9fc7c3";
