@@ -1,0 +1,40 @@
+name: restore-google-services
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Restore both google-services.json files byte-exact from known-good commit
+        run: |
+          set -euo pipefail
+          git show cae7dda:app/google-services.json > app/google-services.json
+          git show cae7dda:admin/google-services.json > admin/google-services.json
+          for f in app/google-services.json admin/google-services.json; do
+            size=$(stat -c%s "$f")
+            hash=$(sha256sum "$f" | cut -d' ' -f1)
+            echo "$f size=$size sha256=$hash"
+            test "$size" = "3059"
+            test "$hash" = "b9eec14d7f2dc05c67d618e34ec4bb55a5512ce1e1869eb053a2ffae6d710c8c"
+          done
+      - name: Commit restored files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/google-services.json admin/google-services.json
+          if git diff --cached --quiet; then
+            echo "Already restored; nothing to commit."
+            exit 0
+          fi
+          git commit -m "fix: restore both google-services.json byte-exact (AI Studio push deleted them)"
+          git push origin main
