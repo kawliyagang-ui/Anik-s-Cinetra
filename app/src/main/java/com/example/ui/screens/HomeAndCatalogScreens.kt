@@ -147,6 +147,8 @@ import com.example.data.ContinueWatchingItem
 import com.example.data.ContinueWatchingKind
 import com.example.data.New24HourEntry
 import com.example.security.ContentSafetyFilter
+import com.example.ui.home.HomeShortcutCallbacks
+import com.example.ui.home.HomeTopShortcutsBar
 import com.example.ui.tour.TourAnchorKey
 import com.example.ui.tour.tourAnchor
 import com.example.viewmodel.BrowseDestination
@@ -545,93 +547,22 @@ fun HomeScreen(
                 }
                 Unit
             }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (securityState.kidsProfileEnabled) {
-                    item(key = "chip_kids_active") {
-                        StatusPill(label = "KIDS PROFILE ON", color = palette.emerald)
-                    }
-                } else if (securityState.restrictAdultEnabled) {
-                    item(key = "chip_adult_restricted") {
-                        StatusPill(label = "18+ HIDDEN", color = palette.amber)
-                    }
-                }
-                item(key = "chip_new_24h") {
-                    GlassChip(
-                        selected = false,
-                        onClick = onOpenNew24Hours,
-                        leadingIcon = Icons.Default.Schedule,
-                        label = if (unseen24hCount > 0) "24H Updates ($unseen24hCount)" else "24H Updates",
-                        testTag = "home_24h_chip",
-                    )
-                }
-                item(key = "chip_live_sports") {
-                    Box(modifier = Modifier.tourAnchor(TourAnchorKey.HOME_LIVE_SPORTS_CHIP)) {
-                        GlassChip(
-                            selected = false,
-                            onClick = onOpenLiveSports,
-                            leadingIcon = Icons.Default.LiveTv,
-                            label = "Live Sports",
-                            testTag = "home_live_sports_chip",
-                        )
-                    }
-                }
-                item(key = "chip_match_centre") {
-                    GlassChip(
-                        selected = false,
-                        onClick = onOpenMatchCentre,
-                        leadingIcon = Icons.Default.Schedule,
-                        label = "Match Centre",
-                        testTag = "home_match_centre_chip",
-                    )
-                }
-                item(key = "chip_ai_assistant") {
-                    GlassChip(
-                        selected = false,
-                        onClick = onOpenAiChat,
-                        leadingIcon = Icons.Outlined.AutoAwesome,
-                        label = "Cinetra AI",
-                        testTag = "home_ai_assistant_chip",
-                    )
-                }
-                item(key = "chip_customize_home") {
-                    GlassChip(
-                        selected = false,
-                        onClick = onOpenHomeLayoutCustomize,
-                        leadingIcon = Icons.Default.Tune,
-                        label = "Customize Home",
-                        testTag = "home_customize_layout_button",
-                    )
-                }
-                item(key = "chip_website") {
-                    GlassChip(
-                        selected = false,
-                        onClick = visitWebsite,
-                        leadingIcon = Icons.Default.Public,
-                        label = "cinetra.site",
-                        testTag = "home_visit_website_button",
-                    )
-                }
-                if (ContentSafetyFilter.isPrivateZoneAvailable(
-                        showPrivateZone = securityState.showPrivateZone,
-                        kidsProfileEnabled = securityState.kidsProfileEnabled,
-                    )
-                ) {
-                    item(key = "chip_private_zone") {
-                        GlassChip(
-                            selected = false,
-                            onClick = onOpenPrivateZone,
-                            leadingIcon = Icons.Default.Lock,
-                            label = "Private Zone",
-                            testTag = "home_private_zone_chip",
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
+            HomeTopShortcutsBar(
+                unseen24hCount = unseen24hCount,
+                kidsProfileEnabled = securityState.kidsProfileEnabled,
+                restrictAdultEnabled = securityState.restrictAdultEnabled,
+                showPrivateZone = securityState.showPrivateZone,
+                callbacks = HomeShortcutCallbacks(
+                    onOpenLiveSports = onOpenLiveSports,
+                    onOpenMatchCentre = onOpenMatchCentre,
+                    onOpenAiChat = onOpenAiChat,
+                    onOpenNew24Hours = onOpenNew24Hours,
+                    onOpenHomeLayoutCustomize = onOpenHomeLayoutCustomize,
+                    onVisitWebsite = visitWebsite,
+                    onOpenPrivateZone = onOpenPrivateZone,
+                ),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
         // Ordered Sections customized by user (with Admin visibility flags respected)
