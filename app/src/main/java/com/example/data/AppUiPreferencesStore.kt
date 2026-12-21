@@ -86,6 +86,7 @@ data class DetailsLayoutPreferences(
 data class AppUiPreferencesState(
     val detailsLayout: DetailsLayoutPreferences = DetailsLayoutPreferences(),
     val compactChipsEnabled: Boolean = false,
+    val tapSoundEnabled: Boolean = true,
     val appTourCompleted: Boolean = false,
     val appTourSeenV187: Boolean = false,
     val playerTourSeenV187: Boolean = false,
@@ -118,6 +119,7 @@ class AppUiPreferencesStore(private val context: Context) {
                 posterSize = posterSize,
             ),
             compactChipsEnabled = prefs[KEY_COMPACT_CHIPS] ?: false,
+            tapSoundEnabled = prefs[KEY_TAP_SOUND_ENABLED] ?: true,
             appTourCompleted = prefs[KEY_APP_TOUR_COMPLETED] ?: false,
             appTourSeenV187 = prefs[KEY_APP_TOUR_SEEN_V187] ?: false,
             playerTourSeenV187 = prefs[KEY_PLAYER_TOUR_SEEN_V187] ?: false,
@@ -138,8 +140,16 @@ class AppUiPreferencesStore(private val context: Context) {
     fun isDownloadWithScreenOffSync(): Boolean =
         downloadBootstrapPrefs.getBoolean(PREF_DL_SCREEN_OFF, true)
 
+    fun isTapSoundEnabledSync(): Boolean =
+        downloadBootstrapPrefs.getBoolean(PREF_TAP_SOUND_ENABLED, true)
+
     suspend fun setCompactChipsEnabled(enabled: Boolean) {
         context.appUiPrefsDataStore.edit { it[KEY_COMPACT_CHIPS] = enabled }
+    }
+
+    suspend fun setTapSoundEnabled(enabled: Boolean) {
+        downloadBootstrapPrefs.edit().putBoolean(PREF_TAP_SOUND_ENABLED, enabled).apply()
+        context.appUiPrefsDataStore.edit { it[KEY_TAP_SOUND_ENABLED] = enabled }
     }
 
     suspend fun setAppTourCompleted(completed: Boolean) {
@@ -219,12 +229,14 @@ class AppUiPreferencesStore(private val context: Context) {
         const val PREF_DL_SCREEN_OFF = "dl_screen_off"
         const val PREF_DL_CONNECTIONS = "dl_connections"
         const val PREF_DL_LOCATION = "dl_location"
+        const val PREF_TAP_SOUND_ENABLED = "tap_sound_enabled"
 
         val KEY_DETAILS_ORDER_JSON = stringPreferencesKey("details_section_order_json")
         val KEY_DETAILS_HIDDEN_JSON = stringPreferencesKey("details_hidden_sections_json")
         val KEY_DETAILS_TV_FIRST_TAB = stringPreferencesKey("details_tv_first_tab")
         val KEY_DETAILS_POSTER_SIZE = stringPreferencesKey("details_poster_size")
         val KEY_COMPACT_CHIPS = booleanPreferencesKey("compact_chips_enabled")
+        val KEY_TAP_SOUND_ENABLED = booleanPreferencesKey("tap_sound_enabled")
         val KEY_APP_TOUR_COMPLETED = booleanPreferencesKey("app_tour_completed")
         val KEY_APP_TOUR_SEEN_V187 = booleanPreferencesKey("app_tour_seen_v187")
         val KEY_PLAYER_TOUR_SEEN_V187 = booleanPreferencesKey("player_tour_seen_v187")

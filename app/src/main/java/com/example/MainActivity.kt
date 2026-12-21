@@ -185,6 +185,15 @@ import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.PrivateZoneScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.adgate.AdGateActionType
+import com.example.adgate.AdGateStage
+import com.example.adgate.ExternalAdGateLogic
+import com.example.adgate.ExternalAdLaunchResult
+import com.example.adgate.ExternalAdLauncher
+import com.example.adgate.PendingAdGateState
+import com.example.adgate.PendingAdGateStore
+import com.example.audio.TapSoundManager
+import android.view.MotionEvent
 import com.example.ui.screens.SmartLinkAdGateScreen
 import com.example.ui.screens.StandaloneSearchScreen
 import com.example.ui.screens.TvSeriesDetailScreen
@@ -218,11 +227,6 @@ private enum class MainTab(
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
 
-private data class ActiveAdGateRequest(
-    val smartLinkUrl: String,
-    val onProceed: () -> Unit,
-)
-
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
@@ -230,6 +234,7 @@ class MainActivity : ComponentActivity() {
     private var notificationDeepLinkTarget by mutableStateOf<NotificationDeepLinkTarget?>(null)
     private var notificationDeepLinkSignal by mutableStateOf(0)
     private var fatalStartupError by mutableStateOf<Throwable?>(null)
+    private var tapSoundManager: TapSoundManager? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -238,6 +243,13 @@ class MainActivity : ComponentActivity() {
         runCatching { consumeNotificationDeepLinkIntent(intent) }
         val themeStore = runCatching { ThemePreferencesStore(applicationContext) }.getOrNull()
         val initialTheme = themeStore?.readInitialSync() ?: AppThemeState()
+        val uiPrefsStore = runCatching { AppUiPreferencesStore(applicationContext) }.getOrNull()
+        tapSoundManager = runCatching {
+            TapSoundManager(
+                context = applicationContext,
+                initialEnabled = uiPrefsStore?.isTapSoundEnabledSync() ?: true,
+            )
+        }.getOrNull()
         setContent {
             val fatalError = fatalStartupError
             if (fatalError != null) {
@@ -279,6 +291,7 @@ class MainActivity : ComponentActivity() {
                         notificationDeepLinkTarget = notificationDeepLinkTarget,
                         notificationDeepLinkSignal = notificationDeepLinkSignal,
                         onNotificationDeepLinkConsumed = { notificationDeepLinkTarget = null },
+                        onTapSoundEnabledChanged = { enabled -> tapSoundManager?.setEnabled(enabled) },
                         onFatalError = { err -> fatalStartupError = err },
                     )
                 }
@@ -307,6 +320,17 @@ class MainActivity : ComponentActivity() {
         notificationDeepLinkSignal += 1
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        tapSoundManager?.onDispatchTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onDestroy() {
+        tapSoundManager?.release()
+        tapSoundManager = null
+        super.onDestroy()
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration,
@@ -325,6 +349,7 @@ fun CinetraMainRoot(
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
     onNotificationDeepLinkConsumed: () -> Unit = {},
+    onTapSoundEnabledChanged: (Boolean) -> Unit = {},
     onFatalError: (Throwable) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -354,6 +379,7 @@ fun CinetraMainRoot(
                 notificationDeepLinkTarget = notificationDeepLinkTarget,
                 notificationDeepLinkSignal = notificationDeepLinkSignal,
                 onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
+                onTapSoundEnabledChanged = onTapSoundEnabledChanged,
                 onFirstFrameRendered = { homeFirstFrameReady = true },
             )
         }
@@ -377,6 +403,7 @@ private fun CinetraMainShell(
     notificationDeepLinkTarget: NotificationDeepLinkTarget? = null,
     notificationDeepLinkSignal: Int = 0,
     onNotificationDeepLinkConsumed: () -> Unit = {},
+    onTapSoundEnabledChanged: (Boolean) -> Unit = {},
     onFirstFrameRendered: () -> Unit = {},
 ) {
     val viewModel: MainViewModel = viewModel(
@@ -471,10 +498,17 @@ private fun CinetraMainShell(
     var activePlayer by remember { mutableStateOf<ActivePlayerRequest?>(null) }
     var activeUniversalPlayer by remember { mutableStateOf<UniversalPlaybackItem?>(null) }
     var miniPlayerSession by remember { mutableStateOf<Pair<UniversalPlaybackItem, Long>?>(null) }
-    var activeAdGate by remember { mutableStateOf<ActiveAdGateRequest?>(null) }
+    val pendingAdGateStore = remember(context) { PendingAdGateStore(context.applicationContext) }
+    var activeAdGate by remember { mutableStateOf<PendingAdGateState?>(pendingAdGateStore.load()) }
+    var pendingAdCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var adGateLaunchError by remember { mutableStateOf<String?>(null) }
     var isCheckingAdGate by remember { mutableStateOf(false) }
     val insideApprovedAdGateCallback = remember { AtomicBoolean(false) }
     var showNotifications by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appUiPrefs.tapSoundEnabled) {
+        onTapSoundEnabledChanged(appUiPrefs.tapSoundEnabled)
+    }
 
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
@@ -678,7 +712,15 @@ private fun CinetraMainShell(
         }
     }
 
-    val runWithAdGate: (() -> Unit) -> Unit = { action ->
+    val runWithAdGateMeta: (
+        actionType: AdGateActionType,
+        actionLabel: String,
+        resumeContentId: String,
+        resumeDownloadId: String,
+        resumeMediaType: String,
+        resumeEmbedUrl: String,
+        action: () -> Unit,
+    ) -> Unit = { actionType, actionLabel, resumeContentId, resumeDownloadId, resumeMediaType, resumeEmbedUrl, action ->
         when (
             AdGateLaunchPolicy.resolveTap(
                 isChecking = isCheckingAdGate,
@@ -714,10 +756,21 @@ private fun CinetraMainShell(
                     }
 
                     if (!pendingGateUrl.isNullOrBlank()) {
-                        activeAdGate = ActiveAdGateRequest(
+                        val newState = PendingAdGateState(
                             smartLinkUrl = pendingGateUrl,
-                            onProceed = action,
+                            stage = AdGateStage.NOTICE,
+                            launchedAtMs = 0L,
+                            actionType = actionType,
+                            actionLabel = actionLabel,
+                            resumeContentId = resumeContentId,
+                            resumeDownloadId = resumeDownloadId,
+                            resumeMediaType = resumeMediaType,
+                            resumeEmbedUrl = resumeEmbedUrl,
                         )
+                        pendingAdGateStore.save(newState)
+                        pendingAdCallback = action
+                        adGateLaunchError = null
+                        activeAdGate = newState
                     } else {
                         invokeApprovedAction(action)
                     }
@@ -726,8 +779,19 @@ private fun CinetraMainShell(
         }
     }
 
+    val runWithAdGate: (() -> Unit) -> Unit = { action ->
+        runWithAdGateMeta(AdGateActionType.GENERIC, "", "", "", "", "", action)
+    }
+
     val openEmbedPlayerWithHistory: (ActivePlayerRequest) -> Unit = { req ->
-        runWithAdGate {
+        runWithAdGateMeta(
+            AdGateActionType.PLAY,
+            req.title,
+            req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
+            "",
+            req.mediaType,
+            req.embedUrl,
+        ) {
             viewModel.recordEmbedWatch(
                 mediaType = req.mediaType,
                 contentId = req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
@@ -758,14 +822,28 @@ private fun CinetraMainShell(
         selectedTv = series
     }
     val launchOfflineDownloadPlayer = { item: DownloadedMediaEntity, playlist: List<DownloadedMediaEntity> ->
-        runWithAdGate {
+        runWithAdGateMeta(
+            AdGateActionType.PLAY,
+            item.title,
+            item.id,
+            item.id,
+            "offline",
+            "",
+        ) {
             scope.launch {
                 activeUniversalPlayer = viewModel.buildPlaybackItemFromDownload(item, playlist)
             }
         }
     }
     val launchLocalVideoPlayer = { video: LocalVideoEntity, playlist: List<LocalVideoEntity> ->
-        runWithAdGate {
+        runWithAdGateMeta(
+            AdGateActionType.PLAY,
+            video.title,
+            video.uriString,
+            "",
+            "local",
+            "",
+        ) {
             scope.launch {
                 activeUniversalPlayer = viewModel.buildPlaybackItemFromLocalVideo(video, playlist)
             }
@@ -785,21 +863,59 @@ private fun CinetraMainShell(
         return
     }
 
-    // Full-screen Smart Link Ad Gate (blocks underlying screens until 10s countdown & Continue)
+    // Full-screen External Chrome Smart Link Ad Gate (persisted across rotation & process death)
     val adGateReq = activeAdGate
     if (adGateReq != null) {
-        BackHandler {
-            // Back cancels the pending Play/Download without granting unlock
-            activeAdGate = null
+        val cancelGate: () -> Unit = {
+            pendingAdGateStore.clear()
+            activeAdGate = ExternalAdGateLogic.onCancelled()
+            pendingAdCallback = null
+            adGateLaunchError = null
         }
+        BackHandler(onBack = cancelGate)
         SmartLinkAdGateScreen(
-            adSmartLinkUrl = adGateReq.smartLinkUrl,
-            onGateCompleted = {
-                val proceed = adGateReq.onProceed
-                viewModel.markAdUnlocked()
-                activeAdGate = null
-                invokeApprovedAction(proceed)
+            pendingState = adGateReq,
+            launchError = adGateLaunchError,
+            onOpenAdInChrome = {
+                when (ExternalAdLauncher.launch(context, adGateReq.smartLinkUrl)) {
+                    ExternalAdLaunchResult.LAUNCHED_CHROME,
+                    ExternalAdLaunchResult.LAUNCHED_DEFAULT_BROWSER -> {
+                        val updated = ExternalAdGateLogic.onBrowserLaunched(adGateReq, System.currentTimeMillis())
+                        pendingAdGateStore.save(updated)
+                        adGateLaunchError = null
+                        activeAdGate = updated
+                    }
+                    ExternalAdLaunchResult.INVALID_URL -> {
+                        activeAdGate = ExternalAdGateLogic.onLaunchFailed(adGateReq)
+                        adGateLaunchError = "অবৈধ বিজ্ঞাপন লিংক। এখন আনলক করা যাবে না। • Invalid ad link. Cannot open or unlock."
+                    }
+                    ExternalAdLaunchResult.NO_BROWSER -> {
+                        activeAdGate = ExternalAdGateLogic.onLaunchFailed(adGateReq)
+                        adGateLaunchError = "Chrome বা কোনো ব্রাউজার পাওয়া যায়নি। দয়া করে একটি ব্রাউজার ইনস্টল করুন। • No browser found on this device. Cannot unlock."
+                    }
+                }
             },
+            onContinue = {
+                if (ExternalAdGateLogic.canContinue(adGateReq, System.currentTimeMillis())) {
+                    val proceed = pendingAdCallback
+                    val resumeDownloadId = adGateReq.resumeDownloadId
+                    val label = adGateReq.actionLabel
+                    viewModel.markAdUnlocked()
+                    pendingAdGateStore.clear()
+                    activeAdGate = null
+                    pendingAdCallback = null
+                    adGateLaunchError = null
+                    if (proceed != null) {
+                        invokeApprovedAction(proceed)
+                    } else if (resumeDownloadId.isNotBlank()) {
+                        viewModel.resumeDownload(resumeDownloadId)
+                    } else {
+                        val suffix = if (label.isNotBlank()) " for $label" else ""
+                        viewModel.showMessage("6-hour ad-free access unlocked. Tap Play/Download again$suffix.")
+                    }
+                }
+            },
+            onCancel = cancelGate,
         )
         return
     }

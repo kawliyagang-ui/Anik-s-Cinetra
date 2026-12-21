@@ -421,6 +421,7 @@ fun SettingsScreen(
                         onOpenHomeLayoutCustomize = onOpenHomeLayoutCustomize,
                         onOpenDetailsLayoutCustomize = onOpenDetailsLayoutCustomize,
                         onToggleCompactChips = viewModel::updateCompactChips,
+                        onToggleTapSound = viewModel::updateTapSoundEnabled,
                         onToggleAppLock = { wantLock ->
                             activePinDialog = if (wantLock) {
                                 SettingsPinDialogKind.APP_LOCK_CREATE

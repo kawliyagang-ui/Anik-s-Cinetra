@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -119,6 +121,7 @@ fun SettingsAppTabContent(
     onOpenHomeLayoutCustomize: () -> Unit,
     onOpenDetailsLayoutCustomize: () -> Unit,
     onToggleCompactChips: (Boolean) -> Unit,
+    onToggleTapSound: (Boolean) -> Unit = {},
     onToggleAppLock: (Boolean) -> Unit,
     onToggleBiometricUnlock: (Boolean) -> Unit,
     onToggleKidsProfile: (Boolean) -> Unit,
@@ -250,6 +253,44 @@ fun SettingsAppTabContent(
                     onCheckedChange = onToggleCompactChips,
                     colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
                     modifier = Modifier.testTag("settings_compact_chips_toggle"),
+                )
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    AppIconCircle(
+                        if (appUiPrefs.tapSoundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                        "Tap sound",
+                    )
+                    Column {
+                        Text(
+                            "Tap sound",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            "Soft chime on taps (respects silent & vibrate mode)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                }
+                Switch(
+                    checked = appUiPrefs.tapSoundEnabled,
+                    onCheckedChange = onToggleTapSound,
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent),
+                    modifier = Modifier.testTag("settings_tap_sound_toggle"),
                 )
             }
         }

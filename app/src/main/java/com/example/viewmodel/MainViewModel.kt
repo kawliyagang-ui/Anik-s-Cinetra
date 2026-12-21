@@ -294,7 +294,7 @@ data class AdGateCheckResult(
 )
 
 object AdGatePolicy {
-    const val UNLOCK_WINDOW_MS: Long = 6 * 60 * 60 * 1000L
+    const val UNLOCK_WINDOW_MS: Long = com.example.adgate.ExternalAdGateLogic.UNLOCK_WINDOW_MS
 
     fun evaluate(
         adSmartLink: String,
@@ -434,7 +434,7 @@ class MainViewModel(
     }
 
     fun markAdUnlocked() {
-        val unlockUntil = System.currentTimeMillis() + (6 * 60 * 60 * 1000L) // 6 hours
+        val unlockUntil = com.example.adgate.ExternalAdGateLogic.computeUnlockUntil(System.currentTimeMillis()) // 6 hours
         inMemoryAdUnlockUntilMs = unlockUntil
         localLibrary.setAdUnlockUntilSync(unlockUntil)
         viewModelScope.launch {
@@ -2776,6 +2776,10 @@ class MainViewModel(
 
     fun updateCompactChips(enabled: Boolean) {
         viewModelScope.launch { appUiPreferencesStore?.setCompactChipsEnabled(enabled) }
+    }
+
+    fun updateTapSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { appUiPreferencesStore?.setTapSoundEnabled(enabled) }
     }
 
     fun markAppTourCompleted() {
