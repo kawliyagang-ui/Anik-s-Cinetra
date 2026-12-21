@@ -1,0 +1,37 @@
+name: verify-v193
+
+on:
+  push:
+    paths:
+      - '.github/workflows/verify-v193.yml'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release APK artefact from CI run 221
+        uses: actions/download-artifact@v4
+        with:
+          name: cinetra-v1.9.1-release-apk
+          run-id: 50752945531
+          github-token: ${{ github.token }}
+          path: .
+      - name: Verify version, size and signing certificate (test only, no release)
+        run: |
+          set -euo pipefail
+          ls -la
+          APK=$(ls *.apk | head -1)
+          echo "APK=$APK"
+          stat -c 'APK size bytes: %s' "$APK"
+          sha256sum "$APK"
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/ | sort -V | tail -1)
+          "$BT/aapt" dump badging "$APK" | head -1 | tee badging.txt
+          grep -q "versionCode='26'" badging.txt
+          grep -q "versionName='1.9.3'" badging.txt
+          "$BT/apksigner" verify --print-certs "$APK" | tee cert.txt
+          grep -qi "3f1afd3dc46b86853a8c2fb5a9529898f09514f5" cert.txt
+          echo "VERIFIED v1.9.3 (26), signing SHA-1 3F:1A:FD:3D:C4:6B:86:85:3A:8C:2F:B5:A9:52:98:98:F0:95:14:F5"
