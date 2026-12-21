@@ -1,0 +1,54 @@
+name: publish-v192
+
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v192.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download release APK artefact from judged CI run 216
+        uses: actions/download-artifact@v4
+        with:
+          name: cinetra-v1.9.1-release-apk
+          run-id: 50742159810
+          github-token: ${{ github.token }}
+          path: .
+      - name: Rename, verify version and signing certificate
+        run: |
+          set -euo pipefail
+          ls -la
+          mv cinetra-v1.9.1-release.apk cinetra-main-debug.apk
+          ls -l cinetra-main-debug.apk
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/ | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/aapt" dump badging cinetra-main-debug.apk | head -1 | tee badging.txt
+          grep -q "versionCode='25'" badging.txt
+          grep -q "versionName='1.9.2'" badging.txt
+          "$BT/apksigner" verify --print-certs cinetra-main-debug.apk | tee cert.txt
+          grep -qi "3f1afd3dc46b86853a8c2fb5a9529898f09514f5" cert.txt
+          echo "Version 1.9.2 (25) and signing certificate SHA-1 verified."
+      - name: Publish GitHub Latest release v1.9.2 (main APK only)
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## Cinetra v1.9.2 — Home shortcut redesign
+
+          The Home screen top shortcut row has been reorganised so the main features are easy to spot:
+
+          - **Four prominent gold shortcut cards** under the header: **Live Sports** (with LIVE badge), **Match Centre**, **Cinetra AI** and **24H Updates** (with NEW badge and the existing update count).
+          - **Secondary chips row** underneath: 18+ state, Customize Home, cinetra.site and Private Zone — tidy and evenly spaced, no overlap or cut-off text.
+          - Every shortcut opens exactly the same feature as before; header, search, hero banner and all existing sections are unchanged. Gold theme unchanged.
+
+          Install `cinetra-main-debug.apk` over your existing Cinetra app — no need to uninstall, your data stays. This release contains the main app only.
+          EOF
+          gh release create v1.9.2 cinetra-main-debug.apk --repo "$GITHUB_REPOSITORY" --target main --title "Cinetra v1.9.2 — Home shortcut redesign" --notes-file notes.md --latest
+          gh release view v1.9.2 --repo "$GITHUB_REPOSITORY" --json tagName,name,isLatest,assets
