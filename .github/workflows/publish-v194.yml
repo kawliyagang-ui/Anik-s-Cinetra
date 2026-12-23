@@ -24,7 +24,7 @@ jobs:
         run: |
           set -e
           ls -lR dist
-          cp dist/cinetra-main-release.apk cinetra-main-debug.apk
+          cp dist/cinetra-v1.9.1-release.apk cinetra-main-debug.apk
           test "$(stat -c%s cinetra-main-debug.apk)" = "57086222"
           sha256sum cinetra-main-debug.apk
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
