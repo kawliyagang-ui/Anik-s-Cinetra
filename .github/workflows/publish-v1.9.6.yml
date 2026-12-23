@@ -1,0 +1,44 @@
+name: publish-v1.9.6
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v1.9.6.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cinetra-v1.9.1-release-apk
+          run-id: 51410148516
+          github-token: ${{ github.token }}
+          path: artefact
+      - name: Verify APK version and publish release
+        run: |
+          set -e
+          find artefact -type f -ls
+          APK=$(find artefact -name '*.apk' | head -n 1)
+          echo "APK=$APK"
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt2 | sort -V | tail -n 1)
+          $AAPT dump badging "$APK" | head -n 3
+          $AAPT dump badging "$APK" | grep -q "versionCode='29'"
+          $AAPT dump badging "$APK" | grep -q "versionName='1.9.6'"
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -n 1)
+          $APKSIGNER verify --print-certs "$APK" | grep -i "SHA-1"
+          cp "$APK" cinetra-main-debug.apk
+          wc -c cinetra-main-debug.apk
+          sha256sum cinetra-main-debug.apk
+          gh release create v1.9.6 cinetra-main-debug.apk --target c59781ff1e064672aa6b1f4eb92eb34da49671fa --title "v1.9.6" --notes "Movie/TV/Anime/Live Sports cards, search icon only, ad gate details page-e dhokar somoy, offline-e ad gate nai. Version 1.9.6." --latest
+      - name: Remove this workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/publish-v1.9.6.yml
+          git commit -m "Remove publish-v1.9.6 workflow"
+          git push
