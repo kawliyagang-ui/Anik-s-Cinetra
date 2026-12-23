@@ -1,0 +1,32 @@
+name: publish-v1.9.5
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download main APK artifact from CI run 51395165418 and publish v1.9.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 51395165418 --repo kawliyagang-ui/Anik-s-Cinetra --name cinetra-v1.9.1-release-apk --dir artifact
+          find artifact -type f -ls
+          APK=$(find artifact -type f -name '*.apk')
+          COUNT=$(printf '%s\n' "$APK" | grep -c .)
+          echo "APK count: $COUNT path: $APK"
+          test "$COUNT" = "1"
+          SIZE=$(stat -c%s "$APK")
+          echo "APK size: $SIZE"
+          test "$SIZE" = "57102606"
+          cp "$APK" cinetra-main-debug.apk
+          SHA=$(git rev-parse ab00f00)
+          echo "Target commit: $SHA"
+          gh release create v1.9.5 cinetra-main-debug.apk --repo kawliyagang-ui/Anik-s-Cinetra --target "$SHA" --title "v1.9.5" --notes "Kalo-sada default theme + details player fullscreen fix. Version 1.9.5." --latest
+          gh release view v1.9.5 --repo kawliyagang-ui/Anik-s-Cinetra
