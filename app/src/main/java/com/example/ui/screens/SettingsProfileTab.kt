@@ -47,6 +47,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cinetra.shared.model.RecentlyViewedEntry
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
@@ -187,7 +188,7 @@ fun SettingsProfileTabContent(
                         },
                         modifier = Modifier.size(48.dp).testTag("profile_copy_id_button"),
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Fan Card ID", tint = palette.goldStar)
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Fan Card ID", tint = palette.accentBright)
                     }
                 }
             }
@@ -198,7 +199,7 @@ fun SettingsProfileTabContent(
                     onClick = { showPinDialog = true },
                     modifier = Modifier.weight(1f).height(48.dp).testTag("profile_login_id_pin_button"),
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.goldStar)
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accentBright)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Login ID & PIN", color = palette.textPrimary)
                 }
@@ -206,7 +207,7 @@ fun SettingsProfileTabContent(
                     onClick = { showRenameDialog = true },
                     modifier = Modifier.weight(1f).height(48.dp).testTag("profile_edit_name_button"),
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.goldStar)
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accentBright)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Edit Name", color = palette.textPrimary)
                 }
@@ -229,9 +230,9 @@ fun SettingsProfileTabContent(
                     onClick = { showRestoreDialog = true },
                     modifier = Modifier.weight(1f).height(48.dp).testTag("fan_restore_button"),
                 ) {
-                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.goldStar)
+                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accentBright)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Login / Restore", color = palette.goldStar)
+                    Text("Login / Restore", color = palette.accentBright)
                 }
             }
         }
@@ -249,7 +250,7 @@ fun SettingsProfileTabContent(
                         Icon(
                             imageVector = if (signedIn) Icons.Default.CloudDone else Icons.Default.CloudSync,
                             contentDescription = null,
-                            tint = if (signedIn) palette.emerald else palette.goldStar,
+                            tint = if (signedIn) palette.emerald else palette.accentBright,
                         )
                         Text(
                             text = "Cinetra Cloud Sync",
@@ -274,7 +275,7 @@ fun SettingsProfileTabContent(
                         Text(
                             text = "Last synced: $fmt",
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.goldStar,
+                            color = palette.accentBright,
                         )
                     }
                 }
@@ -290,7 +291,11 @@ fun SettingsProfileTabContent(
                         accentGlow = true,
                         modifier = Modifier.weight(1f).height(48.dp).testTag("sync_now_button"),
                     ) {
-                        Text("Sync Now", color = palette.onAccent, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Sync Now",
+                            color = if (palette.isDark) Color.White else palette.onAccent,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     OutlinedButton(
                         onClick = onSignOutGoogle,
@@ -305,7 +310,10 @@ fun SettingsProfileTabContent(
                 Button(
                     onClick = { onSignInGoogle(webClientId) },
                     enabled = webClientId.isNotBlank() && !isSyncing,
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("google_sign_in_button"),
                 ) {
@@ -320,7 +328,7 @@ fun SettingsProfileTabContent(
         var renameErr by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("Edit Fan Card Name", color = palette.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,7 +353,7 @@ fun SettingsProfileTabContent(
                         }
                     },
                 ) {
-                    Text("Save", color = palette.goldStar, fontWeight = FontWeight.Bold)
+                    Text("Save", color = palette.accentBright, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -360,7 +368,7 @@ fun SettingsProfileTabContent(
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("Login ID & 6-Digit PIN", color = palette.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -372,7 +380,7 @@ fun SettingsProfileTabContent(
                         Text(
                             text = "Cinetra ID: ${profile.profileId}",
                             fontWeight = FontWeight.Bold,
-                            color = palette.goldStar,
+                            color = palette.accentBright,
                         )
                         IconButton(
                             onClick = {
@@ -409,7 +417,7 @@ fun SettingsProfileTabContent(
                         },
                         modifier = Modifier.height(48.dp),
                     ) {
-                        Text("Regenerate Random 6-Digit PIN", color = palette.goldStar)
+                        Text("Regenerate Random 6-Digit PIN", color = palette.accentBright)
                     }
                     if (err != null) Text(err!!, color = palette.roseError, style = MaterialTheme.typography.bodySmall)
                 }
@@ -425,7 +433,7 @@ fun SettingsProfileTabContent(
                         }
                     },
                 ) {
-                    Text("Change PIN", color = palette.goldStar, fontWeight = FontWeight.Bold)
+                    Text("Change PIN", color = palette.accentBright, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -437,18 +445,18 @@ fun SettingsProfileTabContent(
     regeneratedPinReveal?.let { newOneTime ->
         AlertDialog(
             onDismissRequest = { regeneratedPinReveal = null },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("New Fan Card PIN", color = palette.textPrimary) },
             text = {
                 Text(
                     text = "Save your new 6-digit PIN safely: $newOneTime\nনতুন পিনটি সংরক্ষণ করুন: $newOneTime",
-                    color = palette.goldStar,
+                    color = palette.accentBright,
                     fontWeight = FontWeight.Bold,
                 )
             },
             confirmButton = {
                 TextButton(onClick = { regeneratedPinReveal = null }) {
-                    Text("Saved", color = palette.goldStar)
+                    Text("Saved", color = palette.accentBright)
                 }
             },
         )

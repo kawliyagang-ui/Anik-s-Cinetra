@@ -126,7 +126,7 @@ fun SettingsPlayerTabContent(
                     onClick = onOpenLocalPlayer,
                     modifier = Modifier.height(48.dp).testTag("player_tab_local_player_button"),
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Open", color = palette.textPrimary)
                 }
@@ -152,7 +152,7 @@ fun SettingsPlayerTabContent(
         // Quality, Screen Fit, Decoder, Speed & Skip Step
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.HighQuality, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.Default.HighQuality, contentDescription = null, tint = palette.accentBright)
                 Text("Quality, Fit & Decoder", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -195,7 +195,7 @@ fun SettingsPlayerTabContent(
         // Speed & Skip Step
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.Default.Speed, contentDescription = null, tint = palette.accentBright)
                 Text("Speed & Skip Controls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -229,7 +229,7 @@ fun SettingsPlayerTabContent(
         // Audio Preferences
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = palette.accentBright)
                 Text("Audio & Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -266,7 +266,7 @@ fun SettingsPlayerTabContent(
         // Gestures Section
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Gesture, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.Default.Gesture, contentDescription = null, tint = palette.accentBright)
                 Text("Player Gestures", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -286,16 +286,16 @@ fun SettingsPlayerTabContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = palette.accentBright)
                     Text("Subtitles & Styling", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                 }
                 TextButton(
                     onClick = onResetSubtitleStyle,
                     modifier = Modifier.height(48.dp),
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Reset Style", color = palette.goldStar)
+                    Text("Reset Style", color = palette.accentBright)
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -377,7 +377,7 @@ fun SettingsPlayerTabContent(
                                 .background(swatch)
                                 .border(
                                     width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) palette.goldStar else Color.Gray,
+                                    color = if (selected) palette.accentBright else Color.Gray,
                                     shape = CircleShape,
                                 ),
                         )
@@ -432,7 +432,7 @@ fun SettingsPlayerTabContent(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("Reset Player Settings?", color = palette.textPrimary) },
             text = {
                 Text(

@@ -97,9 +97,9 @@ fun HomeTopShortcutsBar(
                     spec = item,
                     icon = primaryIconFor(item.action),
                     badgeColor = when (item.action) {
-                        HomePrimaryShortcutAction.LIVE_SPORTS -> palette.emerald
+                        HomePrimaryShortcutAction.LIVE_SPORTS -> palette.roseError
                         HomePrimaryShortcutAction.UPDATES_24H -> palette.accentBright
-                        else -> palette.accent
+                        else -> palette.accentBright
                     },
                     onClick = { HomeTopShortcutsLogic.dispatchPrimary(item.action, callbacks) },
                     modifier = tileModifier,

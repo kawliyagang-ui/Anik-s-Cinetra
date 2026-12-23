@@ -744,7 +744,7 @@ fun PlayerQuickSettingsDialog(
                     .background(
                         Brush.verticalGradient(
                             if (palette.isDark) {
-                                listOf(palette.accent.copy(alpha = 0.16f), Color(0x55120A0E))
+                                listOf(palette.accent.copy(alpha = 0.16f), Color(0x55121216))
                             } else {
                                 listOf(palette.accent.copy(alpha = 0.08f), Color.White.copy(alpha = 0.85f))
                             }
@@ -1216,7 +1216,7 @@ private fun SheetGlassSection(
                         listOf(
                             Color.White.copy(alpha = 0.08f),
                             Color.White.copy(alpha = 0.03f),
-                            Color(0x40160A0E),
+                            Color(0x4016161B),
                         )
                     } else {
                         listOf(

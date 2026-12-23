@@ -96,7 +96,7 @@ fun SettingsDownloadsTabContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Storage, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.Storage, contentDescription = null, tint = palette.accentBright)
                     Column {
                         Text("Downloads Storage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                         Text(stats.locationLabel, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
@@ -106,7 +106,7 @@ fun SettingsDownloadsTabContent(
                     onClick = { refreshNonce++ },
                     modifier = Modifier.size(48.dp).testTag("downloads_storage_refresh"),
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh storage stats", tint = palette.goldStar)
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh storage stats", tint = palette.accentBright)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -116,7 +116,7 @@ fun SettingsDownloadsTabContent(
                     .fillMaxWidth()
                     .height(8.dp)
                     .clip(RoundedCornerShape(999.dp)),
-                color = palette.accent,
+                color = palette.accentBright,
                 trackColor = palette.trackBackground,
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -127,7 +127,7 @@ fun SettingsDownloadsTabContent(
                 Text(
                     text = "Used: ${formatStorageBytes(stats.usedBytes)}",
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.goldStar,
+                    color = palette.accentBright,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
@@ -150,7 +150,7 @@ fun SettingsDownloadsTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.Wifi, contentDescription = null, tint = palette.accentBright)
                     Column {
                         Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                         Text("Pause queued transfers on mobile cellular data", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
@@ -178,7 +178,7 @@ fun SettingsDownloadsTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = palette.accentBright)
                     Column {
                         Text("Download with screen off", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                         Text("Keep foreground service active reliably while display sleeps", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
@@ -219,7 +219,7 @@ fun SettingsDownloadsTabContent(
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("downloads_battery_opt_button"),
             ) {
-                Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Battery Optimization Settings", color = palette.textPrimary)
             }
@@ -228,7 +228,7 @@ fun SettingsDownloadsTabContent(
         // Connections Per File & Download Location
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.Default.Speed, contentDescription = null, tint = palette.accentBright)
                 Text("Connections per file", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -246,7 +246,7 @@ fun SettingsDownloadsTabContent(
 
             Spacer(modifier = Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Folder, contentDescription = null, tint = palette.goldStar)
+                Icon(Icons.Default.Folder, contentDescription = null, tint = palette.accentBright)
                 Text("Download location", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -276,13 +276,13 @@ fun SettingsDownloadsTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Default.DownloadForOffline, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.DownloadForOffline, contentDescription = null, tint = palette.accentBright)
                     Column {
                         Text("My Downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                         Text("Manage queued, paused & completed offline videos", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     }
                 }
-                Text("Open", color = palette.goldStar, fontWeight = FontWeight.Bold)
+                Text("Open", color = palette.accentBright, fontWeight = FontWeight.Bold)
             }
         }
     }

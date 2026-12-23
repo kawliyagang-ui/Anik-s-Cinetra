@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
@@ -109,7 +110,7 @@ fun ZipBrowserSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xFF141114) else Color.White,
+        containerColor = if (palette.isDark) Color(0xFF141418) else Color.White,
         dragHandle = null,
     ) {
         Column(
@@ -157,7 +158,10 @@ fun ZipBrowserSheet(
                 onClick = {
                     pickZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CinetraColorMath.solidAccentContainer(palette),
+                    contentColor = CinetraColorMath.solidAccentContent(palette),
+                ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("zip_pick_saf_button"),
             ) {

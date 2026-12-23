@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.cinetra.shared.R as SharedR
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassButton
@@ -260,8 +261,8 @@ fun MyDownloadsScreen(
                                 Button(
                                     onClick = { onPlayOffline(resumeEpisode, epList) },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = palette.accent,
-                                        contentColor = palette.onAccent,
+                                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                                        contentColor = CinetraColorMath.solidAccentContent(palette),
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                 ) {
@@ -382,8 +383,8 @@ private fun ActiveDownloadRow(
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
+                            containerColor = CinetraColorMath.solidAccentContainer(palette),
+                            contentColor = CinetraColorMath.solidAccentContent(palette),
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
@@ -398,8 +399,8 @@ private fun ActiveDownloadRow(
                     Button(
                         onClick = onRetry,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
+                            containerColor = CinetraColorMath.solidAccentContainer(palette),
+                            contentColor = CinetraColorMath.solidAccentContent(palette),
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),

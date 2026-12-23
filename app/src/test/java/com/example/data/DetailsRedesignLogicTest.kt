@@ -9,6 +9,7 @@ import com.cinetra.shared.model.WatchLink
 import com.example.ui.screens.DetailsRedesignLogic
 import com.example.ui.screens.InlinePreviewFailureReason
 import com.example.ui.screens.InlinePreviewState
+import com.example.ui.screens.shouldPauseInlinePreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -259,5 +260,48 @@ class DetailsRedesignLogicTest {
         assertEquals(1, adminOnly.size)
         assertEquals("Server 1 (Admin)", adminOnly[0].label)
         assertFalse(adminOnly[0].embedMode)
+    }
+
+    @Test
+    fun `shouldPauseInlinePreview keeps playback active when fullscreen despite scroll state`() {
+        assertTrue(
+            shouldPauseInlinePreview(
+                isLifecyclePaused = false,
+                pauseForScroll = true,
+                isFullscreenActive = false,
+                isFallback = false,
+            )
+        )
+        assertFalse(
+            shouldPauseInlinePreview(
+                isLifecyclePaused = false,
+                pauseForScroll = true,
+                isFullscreenActive = true,
+                isFallback = false,
+            )
+        )
+        assertTrue(
+            shouldPauseInlinePreview(
+                isLifecyclePaused = true,
+                pauseForScroll = false,
+                isFullscreenActive = true,
+                isFallback = false,
+            )
+        )
+        assertTrue(
+            shouldPauseInlinePreview(
+                isLifecyclePaused = false,
+                pauseForScroll = false,
+                isFullscreenActive = true,
+                isFallback = true,
+            )
+        )
+    }
+
+    @Test
+    fun `buildInlineEmbedHostHtml permits fullscreen inside embedded iframe`() {
+        val html = DetailsRedesignLogic.buildInlineEmbedHostHtml("https://embed.vidrift.net/embed/movie/550")
+        assertTrue(html.contains("allowfullscreen"))
+        assertTrue(html.contains("fullscreen"))
     }
 }

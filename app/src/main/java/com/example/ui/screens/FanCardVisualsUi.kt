@@ -179,7 +179,7 @@ fun FanCardFlipWidget(
                 enabled = !isExportingPng,
                 modifier = Modifier.weight(1f).height(48.dp).testTag("fan_card_download_png_button"),
             ) {
-                Icon(Icons.Default.Download, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Download, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Download PNG", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -188,7 +188,7 @@ fun FanCardFlipWidget(
                 enabled = !isExportingPng,
                 modifier = Modifier.weight(1f).height(48.dp).testTag("fan_card_share_png_button"),
             ) {
-                Icon(Icons.Default.Share, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Share, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Share Card", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -319,7 +319,7 @@ private fun FanCardFrontFace(
                         Icon(
                             imageVector = Icons.Default.Flip,
                             contentDescription = null,
-                            tint = palette.goldStar.copy(alpha = 0.85f),
+                            tint = palette.accentBright.copy(alpha = 0.85f),
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
@@ -617,7 +617,7 @@ fun FanCardColorPickerRow(
                             .background(theme.swatchColor)
                             .border(
                                 width = if (selected) 2.5.dp else 1.dp,
-                                color = if (selected) palette.goldStar else palette.glassBorder,
+                                color = if (selected) palette.accentBright else palette.glassBorder,
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,

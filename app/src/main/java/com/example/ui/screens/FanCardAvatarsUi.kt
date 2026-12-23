@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.example.profile.AvatarCategory
 import com.example.profile.AvatarEmblemKind
@@ -94,14 +95,14 @@ fun FanAvatarBadge(
         localPhotoPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
     }
     val builtIn = remember(avatarId) { FanCardAvatarCatalog.findById(avatarId) }
-    val borderColor = if (accentBorder) palette.goldStar else palette.glassBorder
+    val borderColor = if (accentBorder) palette.accentBright else palette.glassBorder
 
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
             .border(1.5.dp, borderColor, CircleShape)
-            .background(builtIn?.backgroundColor ?: Color(0xFF1F160A)),
+            .background(builtIn?.backgroundColor ?: Color(0xFF18181D)),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -125,7 +126,7 @@ fun FanAvatarBadge(
                     text = letter,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = palette.goldStar,
+                    color = palette.accentBright,
                 )
             }
         }
@@ -394,7 +395,7 @@ fun AvatarPickerStrip(
                         .clip(CircleShape)
                         .border(
                             width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) palette.goldStar else palette.glassBorder,
+                            color = if (isSelected) palette.accentBright else palette.glassBorder,
                             shape = CircleShape,
                         )
                         .clickable(
@@ -417,10 +418,15 @@ fun AvatarPickerStrip(
                                 .align(Alignment.BottomEnd)
                                 .size(18.dp)
                                 .clip(CircleShape)
-                                .background(palette.goldStar),
+                                .background(CinetraColorMath.solidAccentContainer(palette)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(12.dp))
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = CinetraColorMath.solidAccentContent(palette),
+                                modifier = Modifier.size(12.dp),
+                            )
                         }
                     }
                 }
@@ -439,7 +445,7 @@ fun AvatarPickerStrip(
                 },
                 modifier = Modifier.weight(1f).height(48.dp).testTag("avatar_use_photo_button"),
             ) {
-                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.goldStar)
+                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentBright)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Use My Photo", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -447,7 +453,7 @@ fun AvatarPickerStrip(
                 onClick = { showAllSheet = true },
                 modifier = Modifier.weight(1f).height(48.dp).testTag("avatar_all_button"),
             ) {
-                Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.goldStar)
+                Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentBright)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("All Avatars", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -501,7 +507,7 @@ private fun AllAvatarsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xFF141114) else Color.White,
+        containerColor = if (palette.isDark) Color(0xFF141418) else Color.White,
         dragHandle = null,
     ) {
         Column(
@@ -549,8 +555,8 @@ private fun AllAvatarsBottomSheet(
                         onClick = { selectedCategory = null },
                         label = { Text("All") },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = palette.accent,
-                            selectedLabelColor = palette.onAccent,
+                            selectedContainerColor = CinetraColorMath.solidAccentContainer(palette),
+                            selectedLabelColor = CinetraColorMath.solidAccentContent(palette),
                         ),
                     )
                 }
@@ -560,8 +566,8 @@ private fun AllAvatarsBottomSheet(
                         onClick = { selectedCategory = category },
                         label = { Text(category.label) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = palette.accent,
-                            selectedLabelColor = palette.onAccent,
+                            selectedContainerColor = CinetraColorMath.solidAccentContainer(palette),
+                            selectedLabelColor = CinetraColorMath.solidAccentContent(palette),
                         ),
                     )
                 }
@@ -588,7 +594,7 @@ private fun AllAvatarsBottomSheet(
                                 .clip(CircleShape)
                                 .border(
                                     width = if (active) 2.5.dp else 1.dp,
-                                    color = if (active) palette.goldStar else palette.glassBorder,
+                                    color = if (active) palette.accentBright else palette.glassBorder,
                                     shape = CircleShape,
                                 ),
                         ) {
@@ -598,7 +604,7 @@ private fun AllAvatarsBottomSheet(
                         Text(
                             text = avatar.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (active) palette.goldStar else palette.textSecondary,
+                            color = if (active) palette.accentBright else palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -614,7 +620,7 @@ private fun AllAvatarsBottomSheet(
                     onClick = onPickPhotoClick,
                     modifier = Modifier.weight(1f).height(48.dp),
                 ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Pick Custom Photo", color = palette.textPrimary)
                 }

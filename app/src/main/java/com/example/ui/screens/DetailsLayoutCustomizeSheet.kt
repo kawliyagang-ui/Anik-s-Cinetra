@@ -59,7 +59,7 @@ fun DetailsLayoutCustomizeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xFF141114) else Color.White,
+        containerColor = if (palette.isDark) Color(0xFF141418) else Color.White,
         dragHandle = null,
     ) {
         Column(

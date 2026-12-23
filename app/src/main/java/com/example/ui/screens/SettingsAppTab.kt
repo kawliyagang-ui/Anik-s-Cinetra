@@ -585,7 +585,7 @@ fun SettingsAppTabContent(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Bookmark, contentDescription = null, tint = palette.goldStar)
+                    Icon(Icons.Default.Bookmark, contentDescription = null, tint = palette.accentBright)
                     Text("Watchlist (${safeWatchlist.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                 }
                 if (safeWatchlist.isEmpty()) {
@@ -865,7 +865,7 @@ fun SettingsAppTabContent(
     if (showClearWatchConfirm) {
         AlertDialog(
             onDismissRequest = { showClearWatchConfirm = false },
-            containerColor = if (palette.isDark) Color(0xFF1A0D12) else palette.surface,
+            containerColor = if (palette.isDark) Color(0xFF17171B) else palette.surface,
             title = { Text("Clear watch history?", color = palette.textPrimary) },
             text = {
                 Text(
@@ -895,7 +895,7 @@ fun SettingsAppTabContent(
     if (showClearSearchConfirm) {
         AlertDialog(
             onDismissRequest = { showClearSearchConfirm = false },
-            containerColor = if (palette.isDark) Color(0xFF1A0D12) else palette.surface,
+            containerColor = if (palette.isDark) Color(0xFF17171B) else palette.surface,
             title = { Text("Clear search history?", color = palette.textPrimary) },
             text = {
                 Text(

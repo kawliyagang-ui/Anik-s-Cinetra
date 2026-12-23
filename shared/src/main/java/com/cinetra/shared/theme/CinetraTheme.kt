@@ -76,11 +76,12 @@ data class CinetraAccentPreset(
 
 object CinetraThemeDefaults {
     val DefaultMode = CinetraThemeMode.DARK
-    val DefaultAccentColor = Color(0xFFE50914)
-    const val DefaultAccentHex = "#E50914"
-    val DefaultAccentArgb: Long = 0xFFE50914L
+    val DefaultAccentColor = Color(0xFFFFFFFF)
+    const val DefaultAccentHex = "#FFFFFF"
+    val DefaultAccentArgb: Long = 0xFFFFFFFFL
 
     val Presets: List<CinetraAccentPreset> = listOf(
+        CinetraAccentPreset("monochrome", "Monochrome", Color(0xFFFFFFFF), "#FFFFFF"),
         CinetraAccentPreset("cinetra_red", "Cinetra Red", Color(0xFFE50914), "#E50914"),
         CinetraAccentPreset("ocean_blue", "Ocean Blue", Color(0xFF2196F3), "#2196F3"),
         CinetraAccentPreset("purple", "Purple", Color(0xFF9C27B0), "#9C27B0"),
@@ -141,19 +142,33 @@ object CinetraColorMath {
         return if (whiteContrast >= darkContrast) lightInk else darkInk
     }
 
+    /**
+     * Resolves container color for solid primary CTAs & badges so a high-luminance white accent
+     * switches to deep ink (#1F1F1F) in Light Mode rather than blending into white surfaces.
+     */
+    fun solidAccentContainer(palette: CinetraPalette): Color =
+        if (!palette.isDark && palette.accent.luminance() > 0.85f) palette.accentBright else palette.accent
+
+    fun solidAccentContent(palette: CinetraPalette): Color =
+        contrastingForeground(solidAccentContainer(palette))
+
     fun deriveBrightAccent(accent: Color, isDark: Boolean): Color {
         val hsv = colorToHsv(accent)
         return if (isDark) {
-            // Ensure dark-surface accent labels/icons are vibrant and clearly readable
+            // Ensure dark-surface accent labels/icons are crisp and clearly readable
             val s = (hsv[1] * 0.92f).coerceIn(0f, 1f)
             val v = max(hsv[2], 0.92f).coerceIn(0f, 1f)
             hsvToColor(hsv[0], s, v)
         } else {
-            // In light mode, darken overly bright/neon accents (like Cyan/Gold/Yellow) so text stays legible on white
+            // In light mode, darken bright/light accents (including Monochrome White) so text/icons stay crisp
             val lum = accent.luminance()
-            val v = if (lum > 0.35f) (hsv[2] * 0.68f).coerceIn(0.32f, 0.78f) else min(hsv[2], 0.85f)
-            val s = min(1f, hsv[1] * 1.05f)
-            hsvToColor(hsv[0], s, v)
+            if (hsv[1] < 0.15f && lum > 0.70f) {
+                hsvToColor(hsv[0], hsv[1], 0.12f)
+            } else {
+                val v = if (lum > 0.35f) (hsv[2] * 0.68f).coerceIn(0.32f, 0.78f) else min(hsv[2], 0.85f)
+                val s = min(1f, hsv[1] * 1.05f)
+                hsvToColor(hsv[0], s, v)
+            }
         }
     }
 
@@ -232,32 +247,33 @@ fun buildCinetraPalette(isDark: Boolean, accent: Color): CinetraPalette {
     val accentBright = CinetraColorMath.deriveBrightAccent(opaqueAccent, isDark)
     val accentDeep = CinetraColorMath.deriveDeepAccent(opaqueAccent)
     val onAccent = CinetraColorMath.contrastingForeground(opaqueAccent)
+    val isHighLumAccent = opaqueAccent.luminance() > 0.85f
 
     return if (isDark) {
         CinetraPalette(
             isDark = true,
             background = Color(0xFF08080A),
-            surface = Color(0xF2120C14),
-            surfaceVariant = Color(0x38180E16),
-            glassSurface = Color(0x33140C12),
-            glassElevated = Color(0x541C0E16),
+            surface = Color(0xF2121215),
+            surfaceVariant = Color(0xE61B1B20),
+            glassSurface = Color(0x5218181D),
+            glassElevated = Color(0x70222228),
             glassBorder = Color(0x33FFFFFF),
             accent = opaqueAccent,
             accentBright = accentBright,
             accentDeep = accentDeep,
             onAccent = onAccent,
             textPrimary = Color(0xFFF7F7FA),
-            textSecondary = Color(0xFFA5A5B2),
-            textMuted = Color(0xFF6E6E7C),
-            navBarContainer = Color(0x6B12080E),
-            navIndicator = opaqueAccent.copy(alpha = 0.35f),
-            glassGlow = opaqueAccent.copy(alpha = 0.28f),
-            glassBorderAccent = opaqueAccent.copy(alpha = 0.50f),
+            textSecondary = Color(0xFFB0B0BA),
+            textMuted = Color(0xFF787884),
+            navBarContainer = Color(0xEB101014),
+            navIndicator = if (isHighLumAccent) Color(0x26FFFFFF) else opaqueAccent.copy(alpha = 0.35f),
+            glassGlow = opaqueAccent.copy(alpha = if (isHighLumAccent) 0.16f else 0.28f),
+            glassBorderAccent = opaqueAccent.copy(alpha = if (isHighLumAccent) 0.45f else 0.50f),
             goldStar = Color(0xFFF5C518),
             emerald = Color(0xFF22C55E),
             amber = Color(0xFFF59E0B),
             roseError = Color(0xFFEF4444),
-            trackBackground = Color(0xFF07070A),
+            trackBackground = Color(0xFF101014),
         )
     } else {
         CinetraPalette(
@@ -276,9 +292,9 @@ fun buildCinetraPalette(isDark: Boolean, accent: Color): CinetraPalette {
             textSecondary = Color(0xFF525260),
             textMuted = Color(0xFF7B7B8A),
             navBarContainer = Color(0xF0FFFFFF),
-            navIndicator = opaqueAccent.copy(alpha = 0.18f),
-            glassGlow = opaqueAccent.copy(alpha = 0.12f),
-            glassBorderAccent = opaqueAccent.copy(alpha = 0.35f),
+            navIndicator = if (isHighLumAccent) Color(0x1E18181B) else opaqueAccent.copy(alpha = 0.18f),
+            glassGlow = if (isHighLumAccent) Color(0x1418181B) else opaqueAccent.copy(alpha = 0.12f),
+            glassBorderAccent = if (isHighLumAccent) Color(0x5518181B) else opaqueAccent.copy(alpha = 0.35f),
             goldStar = Color(0xFFD99A00),
             emerald = Color(0xFF159947),
             amber = Color(0xFFD97706),
@@ -339,7 +355,7 @@ fun buildCinetraColorScheme(palette: CinetraPalette): ColorScheme {
 }
 
 val LocalCinetraPalette = staticCompositionLocalOf {
-    buildCinetraPalette(isDark = true, accent = CinetraColors.Crimson)
+    buildCinetraPalette(isDark = true, accent = CinetraThemeDefaults.DefaultAccentColor)
 }
 
 object CinetraTheme {
@@ -433,7 +449,7 @@ val CinetraShapes = Shapes(
 @Composable
 fun CinetraTheme(
     themeMode: CinetraThemeMode = CinetraThemeMode.DARK,
-    accentColor: Color = CinetraColors.Crimson,
+    accentColor: Color = CinetraThemeDefaults.DefaultAccentColor,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()

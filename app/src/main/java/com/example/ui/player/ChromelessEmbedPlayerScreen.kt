@@ -491,7 +491,7 @@ fun ChromelessEmbedPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xD9140A10))
+                        .background(Color(0xD9121216))
                         .border(1.dp, hudAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                         .padding(horizontal = 24.dp, vertical = 18.dp),
                 ) {

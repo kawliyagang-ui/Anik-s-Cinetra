@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +27,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,10 +52,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,6 +113,165 @@ private class InlineEmbedFrameBridge(
     }
 }
 
+internal fun shouldPauseInlinePreview(
+    isLifecyclePaused: Boolean,
+    pauseForScroll: Boolean,
+    isFullscreenActive: Boolean,
+    isFallback: Boolean,
+): Boolean = isLifecyclePaused || (pauseForScroll && !isFullscreenActive) || isFallback
+
+@Stable
+class InlineFullscreenController internal constructor(
+    internal val activity: Activity?,
+    internal val initialOrientation: Int,
+) {
+    var customView by mutableStateOf<View?>(null)
+        private set
+
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    val isFullscreen: Boolean
+        get() = customView != null
+
+    fun showCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+        if (view == null) {
+            runCatching { callback?.onCustomViewHidden() }
+            return
+        }
+        val previousView = customView
+        val previousCallback = customViewCallback
+        if (previousView === view) {
+            customViewCallback = callback
+            return
+        }
+        if (previousView != null) {
+            customView = null
+            customViewCallback = null
+            runCatching { (previousView.parent as? ViewGroup)?.removeView(previousView) }
+            runCatching { previousCallback?.onCustomViewHidden() }
+        }
+        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+        customView = view
+        customViewCallback = callback
+    }
+
+    fun hideCustomView(notifyWebKit: Boolean = true) {
+        val existing = customView
+        val cb = customViewCallback
+        if (existing == null && cb == null) return
+        customView = null
+        customViewCallback = null
+        if (existing != null) {
+            runCatching { (existing.parent as? ViewGroup)?.removeView(existing) }
+        }
+        if (notifyWebKit) {
+            runCatching { cb?.onCustomViewHidden() }
+        }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+@Composable
+fun rememberInlineFullscreenController(): InlineFullscreenController {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findHostActivity() }
+    val initialOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    return remember(activity) {
+        InlineFullscreenController(
+            activity = activity,
+            initialOrientation = initialOrientation,
+        )
+    }
+}
+
+@Composable
+fun InlineFullscreenOverlay(
+    controller: InlineFullscreenController,
+    modifier: Modifier = Modifier,
+) {
+    val hostView = LocalView.current
+    val activity = controller.activity
+    val activeCustomView = controller.customView
+
+    DisposableEffect(activity, hostView, activeCustomView) {
+        val window = activity?.window
+        if (window != null) {
+            val insetsController = WindowCompat.getInsetsController(window, hostView)
+            if (activeCustomView != null) {
+                insetsController.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = controller.initialOrientation
+            }
+        }
+        onDispose { }
+    }
+
+    DisposableEffect(controller) {
+        onDispose {
+            controller.hideCustomView(notifyWebKit = true)
+            val window = activity?.window
+            if (window != null) {
+                val insetsController = WindowCompat.getInsetsController(window, hostView)
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = controller.initialOrientation
+            }
+        }
+    }
+
+    if (activeCustomView != null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("inline_fullscreen_overlay"),
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        keepScreenOn = true
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { container ->
+                    val current = controller.customView
+                    if (current != null && current.parent !== container) {
+                        container.removeAllViews()
+                        runCatching { (current.parent as? ViewGroup)?.removeView(current) }
+                        container.addView(
+                            current,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                    } else if (current == null && container.childCount > 0) {
+                        container.removeAllViews()
+                    }
+                },
+                onRelease = { container ->
+                    container.removeAllViews()
+                },
+            )
+        }
+    }
+}
+
 /**
  * Simple, fail-open inline top player shared by MovieDetailScreen and TvSeriesDetailScreen.
  *
@@ -123,9 +292,14 @@ fun InlineTopPlayerArea(
     posterUrl: String,
     activeSource: PlaybackServerOption?,
     pauseForScroll: Boolean = false,
+    isFullscreenActive: Boolean = false,
     initialPositionMs: Long = 0L,
     onDirectProgressSave: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onEmbedAutoplayStarted: (PlaybackServerOption) -> Unit = {},
+    onShowCustomView: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { view, callback ->
+        if (view != null) runCatching { callback?.onCustomViewHidden() }
+    },
+    onHideCustomView: () -> Unit = {},
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -147,7 +321,12 @@ fun InlineTopPlayerArea(
     }
 
     val isCurrentlyFallback = previewState is InlinePreviewState.Fallback
-    val effectivePaused = isLifecyclePaused || pauseForScroll || isCurrentlyFallback
+    val effectivePaused = shouldPauseInlinePreview(
+        isLifecyclePaused = isLifecyclePaused,
+        pauseForScroll = pauseForScroll,
+        isFullscreenActive = isFullscreenActive,
+        isFallback = isCurrentlyFallback,
+    )
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -254,6 +433,8 @@ fun InlineTopPlayerArea(
                         onError = { reason, detail ->
                             triggerFallback(reason, detail)
                         },
+                        onShowCustomView = onShowCustomView,
+                        onHideCustomView = onHideCustomView,
                     )
                 }
             }
@@ -495,9 +676,13 @@ private fun InlineEmbedWebViewPlayer(
     paused: Boolean,
     onReady: () -> Unit,
     onError: (InlinePreviewFailureReason, String?) -> Unit,
+    onShowCustomView: (View?, WebChromeClient.CustomViewCallback?) -> Unit,
+    onHideCustomView: () -> Unit,
 ) {
     val latestOnReady by rememberUpdatedState(onReady)
     val latestOnError by rememberUpdatedState(onError)
+    val latestOnShowCustomView by rememberUpdatedState(onShowCustomView)
+    val latestOnHideCustomView by rememberUpdatedState(onHideCustomView)
 
     val securityManager = remember(embedUrl) {
         SmartWebViewSecurityManager(
@@ -521,6 +706,7 @@ private fun InlineEmbedWebViewPlayer(
 
     fun safeDisposeWebView(target: WebView?, skipClearHistory: Boolean = false) {
         if (disposed.compareAndSet(false, true)) {
+            runCatching { latestOnHideCustomView() }
             bridge.release()
             webViewRef = null
             SmartWebViewSecurityManager.disposeWebViewSafely(
@@ -619,7 +805,15 @@ private fun InlineEmbedWebViewPlayer(
                         }
 
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                            runCatching { callback?.onCustomViewHidden() }
+                            if (disposed.get()) {
+                                runCatching { callback?.onCustomViewHidden() }
+                                return
+                            }
+                            latestOnShowCustomView(view, callback)
+                        }
+
+                        override fun onHideCustomView() {
+                            latestOnHideCustomView()
                         }
                     }
                     webViewClient = object : WebViewClient() {

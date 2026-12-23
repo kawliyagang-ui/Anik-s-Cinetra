@@ -1672,7 +1672,7 @@ private fun TopSearchResultCard(
                     .width(92.dp)
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0E080B))
+                    .background(Color(0xFF0E0E12))
                     .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {

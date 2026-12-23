@@ -33,6 +33,7 @@ class ThemePreferencesAndContrastTest {
     @Test
     fun presetColors_matchExactSpecification() {
         val expectedHexes = listOf(
+            "#FFFFFF",
             "#E50914",
             "#2196F3",
             "#9C27B0",
@@ -42,8 +43,10 @@ class ThemePreferencesAndContrastTest {
             "#00BCD4",
             "#D4AF37",
         )
-        assertEquals(8, CinetraThemeDefaults.Presets.size)
+        assertEquals(9, CinetraThemeDefaults.Presets.size)
         assertEquals(expectedHexes, CinetraThemeDefaults.Presets.map { it.hex })
+        assertEquals(Color(0xFFFFFFFF), CinetraThemeDefaults.DefaultAccentColor)
+        assertEquals("#FFFFFF", CinetraThemeDefaults.DefaultAccentHex)
         CinetraThemeDefaults.Presets.forEach { preset ->
             assertEquals(preset.hex, CinetraColorMath.formatColorHex(preset.color))
         }
@@ -159,13 +162,42 @@ class ThemePreferencesAndContrastTest {
 
         val reset = store2.resetToDefault()
         assertEquals(CinetraThemeMode.DARK, reset.themeMode)
-        assertEquals(CinetraColors.Crimson, reset.accentColor)
+        assertEquals(CinetraThemeDefaults.DefaultAccentColor, reset.accentColor)
 
         val afterReset = store2.themeState.first()
         assertEquals(CinetraThemeMode.DARK, afterReset.themeMode)
-        assertEquals("#E50914", afterReset.accentHex)
+        assertEquals("#FFFFFF", afterReset.accentHex)
+        assertEquals("Monochrome", afterReset.activePresetName)
         assertFalse(afterReset.isCustomAccent)
 
         scope2.coroutineContext[Job]?.cancelAndJoin()
+    }
+
+    @Test
+    fun monochromeDefault_providesReadableContrastInDarkAndLightModes() {
+        val darkMonochrome = buildCinetraPalette(isDark = true, accent = CinetraThemeDefaults.DefaultAccentColor)
+        val lightMonochrome = buildCinetraPalette(isDark = false, accent = CinetraThemeDefaults.DefaultAccentColor)
+
+        // Black ink on white button must pass WCAG AA strongly
+        val buttonContrast = CinetraColorMath.contrastRatio(darkMonochrome.onAccent, darkMonochrome.accent)
+        assertTrue("Expected >= 4.5 contrast for white button ink, got $buttonContrast", buttonContrast >= 4.5f)
+        assertEquals(Color(0xFF0A0A0E), darkMonochrome.onAccent)
+
+        // Light mode derived bright accent (for selected icons/text on white surfaces) must also be legible
+        val lightAccentContrast = CinetraColorMath.contrastRatio(lightMonochrome.accentBright, lightMonochrome.surface)
+        assertTrue("Expected >= 4.5 contrast for light monochrome accentBright, got $lightAccentContrast", lightAccentContrast >= 4.5f)
+
+        // Solid primary CTA helper: white + black in dark mode, dark ink + white on light surfaces
+        val darkSolidBg = CinetraColorMath.solidAccentContainer(darkMonochrome)
+        val darkSolidFg = CinetraColorMath.solidAccentContent(darkMonochrome)
+        assertEquals(Color(0xFFFFFFFF), darkSolidBg)
+        assertEquals(Color(0xFF0A0A0E), darkSolidFg)
+        assertTrue(CinetraColorMath.contrastRatio(darkSolidFg, darkSolidBg) >= 4.5f)
+
+        val lightSolidBg = CinetraColorMath.solidAccentContainer(lightMonochrome)
+        val lightSolidFg = CinetraColorMath.solidAccentContent(lightMonochrome)
+        assertEquals(Color.White, lightSolidFg)
+        assertTrue(CinetraColorMath.contrastRatio(lightSolidBg, lightMonochrome.surface) >= 4.5f)
+        assertTrue(CinetraColorMath.contrastRatio(lightSolidFg, lightSolidBg) >= 4.5f)
     }
 }

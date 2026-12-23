@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassCard
 import com.cinetra.shared.ui.StatusPill
@@ -212,8 +213,8 @@ fun MediaReviewsSection(
                     },
                     enabled = !isSubmitting,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("review_submit_button"),

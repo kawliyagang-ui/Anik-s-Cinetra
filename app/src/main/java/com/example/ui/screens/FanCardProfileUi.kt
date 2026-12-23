@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
@@ -155,7 +156,10 @@ fun FirstOpenFanCardDialog(
 
                 Button(
                     onClick = onDismissSaved,
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
+                    ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("fan_card_saved_confirm_button"),
                 ) {
@@ -329,7 +333,11 @@ fun SettingsFanAndSyncSection(
                         accentGlow = true,
                         modifier = Modifier.weight(1f).height(48.dp).testTag("sync_now_button"),
                     ) {
-                        Text("Sync Now", color = palette.onAccent, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Sync Now",
+                            color = if (palette.isDark) Color.White else palette.onAccent,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     OutlinedButton(
                         onClick = { viewModel.signOutGoogle(context) },
@@ -344,7 +352,10 @@ fun SettingsFanAndSyncSection(
                 Button(
                     onClick = { viewModel.signInWithGoogle(context, webClientId) },
                     enabled = webClientId.isNotBlank() && !isSyncing,
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("google_sign_in_button"),
                 ) {
@@ -366,7 +377,7 @@ fun SettingsFanAndSyncSection(
         var renameErr by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("Update Fan Card Name", color = palette.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -406,7 +417,7 @@ fun SettingsFanAndSyncSection(
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showChangePinDialog = false },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("Fan Card 6-Digit PIN", color = palette.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -463,7 +474,7 @@ fun SettingsFanAndSyncSection(
     regeneratedPinReveal?.let { newOneTime ->
         AlertDialog(
             onDismissRequest = { regeneratedPinReveal = null },
-            containerColor = Color(0xFF171216),
+            containerColor = Color(0xFF17171B),
             title = { Text("New Fan Card PIN", color = palette.textPrimary) },
             text = {
                 Text(
@@ -503,7 +514,7 @@ fun RestoreFanProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171216),
+        containerColor = Color(0xFF17171B),
         title = { Text("Restore Fan Card Profile", color = palette.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -563,7 +574,7 @@ fun FanDevicesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (palette.isDark) Color(0xFF141114) else Color.White,
+        containerColor = if (palette.isDark) Color(0xFF141418) else Color.White,
         dragHandle = null,
     ) {
         Column(

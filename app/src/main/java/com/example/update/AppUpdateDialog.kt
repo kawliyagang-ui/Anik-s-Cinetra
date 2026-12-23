@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import java.util.Locale
 
@@ -84,7 +85,7 @@ fun AppUpdateDialog(
                 .background(
                     Brush.verticalGradient(
                         colors = if (palette.isDark) {
-                            listOf(Color(0xF51D1018), Color(0xF80F090E))
+                            listOf(Color(0xF516161B), Color(0xF80D0D10))
                         } else {
                             listOf(Color.White.copy(alpha = 0.97f), Color.White.copy(alpha = 0.92f))
                         }
@@ -157,8 +158,8 @@ fun AppUpdateDialog(
                         Button(
                             onClick = onStartDownload,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
+                                containerColor = CinetraColorMath.solidAccentContainer(palette),
+                                contentColor = CinetraColorMath.solidAccentContent(palette),
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -286,8 +287,8 @@ fun AppUpdateDialog(
                         Button(
                             onClick = onInstallReadyApk,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
+                                containerColor = CinetraColorMath.solidAccentContainer(palette),
+                                contentColor = CinetraColorMath.solidAccentContent(palette),
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -320,8 +321,8 @@ fun AppUpdateDialog(
                         Button(
                             onClick = onStartDownload,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
+                                containerColor = CinetraColorMath.solidAccentContainer(palette),
+                                contentColor = CinetraColorMath.solidAccentContent(palette),
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -369,7 +370,7 @@ fun AppUpdateCheckErrorDialog(
                 .background(
                     Brush.verticalGradient(
                         colors = if (palette.isDark) {
-                            listOf(Color(0xF51D1018), Color(0xF80F090E))
+                            listOf(Color(0xF516161B), Color(0xF80D0D10))
                         } else {
                             listOf(Color.White.copy(alpha = 0.97f), Color.White.copy(alpha = 0.92f))
                         }
@@ -419,8 +420,8 @@ fun AppUpdateCheckErrorDialog(
                 Button(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier

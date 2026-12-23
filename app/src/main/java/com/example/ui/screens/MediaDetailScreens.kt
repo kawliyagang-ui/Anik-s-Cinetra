@@ -87,6 +87,7 @@ import com.cinetra.shared.model.PlaybackServerOption
 import com.cinetra.shared.model.PosterSizePreference
 import com.cinetra.shared.model.TvSeries
 import com.cinetra.shared.model.WatchLink
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.tmdb.TmdbImageUrl
 import com.cinetra.shared.tmdb.TmdbSeasonDetailDto
@@ -187,10 +188,18 @@ fun MovieDetailScreen(
     onOpenUniversalPlayer: (UniversalPlaybackItem) -> Unit = {},
     onOpenMovie: (Movie) -> Unit = {},
 ) {
-    BackHandler(onBack = onBack)
+    val fullscreenController = rememberInlineFullscreenController()
+    BackHandler {
+        if (fullscreenController.isFullscreen) {
+            fullscreenController.hideCustomView(notifyWebKit = true)
+        } else {
+            onBack()
+        }
+    }
     val context = LocalContext.current
     val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
+    val accentContainer = CinetraColorMath.solidAccentContainer(palette)
+    val accentContent = CinetraColorMath.solidAccentContent(palette)
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
@@ -363,56 +372,60 @@ fun MovieDetailScreen(
         runCatching { context.startActivity(Intent.createChooser(intent, "Share ${enrichedMovie.title}")) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Transparent)
-            .navigationBarsPadding(),
-    ) {
-        // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
-        InlineTopPlayerArea(
-            playbackKey = "movie_${enrichedMovie.id}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
-            title = enrichedMovie.title,
-            backdropUrl = enrichedMovie.backdropUrl,
-            posterUrl = enrichedMovie.posterUrl,
-            activeSource = activeTopSource,
-            pauseForScroll = pauseMoviePreviewForScroll,
-            initialPositionMs = localDownload?.lastPositionMs ?: 0L,
-            onDirectProgressSave = { posMs, durMs ->
-                activeTopSource?.let { src ->
-                    val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
-                    viewModel.saveUniversalPlaybackPosition(
-                        playbackItem = UniversalPlaybackItem(
-                            playbackId = "stream_movie_${enrichedMovie.id}",
-                            uri = parsedUri,
-                            title = enrichedMovie.title,
-                            subtitle = src.label,
-                            posterUrl = enrichedMovie.posterUrl,
-                            isLocalOffline = false,
-                            mediaType = "movie",
-                            contentId = enrichedMovie.id,
-                        ),
-                        positionMs = posMs,
-                        durationMs = durMs,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .navigationBarsPadding(),
+        ) {
+            // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
+            InlineTopPlayerArea(
+                playbackKey = "movie_${enrichedMovie.id}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
+                title = enrichedMovie.title,
+                backdropUrl = enrichedMovie.backdropUrl,
+                posterUrl = enrichedMovie.posterUrl,
+                activeSource = activeTopSource,
+                pauseForScroll = pauseMoviePreviewForScroll && !fullscreenController.isFullscreen,
+                isFullscreenActive = fullscreenController.isFullscreen,
+                initialPositionMs = localDownload?.lastPositionMs ?: 0L,
+                onDirectProgressSave = { posMs, durMs ->
+                    activeTopSource?.let { src ->
+                        val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
+                        viewModel.saveUniversalPlaybackPosition(
+                            playbackItem = UniversalPlaybackItem(
+                                playbackId = "stream_movie_${enrichedMovie.id}",
+                                uri = parsedUri,
+                                title = enrichedMovie.title,
+                                subtitle = src.label,
+                                posterUrl = enrichedMovie.posterUrl,
+                                isLocalOffline = false,
+                                mediaType = "movie",
+                                contentId = enrichedMovie.id,
+                            ),
+                            positionMs = posMs,
+                            durationMs = durMs,
+                        )
+                    }
+                },
+                onEmbedAutoplayStarted = { src ->
+                    viewModel.recordEmbedWatch(
+                        mediaType = "movie",
+                        contentId = enrichedMovie.id,
+                        seriesId = null,
+                        tmdbId = effectiveTmdbId,
+                        anilistId = effectiveAnilistId,
+                        title = enrichedMovie.title,
+                        subtitle = src.label,
+                        posterUrl = enrichedMovie.posterUrl,
+                        seasonNumber = null,
+                        episodeNumber = null,
+                        embedUrl = src.url,
                     )
-                }
-            },
-            onEmbedAutoplayStarted = { src ->
-                viewModel.recordEmbedWatch(
-                    mediaType = "movie",
-                    contentId = enrichedMovie.id,
-                    seriesId = null,
-                    tmdbId = effectiveTmdbId,
-                    anilistId = effectiveAnilistId,
-                    title = enrichedMovie.title,
-                    subtitle = src.label,
-                    posterUrl = enrichedMovie.posterUrl,
-                    seasonNumber = null,
-                    episodeNumber = null,
-                    embedUrl = src.url,
-                )
-            },
-        )
+                },
+                onShowCustomView = fullscreenController::showCustomView,
+                onHideCustomView = { fullscreenController.hideCustomView(notifyWebKit = false) },
+            )
 
         // External Server Selector row (outside/below player — default Server 1 embed, Admin links if present)
         Row(
@@ -519,8 +532,8 @@ fun MovieDetailScreen(
                         },
                         enabled = canWatchNow,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = goldAccent,
-                            contentColor = Color(0xFF0A0A0E),
+                            containerColor = accentContainer,
+                            contentColor = accentContent,
                             disabledContainerColor = palette.surfaceVariant,
                             disabledContentColor = palette.textMuted,
                         ),
@@ -606,7 +619,7 @@ fun MovieDetailScreen(
                             Icon(
                                 imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                 contentDescription = if (isFav) "Remove favorite" else "Add favorite",
-                                tint = if (isFav) goldAccent else palette.textPrimary,
+                                tint = if (isFav) palette.accentBright else palette.textPrimary,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -683,6 +696,8 @@ fun MovieDetailScreen(
                 }
             }
         }
+        }
+        InlineFullscreenOverlay(controller = fullscreenController)
     }
 
     if (showCustomWatchSheet) {
@@ -764,10 +779,18 @@ fun TvSeriesDetailScreen(
     onOpenUniversalPlayer: (UniversalPlaybackItem) -> Unit = {},
     onOpenTv: (TvSeries) -> Unit = {},
 ) {
-    BackHandler(onBack = onBack)
+    val fullscreenController = rememberInlineFullscreenController()
+    BackHandler {
+        if (fullscreenController.isFullscreen) {
+            fullscreenController.hideCustomView(notifyWebKit = true)
+        } else {
+            onBack()
+        }
+    }
     val context = LocalContext.current
     val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
+    val accentContainer = CinetraColorMath.solidAccentContainer(palette)
+    val accentContent = CinetraColorMath.solidAccentContent(palette)
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
@@ -1000,61 +1023,65 @@ fun TvSeriesDetailScreen(
         runCatching { context.startActivity(Intent.createChooser(intent, "Share $displayTitle")) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Transparent)
-            .navigationBarsPadding(),
-    ) {
-        // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
-        InlineTopPlayerArea(
-            playbackKey = "tv_${series.id}_${activeEpisode?.id ?: "none"}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
-            title = displayTitle,
-            backdropUrl = activeEpisode?.thumbnailUrl?.ifBlank { displayBackdropUrl } ?: displayBackdropUrl,
-            posterUrl = displayPosterUrl,
-            activeSource = activeTopSource,
-            pauseForScroll = pauseTvPreviewForScroll,
-            onDirectProgressSave = { posMs, durMs ->
-                val ep = activeEpisode ?: return@InlineTopPlayerArea
-                activeTopSource?.let { src ->
-                    val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
-                    viewModel.saveUniversalPlaybackPosition(
-                        playbackItem = UniversalPlaybackItem(
-                            playbackId = "stream_ep_${ep.id}",
-                            uri = parsedUri,
-                            title = ep.title,
-                            subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
-                            posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
-                            isLocalOffline = false,
-                            mediaType = "episode",
-                            contentId = ep.id,
-                            seriesId = series.id,
-                            seriesTitle = series.title,
-                            seasonNumber = ep.seasonNumber,
-                            episodeNumber = ep.episodeNumber,
-                        ),
-                        positionMs = posMs,
-                        durationMs = durMs,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .navigationBarsPadding(),
+        ) {
+            // 1) TALLER EMBED-ONLY TOP PLAYER (no custom overlays inside player)
+            InlineTopPlayerArea(
+                playbackKey = "tv_${series.id}_${activeEpisode?.id ?: "none"}_${activeTopSource?.id ?: "none"}_${activeTopSource?.url?.hashCode() ?: 0}",
+                title = displayTitle,
+                backdropUrl = activeEpisode?.thumbnailUrl?.ifBlank { displayBackdropUrl } ?: displayBackdropUrl,
+                posterUrl = displayPosterUrl,
+                activeSource = activeTopSource,
+                pauseForScroll = pauseTvPreviewForScroll && !fullscreenController.isFullscreen,
+                isFullscreenActive = fullscreenController.isFullscreen,
+                onDirectProgressSave = { posMs, durMs ->
+                    val ep = activeEpisode ?: return@InlineTopPlayerArea
+                    activeTopSource?.let { src ->
+                        val parsedUri = runCatching { Uri.parse(src.url) }.getOrNull() ?: return@let
+                        viewModel.saveUniversalPlaybackPosition(
+                            playbackItem = UniversalPlaybackItem(
+                                playbackId = "stream_ep_${ep.id}",
+                                uri = parsedUri,
+                                title = ep.title,
+                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
+                                posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
+                                isLocalOffline = false,
+                                mediaType = "episode",
+                                contentId = ep.id,
+                                seriesId = series.id,
+                                seriesTitle = series.title,
+                                seasonNumber = ep.seasonNumber,
+                                episodeNumber = ep.episodeNumber,
+                            ),
+                            positionMs = posMs,
+                            durationMs = durMs,
+                        )
+                    }
+                },
+                onEmbedAutoplayStarted = { src ->
+                    val ep = activeEpisode ?: return@InlineTopPlayerArea
+                    viewModel.recordEmbedWatch(
+                        mediaType = "episode",
+                        contentId = ep.id,
+                        seriesId = series.id,
+                        tmdbId = effectiveTmdbId,
+                        anilistId = activeEpAnilist,
+                        title = series.title,
+                        subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
+                        posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
+                        seasonNumber = ep.seasonNumber,
+                        episodeNumber = ep.episodeNumber,
+                        embedUrl = src.url,
                     )
-                }
-            },
-            onEmbedAutoplayStarted = { src ->
-                val ep = activeEpisode ?: return@InlineTopPlayerArea
-                viewModel.recordEmbedWatch(
-                    mediaType = "episode",
-                    contentId = ep.id,
-                    seriesId = series.id,
-                    tmdbId = effectiveTmdbId,
-                    anilistId = activeEpAnilist,
-                    title = series.title,
-                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}",
-                    posterUrl = displayPosterUrl.ifBlank { ep.thumbnailUrl },
-                    seasonNumber = ep.seasonNumber,
-                    episodeNumber = ep.episodeNumber,
-                    embedUrl = src.url,
-                )
-            },
-        )
+                },
+                onShowCustomView = fullscreenController::showCustomView,
+                onHideCustomView = { fullscreenController.hideCustomView(notifyWebKit = false) },
+            )
 
         // External Server Selector row (outside/below player — default Server 1 embed, Admin links if present)
         Row(
@@ -1139,8 +1166,8 @@ fun TvSeriesDetailScreen(
                         },
                         enabled = canWatchSeries && activeEpisode != null,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = goldAccent,
-                            contentColor = Color(0xFF0A0A0E),
+                            containerColor = accentContainer,
+                            contentColor = accentContent,
                             disabledContainerColor = palette.surfaceVariant,
                             disabledContentColor = palette.textMuted,
                         ),
@@ -1205,11 +1232,16 @@ fun TvSeriesDetailScreen(
                             Icon(
                                 imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                 contentDescription = if (isFav) "Remove favorite" else "Add favorite",
-                                tint = if (isFav) goldAccent else palette.textPrimary,
+                                tint = if (isFav) palette.accentBright else palette.textPrimary,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (isFav) "Favorited" else "Favorite", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        val followContentColor = if (isFollowed) {
+                            if (palette.isDark) Color.White else palette.onAccent
+                        } else {
+                            palette.textPrimary
                         }
                         GlassButton(
                             onClick = {
@@ -1228,13 +1260,13 @@ fun TvSeriesDetailScreen(
                             Icon(
                                 imageVector = if (isFollowed) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
                                 contentDescription = if (isFollowed) "Following series" else "Follow series",
-                                tint = if (isFollowed) Color.White else goldAccent,
+                                tint = if (isFollowed) followContentColor else palette.accentBright,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isFollowed) "Following" else "Follow",
-                                color = if (isFollowed) Color.White else palette.textPrimary,
+                                color = followContentColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1405,12 +1437,12 @@ fun TvSeriesDetailScreen(
                                         text = "Playing",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0A0A0E),
+                                        color = accentContent,
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
                                             .padding(4.dp)
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(goldAccent)
+                                            .background(accentContainer)
                                             .padding(horizontal = 5.dp, vertical = 1.dp),
                                     )
                                 }
@@ -1422,7 +1454,7 @@ fun TvSeriesDetailScreen(
                                         if (ep.runtimeMinutes > 0) append(" • ${ep.runtimeMinutes}m")
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = goldAccent,
+                                    color = palette.accentBright,
                                 )
                                 Text(
                                     text = ep.title.ifBlank { "Episode ${ep.episodeNumber}" },
@@ -1467,8 +1499,8 @@ fun TvSeriesDetailScreen(
                                     Button(
                                         onClick = { openEpisodePlayer(ep) },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = goldAccent,
-                                            contentColor = Color(0xFF0A0A0E),
+                                            containerColor = accentContainer,
+                                            contentColor = accentContent,
                                         ),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
@@ -1540,6 +1572,8 @@ fun TvSeriesDetailScreen(
                 }
             }
         }
+        }
+        InlineFullscreenOverlay(controller = fullscreenController)
     }
 
     watchTargetEpisode?.let { ep ->
@@ -1667,7 +1701,8 @@ private fun DetailsMetadataHeader(
     posterHeightDp: Dp,
 ) {
     val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
+    val accentContainer = CinetraColorMath.solidAccentContainer(palette)
+    val accentContent = CinetraColorMath.solidAccentContent(palette)
     val context = LocalContext.current
 
     Column(
@@ -1686,7 +1721,7 @@ private fun DetailsMetadataHeader(
                     .size(width = posterWidthDp, height = posterHeightDp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(palette.surfaceVariant)
-                    .border(1.dp, goldAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                    .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp)),
             ) {
                 if (posterUrl.isNotBlank()) {
                     val req = remember(posterUrl, context) {
@@ -1731,17 +1766,17 @@ private fun DetailsMetadataHeader(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(goldAccent.copy(alpha = 0.16f))
-                                .border(0.8.dp, goldAccent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                .background(palette.glassSurface)
+                                .border(0.8.dp, palette.glassBorder, RoundedCornerShape(6.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
-                            Icon(Icons.Default.Star, contentDescription = "Rating", tint = goldAccent, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Star, contentDescription = "Rating", tint = palette.goldStar, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = String.format(Locale.US, "%.1f", rating),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = goldAccent,
+                                color = palette.textPrimary,
                             )
                         }
                     }
@@ -1750,10 +1785,10 @@ private fun DetailsMetadataHeader(
                             text = qualityBadge,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0A0A0E),
+                            color = accentContent,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(goldAccent)
+                                .background(accentContainer)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -1783,11 +1818,11 @@ private fun DetailsMetadataHeader(
                                 text = genre,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = goldAccent,
+                                color = palette.textPrimary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(goldAccent.copy(alpha = 0.12f))
-                                    .border(0.8.dp, goldAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.surfaceVariant)
+                                    .border(0.8.dp, palette.glassBorder, RoundedCornerShape(999.dp))
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
@@ -1809,20 +1844,20 @@ private fun DetailsActionButton(
     highlighted: Boolean = false,
 ) {
     val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
+    val accent = palette.accentBright
     val contentColor = when {
         !enabled -> palette.textMuted
-        highlighted -> goldAccent
+        highlighted -> accent
         else -> palette.textPrimary
     }
     Column(
         modifier = modifier
             .height(56.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (highlighted) goldAccent.copy(alpha = 0.14f) else palette.glassSurface)
+            .background(if (highlighted) accent.copy(alpha = 0.14f) else palette.glassSurface)
             .border(
                 width = 0.8.dp,
-                color = if (highlighted) goldAccent.copy(alpha = 0.6f) else palette.glassBorder,
+                color = if (highlighted) accent.copy(alpha = 0.55f) else palette.glassBorder,
                 shape = RoundedCornerShape(12.dp),
             )
             .clickable(enabled = enabled, onClick = onClick)
@@ -1881,7 +1916,7 @@ private fun SynopsisSection(
             ) {
                 Text(
                     text = if (expanded) "Show less" else "Read more",
-                    color = palette.goldStar,
+                    color = palette.accentBright,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -1895,7 +1930,8 @@ private fun MoreLikeThisRow(
     onItemClick: (SimilarTitleItem) -> Unit,
 ) {
     val palette = CinetraTheme.palette
-    val goldAccent = palette.goldStar
+    val accentContainer = CinetraColorMath.solidAccentContainer(palette)
+    val accentContent = CinetraColorMath.solidAccentContent(palette)
     val context = LocalContext.current
 
     Column(
@@ -1977,10 +2013,10 @@ private fun MoreLikeThisRow(
                                         text = q,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0A0A0E),
+                                        color = accentContent,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(goldAccent)
+                                            .background(accentContainer)
                                             .padding(horizontal = 5.dp, vertical = 2.dp),
                                     )
                                 }
@@ -1993,7 +2029,7 @@ private fun MoreLikeThisRow(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(Color.Black.copy(alpha = 0.72f))
-                                            .border(0.6.dp, goldAccent.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(5.dp))
                                             .padding(horizontal = 5.dp, vertical = 2.dp),
                                     )
                                 }
@@ -2011,7 +2047,7 @@ private fun MoreLikeThisRow(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = goldAccent, modifier = Modifier.size(11.dp))
+                                Icon(Icons.Default.Star, contentDescription = null, tint = palette.goldStar, modifier = Modifier.size(11.dp))
                                 Text(
                                     text = String.format(Locale.US, "%.1f", item.rating),
                                     style = MaterialTheme.typography.labelSmall,
@@ -2076,17 +2112,19 @@ private fun InlineDownloadProgressCard(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
+        val accentContainer = CinetraColorMath.solidAccentContainer(palette)
+        val accentContent = CinetraColorMath.solidAccentContent(palette)
         if (entity.totalBytes > 0L) {
             LinearProgressIndicator(
                 progress = { entity.progressFraction },
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = palette.goldStar,
+                color = palette.accentBright,
                 trackColor = palette.trackBackground,
             )
         } else if (entity.status == DownloadStatus.DOWNLOADING || entity.status == DownloadStatus.VERIFYING) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                color = palette.goldStar,
+                color = palette.accentBright,
                 trackColor = palette.trackBackground,
             )
         }
@@ -2107,7 +2145,7 @@ private fun InlineDownloadProgressCard(
                 DownloadStatus.PAUSED -> {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.goldStar, contentColor = Color(0xFF0A0A0E)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentContainer, contentColor = accentContent),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -2119,7 +2157,7 @@ private fun InlineDownloadProgressCard(
                 DownloadStatus.FAILED -> {
                     Button(
                         onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.goldStar, contentColor = Color(0xFF0A0A0E)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentContainer, contentColor = accentContent),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -2155,7 +2193,7 @@ private fun WatchLinksSheet(
     val palette = CinetraTheme.palette
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) Color(0xF2121216) else palette.surface,
         contentColor = palette.textPrimary,
     ) {
         Column(
@@ -2193,7 +2231,7 @@ private fun WatchLinksSheet(
                             Icon(
                                 imageVector = if (link.embedMode) Icons.Default.PlayArrow else Icons.Default.OpenInBrowser,
                                 contentDescription = "Play",
-                                tint = palette.goldStar,
+                                tint = palette.accentBright,
                             )
                         }
                     }
@@ -2215,7 +2253,7 @@ private fun DownloadLinksSheet(
     val palette = CinetraTheme.palette
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) Color(0xF2121216) else palette.surface,
         contentColor = palette.textPrimary,
     ) {
         Column(
@@ -2253,7 +2291,7 @@ private fun DownloadLinksSheet(
                                     Text(link.fileSizeLabel, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                                 }
                             }
-                            Icon(Icons.Default.Download, contentDescription = "Download", tint = palette.goldStar)
+                            Icon(Icons.Default.Download, contentDescription = "Download", tint = palette.accentBright)
                         }
                     }
                 }

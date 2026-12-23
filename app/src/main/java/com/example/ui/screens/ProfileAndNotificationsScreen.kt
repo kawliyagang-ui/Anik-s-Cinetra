@@ -61,6 +61,7 @@ import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.AppNotification
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
@@ -662,7 +663,7 @@ fun SettingsScreen(
     appLockRecoveryCodeReveal?.let { recoveryCode ->
         AlertDialog(
             onDismissRequest = { appLockRecoveryCodeReveal = null },
-            containerColor = if (palette.isDark) Color(0xFF171216) else palette.surface,
+            containerColor = if (palette.isDark) Color(0xFF17171B) else palette.surface,
             title = { Text("Save Recovery Code", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -686,7 +687,10 @@ fun SettingsScreen(
                         viewModel.showMessage("Recovery code copied")
                         appLockRecoveryCodeReveal = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
+                    ),
                 ) {
                     Text("Copy & Done")
                 }
@@ -706,13 +710,15 @@ private fun SettingsMainTabBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(if (palette.isDark) Color(0x99160A10) else palette.surfaceVariant.copy(alpha = 0.72f))
+            .background(if (palette.isDark) Color(0x9916161B) else palette.surfaceVariant.copy(alpha = 0.72f))
             .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.45f), containerShape)
             .padding(4.dp)
             .testTag("settings_main_tab_bar"),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val selectedContainer = CinetraColorMath.solidAccentContainer(palette)
+        val selectedContent = CinetraColorMath.solidAccentContent(palette)
         SettingsMainTab.entries.forEach { tab ->
             val selected = tab == selectedTab
             val itemShape = RoundedCornerShape(14.dp)
@@ -722,7 +728,7 @@ private fun SettingsMainTabBar(
                     .defaultMinSize(minHeight = 48.dp)
                     .clip(itemShape)
                     .background(
-                        if (selected) palette.accent else Color.Transparent,
+                        if (selected) selectedContainer else Color.Transparent,
                     )
                     .border(
                         width = if (selected) 1.dp else 0.dp,
@@ -738,7 +744,7 @@ private fun SettingsMainTabBar(
                     text = tab.title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) palette.onAccent else palette.textSecondary,
+                    color = if (selected) selectedContent else palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -787,7 +793,7 @@ fun NotificationsSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+        containerColor = if (palette.isDark) Color(0xF2121216) else palette.surface,
         contentColor = palette.textPrimary,
     ) {
         Column(

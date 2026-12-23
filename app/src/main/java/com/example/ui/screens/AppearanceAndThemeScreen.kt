@@ -408,13 +408,13 @@ fun AppearanceAndThemeScreen(
                             hexError = null
                             hasUnappliedCustomDraft = true
                         } else if (sanitized.isNotBlank()) {
-                            hexError = "Enter a valid 6-digit hex code (e.g. #E50914)"
+                            hexError = "Enter a valid 6-digit hex code (e.g. #FFFFFF)"
                         } else {
                             hexError = "Hex color cannot be empty"
                         }
                     },
                     label = { Text("HEX Color Code") },
-                    placeholder = { Text("#E50914") },
+                    placeholder = { Text("#FFFFFF") },
                     isError = hexError != null,
                     supportingText = hexError?.let { msg -> { Text(msg, color = palette.roseError) } },
                     leadingIcon = {
@@ -529,7 +529,7 @@ fun AppearanceAndThemeScreen(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            containerColor = if (palette.isDark) Color(0xF2140A10) else palette.surface,
+            containerColor = if (palette.isDark) Color(0xF2121216) else palette.surface,
             title = {
                 Text(
                     text = "Reset Theme to Default?",
@@ -538,7 +538,7 @@ fun AppearanceAndThemeScreen(
             },
             text = {
                 Text(
-                    text = "This restores Dark Mode and Cinetra Red (#E50914) across the app.",
+                    text = "This restores Dark Mode and Monochrome (#FFFFFF) across the app.",
                     color = palette.textSecondary,
                 )
             },
@@ -550,8 +550,8 @@ fun AppearanceAndThemeScreen(
                         viewModel.resetThemeToDefault()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                     modifier = Modifier.testTag("confirm_reset_theme_button"),
                 ) {
@@ -605,18 +605,20 @@ private fun ThemeModeOptionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val iconBg = if (selected) com.cinetra.shared.theme.CinetraColorMath.solidAccentContainer(palette) else palette.surface
+            val iconFg = if (selected) com.cinetra.shared.theme.CinetraColorMath.solidAccentContent(palette) else palette.textPrimary
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (selected) palette.accent else palette.surface)
+                    .background(iconBg)
                     .border(1.dp, palette.glassBorder, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = mode.label,
-                    tint = if (selected) palette.onAccent else palette.textPrimary,
+                    tint = iconFg,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -916,11 +918,13 @@ private fun ThemeLivePreviewBox(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val previewCtaBg = com.cinetra.shared.theme.CinetraColorMath.solidAccentContainer(p)
+                val previewCtaFg = com.cinetra.shared.theme.CinetraColorMath.solidAccentContent(p)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(p.accent)
+                        .background(previewCtaBg)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -931,13 +935,13 @@ private fun ThemeLivePreviewBox(
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = null,
-                            tint = p.onAccent,
+                            tint = previewCtaFg,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Watch Now",
                             style = MaterialTheme.typography.labelLarge,
-                            color = p.onAccent,
+                            color = previewCtaFg,
                         )
                     }
                 }

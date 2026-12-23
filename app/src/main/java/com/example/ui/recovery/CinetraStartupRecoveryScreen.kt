@@ -71,9 +71,10 @@ fun CinetraStartupRecoveryScreen(
     onResetAppCache: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val goldColor = Color(0xFFFFC837)
-    val cardBg = Color(0xFF140B10)
-    val cardBorder = Color(0x40E5A93C)
+    val accentColor = Color.White
+    val onAccentColor = Color(0xFF0A0A0E)
+    val cardBg = Color(0xFF141418)
+    val cardBorder = Color(0x33FFFFFF)
     val errorMessage = error.localizedMessage ?: error.message ?: error.javaClass.simpleName
 
     Box(
@@ -98,7 +99,7 @@ fun CinetraStartupRecoveryScreen(
                     .size(80.dp)
                     .clip(CircleShape)
                     .background(Color.Black)
-                    .border(1.5.dp, goldColor, CircleShape),
+                    .border(1.5.dp, accentColor, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
@@ -116,7 +117,7 @@ fun CinetraStartupRecoveryScreen(
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.SansSerif,
                 letterSpacing = 3.sp,
-                color = goldColor,
+                color = accentColor,
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -124,7 +125,7 @@ fun CinetraStartupRecoveryScreen(
             Text(
                 text = "Cinetra encountered an unexpected startup issue on your device. You can retry immediately or reset the app cache to self-heal.",
                 fontSize = 13.sp,
-                color = Color(0xFFDCD5C5),
+                color = Color(0xFFC8C8D2),
                 textAlign = TextAlign.Center,
                 lineHeight = 18.sp,
             )
@@ -145,7 +146,7 @@ fun CinetraStartupRecoveryScreen(
                         text = "DIAGNOSTIC DETAILS",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFA59265),
+                        color = Color(0xFFA0A0AE),
                         letterSpacing = 1.sp,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -165,8 +166,8 @@ fun CinetraStartupRecoveryScreen(
             Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = goldColor,
-                    contentColor = Color.Black,
+                    containerColor = accentColor,
+                    contentColor = onAccentColor,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -187,7 +188,7 @@ fun CinetraStartupRecoveryScreen(
             OutlinedButton(
                 onClick = onResetAppCache,
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = goldColor,
+                    contentColor = accentColor,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier

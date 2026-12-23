@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.example.search.PopularSearchChip
 import com.example.search.SearchQuickTag
@@ -94,13 +95,13 @@ fun DStyleSearchBarCard(
     val containerBrush = Brush.verticalGradient(
         colors = if (palette.isDark) {
             listOf(
-                Color(0xF01B140C),
-                Color(0xF5110C07),
+                Color(0xF018181D),
+                Color(0xF50F0F13),
             )
         } else {
             listOf(
                 Color.White.copy(alpha = 0.96f),
-                Color(0xFFF9F4EA).copy(alpha = 0.94f),
+                Color(0xFFF2F2F7).copy(alpha = 0.94f),
             )
         },
     )
@@ -252,13 +253,13 @@ fun DStyleSearchBarCard(
                 val isSelected = activeChip?.id == tag.chip.id
                 val chipShape = RoundedCornerShape(999.dp)
                 val chipBg = if (isSelected) {
-                    palette.accentBright
+                    CinetraColorMath.solidAccentContainer(palette)
                 } else if (palette.isDark) {
                     Color.White.copy(alpha = 0.08f)
                 } else {
                     Color.Black.copy(alpha = 0.06f)
                 }
-                val chipTextColor = if (isSelected) palette.onAccent else palette.textPrimary
+                val chipTextColor = if (isSelected) CinetraColorMath.solidAccentContent(palette) else palette.textPrimary
                 val chipBorder = if (isSelected) {
                     palette.accentBright
                 } else {
@@ -284,7 +285,7 @@ fun DStyleSearchBarCard(
                             Icon(
                                 imageVector = Icons.Default.TrendingUp,
                                 contentDescription = null,
-                                tint = if (isSelected) palette.onAccent else palette.accentBright,
+                                tint = chipTextColor,
                                 modifier = Modifier.size(14.dp),
                             )
                         }

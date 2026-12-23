@@ -146,7 +146,7 @@ internal fun InstantSuggestionRow(
         else -> "MOVIE"
     }
     val badgeColor = when (type) {
-        "tv" -> palette.goldStar
+        "tv" -> palette.textSecondary
         "person" -> palette.emerald
         else -> palette.accentBright
     }
@@ -189,7 +189,7 @@ internal fun InstantSuggestionRow(
                 .width(if (type == "person") 46.dp else 44.dp)
                 .height(if (type == "person") 46.dp else 62.dp)
                 .clip(if (type == "person") CircleShape else RoundedCornerShape(8.dp))
-                .background(Color(0xFF140A0E))
+                .background(Color(0xFF141418))
                 .border(1.dp, palette.glassBorder.copy(alpha = 0.5f), if (type == "person") CircleShape else RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
@@ -286,7 +286,7 @@ internal fun SearchHistorySection(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            containerColor = Color(0xFF1A0D12),
+            containerColor = Color(0xFF17171B),
             title = { Text("Clear search history?", color = palette.textPrimary) },
             text = {
                 Text(
@@ -562,9 +562,9 @@ internal fun SearchShimmerSkeleton(modifier: Modifier = Modifier) {
     )
     val brush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFF1A0D12),
-            Color(0xFF33141D),
-            Color(0xFF1A0D12),
+            Color(0xFF18181D),
+            Color(0xFF282830),
+            Color(0xFF18181D),
         ),
         start = Offset(shift - 300f, 0f),
         end = Offset(shift + 300f, 300f),
@@ -648,7 +648,7 @@ internal fun SearchOfflineBanner(
             Icon(
                 imageVector = Icons.Default.CloudOff,
                 contentDescription = "Offline",
-                tint = palette.goldStar,
+                tint = palette.accentBright,
                 modifier = Modifier.size(20.dp),
             )
             Text(

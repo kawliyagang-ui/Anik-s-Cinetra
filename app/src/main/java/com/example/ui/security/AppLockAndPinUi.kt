@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.GlassButton
 import com.cinetra.shared.ui.GlassCard
@@ -181,7 +182,7 @@ fun AppLockOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A0709), Color(0xFF050507))
+                    colors = listOf(Color(0xFF0A0A0C), Color(0xFF050507))
                 )
             )
             .padding(24.dp)
@@ -325,7 +326,7 @@ private fun AppLockRecoveryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171216),
+        containerColor = Color(0xFF17171B),
         title = { Text("Recover App Lock", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -366,8 +367,8 @@ private fun AppLockRecoveryDialog(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.onAccent,
+                    containerColor = CinetraColorMath.solidAccentContainer(palette),
+                    contentColor = CinetraColorMath.solidAccentContent(palette),
                 ),
             ) {
                 Text(if (code.isNotBlank()) "Verify & Unlock" else "Safe Reset Locks")

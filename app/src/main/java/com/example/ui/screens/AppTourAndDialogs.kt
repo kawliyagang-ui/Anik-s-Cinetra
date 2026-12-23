@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 
 private data class TourStep(
@@ -98,7 +99,7 @@ fun AppTourDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(if (palette.isDark) Color(0xF5170E14) else palette.surface)
+                .background(if (palette.isDark) Color(0xF5151519) else palette.surface)
                 .border(1.dp, palette.glassBorderAccent, RoundedCornerShape(24.dp))
                 .padding(22.dp)
                 .testTag("app_tour_dialog"),
@@ -186,8 +187,8 @@ fun AppTourDialog(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("app_tour_next_button"),
                 ) {
@@ -209,7 +210,7 @@ fun RemoveAdsInfoDialog(
     val palette = CinetraTheme.palette
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isDark) Color(0xFF171015) else palette.surface,
+        containerColor = if (palette.isDark) Color(0xFF17171B) else palette.surface,
         icon = { Icon(Icons.Default.Block, contentDescription = null, tint = palette.accentBright) },
         title = { Text("Ad Gate & Ad-Free Info", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
@@ -232,7 +233,10 @@ fun RemoveAdsInfoDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CinetraColorMath.solidAccentContainer(palette),
+                    contentColor = CinetraColorMath.solidAccentContent(palette),
+                ),
             ) {
                 Text("Got It")
             }
@@ -247,7 +251,7 @@ fun RatingsReviewsInfoDialog(
     val palette = CinetraTheme.palette
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (palette.isDark) Color(0xFF171015) else palette.surface,
+        containerColor = if (palette.isDark) Color(0xFF17171B) else palette.surface,
         icon = { Icon(Icons.Default.Star, contentDescription = null, tint = palette.goldStar) },
         title = { Text("Ratings & Reviews", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
@@ -259,7 +263,10 @@ fun RatingsReviewsInfoDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CinetraColorMath.solidAccentContainer(palette),
+                    contentColor = CinetraColorMath.solidAccentContent(palette),
+                ),
             ) {
                 Text("Close")
             }

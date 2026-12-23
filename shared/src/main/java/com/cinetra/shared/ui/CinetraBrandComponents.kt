@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -103,6 +104,7 @@ fun CinetraGlassBackground(
     val accent = palette.accent
     val accentDeep = palette.accentDeep
     val isDark = palette.isDark
+    val glowScale = if (accent.luminance() > 0.85f) 0.22f else 1f
 
     Box(
         modifier = modifier
@@ -114,42 +116,42 @@ fun CinetraGlassBackground(
                     drawRect(color = darkBase)
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.42f), accentDeep.copy(alpha = 0.18f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.42f * glowScale), accentDeep.copy(alpha = 0.18f * glowScale), Color.Transparent),
                             center = Offset(w * 0.04f, h * 0.06f),
                             radius = w * 0.85f,
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.50f), accentDeep.copy(alpha = 0.22f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.50f * glowScale), accentDeep.copy(alpha = 0.22f * glowScale), Color.Transparent),
                             center = Offset(w * 0.94f, h * 0.10f),
                             radius = w * 0.92f,
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.34f), Color(0xFF6E040B).copy(alpha = 0.15f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.34f * glowScale), accentDeep.copy(alpha = 0.15f * glowScale), Color.Transparent),
                             center = Offset(0f, h * 0.44f),
                             radius = w * 0.82f,
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.28f), accentDeep.copy(alpha = 0.11f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.28f * glowScale), accentDeep.copy(alpha = 0.11f * glowScale), Color.Transparent),
                             center = Offset(w, h * 0.58f),
                             radius = w * 0.72f,
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.40f), accentDeep.copy(alpha = 0.16f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.40f * glowScale), accentDeep.copy(alpha = 0.16f * glowScale), Color.Transparent),
                             center = Offset(w * 0.08f, h * 0.92f),
                             radius = w * 0.88f,
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.48f), accentDeep.copy(alpha = 0.20f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.48f * glowScale), accentDeep.copy(alpha = 0.20f * glowScale), Color.Transparent),
                             center = Offset(w * 0.90f, h * 0.90f),
                             radius = w * 0.95f,
                         )
@@ -161,7 +163,7 @@ fun CinetraGlassBackground(
                     drawRect(color = lightBase)
                     drawRect(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.08f), Color.Transparent),
+                            listOf(accent.copy(alpha = 0.08f * glowScale), Color.Transparent),
                             center = Offset(w * 0.85f, h * 0.10f),
                             radius = w * 0.85f,
                         )
@@ -184,7 +186,7 @@ fun CinetraLogoBadge(
 ) {
     val palette = CinetraTheme.palette
     val markShape = RoundedCornerShape(10.dp)
-    val badgeLetterColor = if (palette.isDark) Color.White else palette.onAccent
+    val badgeLetterColor = palette.onAccent
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +263,7 @@ fun GlassCard(
                         listOf(
                             Color.White.copy(alpha = 0.08f),
                             Color.White.copy(alpha = 0.02f),
-                            Color(0x38180A12),
+                            Color(0x4718181D),
                         )
                     } else {
                         listOf(
@@ -291,14 +293,21 @@ fun GlassButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val palette = CinetraTheme.palette
+    val isLightMonochrome = !palette.isDark && palette.accent.luminance() > 0.85f
     val borderColor = if (accentGlow) palette.glassBorderAccent else palette.glassBorder
     val bgBrush = if (accentGlow) {
-        Brush.horizontalGradient(
-            listOf(
-                palette.accent.copy(alpha = if (palette.isDark) 0.35f else 0.85f),
-                palette.accentDeep.copy(alpha = if (palette.isDark) 0.25f else 0.70f),
+        if (isLightMonochrome) {
+            Brush.horizontalGradient(
+                listOf(Color(0xFFE6E6EC), Color(0xFFD6D6DE))
             )
-        )
+        } else {
+            Brush.horizontalGradient(
+                listOf(
+                    palette.accent.copy(alpha = if (palette.isDark) 0.30f else 0.85f),
+                    palette.accentDeep.copy(alpha = if (palette.isDark) 0.20f else 0.70f),
+                )
+            )
+        }
     } else {
         Brush.verticalGradient(
             listOf(
@@ -341,14 +350,25 @@ fun GlassChip(
 ) {
     val palette = CinetraTheme.palette
     val shape = RoundedCornerShape(999.dp)
-    val borderColor = if (selected) palette.accent else palette.glassBorder
+    val isLightMonochrome = !palette.isDark && palette.accent.luminance() > 0.85f
+    val borderColor = if (selected) {
+        if (isLightMonochrome) palette.accentBright else palette.accent
+    } else {
+        palette.glassBorder
+    }
     val bgBrush = if (selected) {
-        Brush.horizontalGradient(
-            listOf(
-                palette.accent.copy(alpha = if (palette.isDark) 0.85f else 0.90f),
-                palette.accentDeep.copy(alpha = if (palette.isDark) 0.75f else 0.85f),
+        if (isLightMonochrome) {
+            Brush.horizontalGradient(
+                listOf(Color(0xFFE6E6EC), Color(0xFFD6D6DE))
             )
-        )
+        } else {
+            Brush.horizontalGradient(
+                listOf(
+                    palette.accent.copy(alpha = if (palette.isDark) 0.90f else 0.90f),
+                    palette.accentDeep.copy(alpha = if (palette.isDark) 0.80f else 0.85f),
+                )
+            )
+        }
     } else {
         Brush.verticalGradient(
             listOf(
@@ -487,8 +507,9 @@ fun BrandedPosterPlaceholder(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    val darkSurfaceTop = Color(0xFF180A10)
-    val darkSurfaceBottom = Color(0xFF0A0608)
+    val palette = CinetraTheme.palette
+    val darkSurfaceTop = Color(0xFF16161A)
+    val darkSurfaceBottom = Color(0xFF0A0A0D)
     Box(
         modifier = modifier
             .background(
@@ -507,8 +528,8 @@ fun BrandedPosterPlaceholder(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1C0910))
-                    .border(1.4.dp, CinetraColors.Crimson.copy(alpha = 0.78f), CircleShape),
+                    .background(Color(0xFF1C1C22))
+                    .border(1.4.dp, palette.accentBright.copy(alpha = 0.78f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -517,7 +538,7 @@ fun BrandedPosterPlaceholder(
                         fontSize = 23.sp,
                         fontWeight = FontWeight.Black,
                     ),
-                    color = CinetraColors.Crimson,
+                    color = palette.accentBright,
                 )
             }
             Text(
@@ -572,7 +593,7 @@ fun PosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0E080B))
+                .background(Color(0xFF0E0E12))
                 .border(1.dp, cardBorderColor, RoundedCornerShape(16.dp)),
         ) {
             if (effectiveImageUrl.isNotBlank() && !loadFailed) {
@@ -641,16 +662,18 @@ fun PosterCard(
             }
 
             if (!badgeLabel.isNullOrBlank()) {
+                val badgeBg = CinetraColorMath.solidAccentContainer(palette)
+                val badgeFg = CinetraColorMath.solidAccentContent(palette)
                 Text(
                     text = badgeLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (palette.isDark) Color.White else palette.onAccent,
+                    color = badgeFg,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(palette.accent)
+                        .background(badgeBg)
                         .padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
@@ -741,11 +764,13 @@ fun OfflineBanner(
     val handleAcknowledge = onAcknowledge ?: { internalDismissed = true }
 
     AnimatedVisibility(visible = !isConnected && !isDismissed) {
+        val noticeSurface = if (palette.isDark) Color(0xF01C1C22) else palette.surfaceVariant
+        val noticeAccent = palette.textPrimary
         Surface(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("offline_banner"),
-            color = palette.amber.copy(alpha = if (palette.isDark) 0.2f else 0.15f),
+            color = noticeSurface,
         ) {
             Row(
                 modifier = Modifier
@@ -758,7 +783,7 @@ fun OfflineBanner(
                 Icon(
                     imageVector = Icons.Default.CloudOff,
                     contentDescription = "Offline",
-                    tint = palette.amber,
+                    tint = noticeAccent,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
@@ -770,7 +795,7 @@ fun OfflineBanner(
                 TextButton(
                     onClick = handleAcknowledge,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, palette.amber.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, palette.glassBorder),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -780,7 +805,7 @@ fun OfflineBanner(
                         text = "OK",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = palette.amber,
+                        color = noticeAccent,
                     )
                 }
             }
@@ -871,8 +896,8 @@ fun ErrorStateView(
                 Button(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                 ) {
                     Text("Retry")

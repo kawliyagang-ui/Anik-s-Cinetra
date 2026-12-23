@@ -746,7 +746,7 @@ private fun SubGlassCard(
             .background(
                 Brush.verticalGradient(
                     if (palette.isDark) {
-                        listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.03f), Color(0x40160A0E))
+                        listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.03f), Color(0x4016161B))
                     } else {
                         listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.80f))
                     },

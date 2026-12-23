@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cinetra.shared.model.Movie
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.EmptyStateView
 import com.cinetra.shared.ui.GlassCard
@@ -182,7 +183,10 @@ fun PrivateZoneScreen(
                         )
                         Button(
                             onClick = { showPinPrompt = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CinetraColorMath.solidAccentContainer(palette),
+                                contentColor = CinetraColorMath.solidAccentContent(palette),
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("private_zone_unlock_btn"),
                         ) {

@@ -102,6 +102,7 @@ import com.cinetra.shared.util.UiState
 import com.cinetra.shared.util.observeNetworkConnected
 import com.example.data.AppUiPreferencesStore
 import com.example.data.CinetraMainRepository
+import com.cinetra.shared.theme.CinetraColorMath
 import com.example.data.HomeCatalogCacheStore
 import com.example.data.HomeLayoutPreferencesStore
 import com.example.data.LocalLibraryStore
@@ -1197,8 +1198,8 @@ private fun CinetraMainShell(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (palette.isDark) Color(0xF01C0C14) else Color.White.copy(alpha = 0.96f))
-                                    .border(1.dp, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                                    .background(if (palette.isDark) Color(0xF016161B) else Color.White.copy(alpha = 0.96f))
+                                    .border(1.dp, palette.glassBorderAccent, RoundedCornerShape(16.dp))
                                     .clickable {
                                         miniPlayerSession = null
                                         activeUniversalPlayer = miniItem.copy(initialPositionMs = miniPosMs)
@@ -1264,8 +1265,8 @@ private fun CinetraMainShell(
                                     Brush.verticalGradient(
                                         colors = if (palette.isDark) {
                                             listOf(
-                                                Color(0xE81C0C14),
-                                                Color(0xF20D0609),
+                                                Color(0xE8141418),
+                                                Color(0xF20A0A0D),
                                             )
                                         } else {
                                             listOf(
@@ -1277,11 +1278,7 @@ private fun CinetraMainShell(
                                 )
                                 .border(
                                     width = 1.2.dp,
-                                    color = if (palette.isDark) {
-                                        palette.accent.copy(alpha = 0.58f)
-                                    } else {
-                                        palette.glassBorderAccent
-                                    },
+                                    color = palette.glassBorderAccent,
                                     shape = navShape,
                                 ),
                         ) {
@@ -1335,10 +1332,10 @@ private fun CinetraMainShell(
                                         if (tab == MainTab.DOWNLOADS && downloadsBadgeCount > 0) {
                                             BadgedBox(
                                                 badge = {
-                                                    Badge(containerColor = palette.accent) {
+                                                    Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
                                                         Text(
                                                             text = downloadsBadgeCount.coerceAtMost(99).toString(),
-                                                            color = palette.onAccent,
+                                                            color = CinetraColorMath.solidAccentContent(palette),
                                                             fontSize = 8.sp,
                                                         )
                                                     }
@@ -1834,8 +1831,8 @@ private fun CinetraMainShell(
                         Brush.verticalGradient(
                             colors = if (palette.isDark) {
                                 listOf(
-                                    Color(0xF21E0E16),
-                                    Color(0xF510080D),
+                                    Color(0xF216161A),
+                                    Color(0xF50D0D10),
                                 )
                             } else {
                                 listOf(
@@ -1894,8 +1891,8 @@ private fun CinetraMainShell(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
+                            containerColor = CinetraColorMath.solidAccentContainer(palette),
+                            contentColor = CinetraColorMath.solidAccentContent(palette),
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier

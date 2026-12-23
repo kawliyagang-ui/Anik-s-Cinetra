@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.example.R
 
@@ -270,9 +271,9 @@ fun CinetraCoachMarkOverlay(
                         .background(
                             Brush.verticalGradient(
                                 colors = if (palette.isDark) {
-                                    listOf(Color(0xF51A130B), Color(0xF70E0B07))
+                                    listOf(Color(0xF516161B), Color(0xF70D0D10))
                                 } else {
-                                    listOf(Color(0xFAFFFFFF), Color(0xF5FBF6EC))
+                                    listOf(Color(0xFAFFFFFF), Color(0xF5F2F2F7))
                                 }
                             )
                         )
@@ -372,12 +373,14 @@ fun CinetraCoachMarkOverlay(
                             )
                         }
 
+                        val nextContainer = CinetraColorMath.solidAccentContainer(palette)
+                        val nextContent = CinetraColorMath.solidAccentContent(palette)
                         Button(
                             onClick = onNext,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = goldBorder,
-                                contentColor = palette.onAccent,
+                                containerColor = nextContainer,
+                                contentColor = nextContent,
                             ),
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
@@ -388,7 +391,7 @@ fun CinetraCoachMarkOverlay(
                                 fontFamily = bengaliFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                color = palette.onAccent,
+                                color = nextContent,
                             )
                         }
                     }

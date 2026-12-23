@@ -132,6 +132,7 @@ import coil.compose.AsyncImage
 import com.cinetra.shared.R as SharedR
 import com.cinetra.shared.model.Movie
 import com.cinetra.shared.model.TvSeries
+import com.cinetra.shared.theme.CinetraColorMath
 import com.cinetra.shared.theme.CinetraTheme
 import com.cinetra.shared.ui.BrandedPosterPlaceholder
 import com.cinetra.shared.ui.CinetraLogoBadge
@@ -379,7 +380,7 @@ fun HomeScreen(
     val palette = CinetraTheme.palette
     val pillBrush = Brush.verticalGradient(
         colors = if (palette.isDark) {
-            listOf(Color(0xB3160A10), Color(0xCC0D0609))
+            listOf(Color(0xB316161A), Color(0xCC0D0D10))
         } else {
             listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.78f))
         }
@@ -475,8 +476,11 @@ fun HomeScreen(
                         BadgedBox(
                             badge = {
                                 if (unseen24hCount > 0) {
-                                    Badge(containerColor = palette.accent) {
-                                        Text(unseen24hCount.coerceAtMost(99).toString(), color = palette.onAccent)
+                                    Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
+                                        Text(
+                                            unseen24hCount.coerceAtMost(99).toString(),
+                                            color = CinetraColorMath.solidAccentContent(palette),
+                                        )
                                     }
                                 }
                             }
@@ -518,8 +522,11 @@ fun HomeScreen(
                         BadgedBox(
                             badge = {
                                 if (unseenUpdatesCount > 0) {
-                                    Badge(containerColor = palette.accent) {
-                                        Text(unseenUpdatesCount.coerceAtMost(99).toString(), color = palette.onAccent)
+                                    Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
+                                        Text(
+                                            unseenUpdatesCount.coerceAtMost(99).toString(),
+                                            color = CinetraColorMath.solidAccentContent(palette),
+                                        )
                                     }
                                 }
                             }
@@ -1543,8 +1550,8 @@ fun HomeScreen(
                         continueWatchingRemoveTarget = null
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
+                        containerColor = CinetraColorMath.solidAccentContainer(palette),
+                        contentColor = CinetraColorMath.solidAccentContent(palette),
                     ),
                     modifier = Modifier.testTag("continue_watching_confirm_remove_button"),
                 ) {
@@ -1604,7 +1611,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = if (inWatchlist) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                             contentDescription = null,
-                            tint = palette.goldStar,
+                            tint = palette.accentBright,
                         )
                         Text(
                             text = if (inWatchlist) "Remove from Watchlist" else "Add to Watchlist",
@@ -1637,7 +1644,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = if (inFavorites) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = null,
-                            tint = palette.goldStar,
+                            tint = palette.accentBright,
                         )
                         Text(
                             text = if (inFavorites) "Remove from Favorites" else "Add to Favorites",
@@ -1905,7 +1912,7 @@ private fun HeroMovieBanner(
                 .padding(horizontal = 16.dp)
                 .height(340.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .border(1.2.dp, palette.accent.copy(alpha = 0.78f), RoundedCornerShape(24.dp))
+                .border(1.2.dp, palette.glassBorderAccent.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -2046,12 +2053,14 @@ private fun HeroSlideContent(
                         colors = listOf(
                             Color.Transparent,
                             Color.Black.copy(alpha = 0.45f),
-                            Color(0xF50A0608),
+                            Color(0xF508080A),
                         )
                     )
                 )
         )
 
+        val heroAccent = CinetraColorMath.solidAccentContainer(palette)
+        val heroOnAccent = CinetraColorMath.solidAccentContent(palette)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -2064,21 +2073,21 @@ private fun HeroSlideContent(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(palette.accent)
+                        .background(heroAccent)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = badge,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (palette.isDark) Color.White else palette.onAccent,
+                        color = heroOnAccent,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = palette.accentBright,
+                        tint = palette.goldStar,
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(modifier = Modifier.width(3.dp))
@@ -2118,13 +2127,12 @@ private fun HeroSlideContent(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(14.dp))
-            val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onWatchClick,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = watchContentColor,
+                        containerColor = heroAccent,
+                        contentColor = heroOnAccent,
                     ),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -2132,15 +2140,15 @@ private fun HeroSlideContent(
                         .height(48.dp)
                         .testTag("hero_watch_button"),
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = heroOnAccent)
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Watch Now", fontWeight = FontWeight.Bold, color = watchContentColor)
+                    Text("Watch Now", fontWeight = FontWeight.Bold, color = heroOnAccent)
                 }
                 Box(
                     modifier = Modifier
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x9E140B10))
+                        .background(Color(0xAD141418))
                         .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
                         .clickable(onClick = onDetailsClick)
                         .padding(horizontal = 18.dp)
@@ -2172,7 +2180,7 @@ private fun SingleHeroCard(
             .padding(horizontal = 16.dp)
             .height(340.dp)
             .clip(RoundedCornerShape(24.dp))
-            .border(1.2.dp, palette.accent.copy(alpha = 0.78f), RoundedCornerShape(24.dp)),
+            .border(1.2.dp, palette.glassBorderAccent.copy(alpha = 0.65f), RoundedCornerShape(24.dp)),
     ) {
         if (movie.backdropUrl.isNotBlank()) {
             AsyncImage(
@@ -2197,11 +2205,13 @@ private fun SingleHeroCard(
                         colors = listOf(
                             Color.Transparent,
                             Color.Black.copy(alpha = 0.45f),
-                            Color(0xF50A0608),
+                            Color(0xF508080A),
                         )
                     )
                 )
         )
+        val heroAccent = CinetraColorMath.solidAccentContainer(palette)
+        val heroOnAccent = CinetraColorMath.solidAccentContent(palette)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -2214,21 +2224,21 @@ private fun SingleHeroCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(palette.accent)
+                        .background(heroAccent)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = badge,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (palette.isDark) Color.White else palette.onAccent,
+                        color = heroOnAccent,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = palette.accentBright,
+                        tint = palette.goldStar,
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(modifier = Modifier.width(3.dp))
@@ -2267,13 +2277,12 @@ private fun SingleHeroCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(14.dp))
-            val watchContentColor = if (palette.isDark) Color.White else palette.onAccent
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onWatchClick,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = watchContentColor,
+                        containerColor = heroAccent,
+                        contentColor = heroOnAccent,
                     ),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -2281,15 +2290,15 @@ private fun SingleHeroCard(
                         .height(48.dp)
                         .testTag("hero_watch_button"),
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = watchContentColor)
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = heroOnAccent)
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Watch Now", fontWeight = FontWeight.Bold, color = watchContentColor)
+                    Text("Watch Now", fontWeight = FontWeight.Bold, color = heroOnAccent)
                 }
                 Box(
                     modifier = Modifier
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x9E140B10))
+                        .background(Color(0xAD141418))
                         .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
                         .clickable(onClick = onDetailsClick)
                         .padding(horizontal = 18.dp)
@@ -2404,7 +2413,7 @@ private fun GenreSquareGlassTile(
                 palette.accentDeep.copy(alpha = if (palette.isDark) 0.55f else 0.14f),
             )
         } else if (palette.isDark) {
-            listOf(Color(0x9E1C0E14), Color(0xBD0E070A))
+            listOf(Color(0x9E18181D), Color(0xBD0E0E12))
         } else {
             listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.78f))
         }
@@ -2469,10 +2478,10 @@ private fun OttPlatformGlassTile(
         colors = if (selected) {
             listOf(
                 palette.accent.copy(alpha = if (palette.isDark) 0.30f else 0.16f),
-                Color(if (palette.isDark) 0xCC12080D else 0xE6FFFFFF),
+                Color(if (palette.isDark) 0xCC121216 else 0xE6FFFFFF),
             )
         } else if (palette.isDark) {
-            listOf(Color(0xA6190C12), Color(0xBF0E070A))
+            listOf(Color(0xA618181D), Color(0xBF0E0E12))
         } else {
             listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.78f))
         }
@@ -2796,7 +2805,7 @@ private fun Top10Card(
                 .align(Alignment.TopEnd)
                 .clip(RoundedCornerShape(14.dp))
                 .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp))
-                .background(Color(0xFF0E080B)),
+                .background(Color(0xFF0E0E12)),
         ) {
             if (effectiveImageUrl.isNotBlank() && !loadFailed) {
                 val context = androidx.compose.ui.platform.LocalContext.current
