@@ -1,0 +1,28 @@
+name: restore-google-services
+on:
+  push:
+    paths:
+      - '.github/workflows/restore-google-services.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore byte-exact and remove this workflow
+        run: |
+          git checkout f511ba6e3e63c09ad8d35a04f6e8a1d2c3b4a596 -- app/google-services.json admin/google-services.json || git checkout f511ba6 -- app/google-services.json admin/google-services.json
+          wc -c app/google-services.json admin/google-services.json
+          sha256sum app/google-services.json admin/google-services.json
+          echo "b9eec14d7f2dc05c67d618e34ec4bb55a5512ce1e1869eb053a2ffae6d710c8c  app/google-services.json" | sha256sum -c -
+          echo "b9eec14d7f2dc05c67d618e34ec4bb55a5512ce1e1869eb053a2ffae6d710c8c  admin/google-services.json" | sha256sum -c -
+          rm .github/workflows/restore-google-services.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/google-services.json admin/google-services.json .github/workflows/restore-google-services.yml
+          git commit -m "Restore google-services.json byte-exact for v1.9.6 test"
+          git push
