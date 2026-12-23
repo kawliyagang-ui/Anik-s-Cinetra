@@ -179,13 +179,13 @@ fun SmartLinkAdGateScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "বিজ্ঞাপনটি দেখতে Chrome খুলবে। দেখার পর Cinetra-তে ফিরে আসুন — ৬ ঘণ্টার জন্য বিজ্ঞাপনমুক্ত প্লেব্যাক ও ডাউনলোড আনলক হবে।",
+                                text = "বিজ্ঞাপনটি দেখতে Chrome খুলবে। দেখার পর Cinetra-তে ফিরে আসুন — ৬ ঘণ্টার জন্য সব টাইটেল ও প্লেব্যাক আনলক হবে।",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Tap below to open the sponsored link in Chrome. After viewing for at least 10 seconds, come back to Cinetra to unlock 6 hours ad-free.",
+                                text = "Tap below to open the sponsored link in Chrome. After viewing for at least 10 seconds, come back to Cinetra to unlock 6 hours ad-free access.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary,
                                 textAlign = TextAlign.Center,
@@ -204,7 +204,7 @@ fun SmartLinkAdGateScreen(
                             )
                             Text(
                                 text = if (canContinue) {
-                                    "Ready! Tap Continue to resume"
+                                    "Ready! Tap Continue to open"
                                 } else {
                                     "Please wait ${remainingSeconds}s before continuing"
                                 },
@@ -215,7 +215,7 @@ fun SmartLinkAdGateScreen(
                             )
                             Text(
                                 text = if (canContinue) {
-                                    "6-hour ad-free access is ready. Tap Continue to resume your Play or Download action."
+                                    "6-hour ad-free access is ready. Tap Continue to open details."
                                 } else {
                                     "Return to Cinetra after viewing the ad in Chrome. Reopening the ad resets the 10-second timer."
                                 },

@@ -61,8 +61,6 @@ class OfflineBannerPolicyTest {
     @Test
     fun `shows only on catalog screens when unlocked and outside splash, pip, ad gate, and players`() {
         assertTrue(check(currentTab = MainTab.HOME))
-        assertTrue(check(currentTab = MainTab.MOVIES))
-        assertTrue(check(currentTab = MainTab.TV))
         assertTrue(check(currentTab = MainTab.SEARCH))
         assertTrue(check(hasActiveBrowseDestination = true, currentTab = MainTab.HOME))
         assertTrue(check(showSearchScreen = true, currentTab = MainTab.HOME))

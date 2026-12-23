@@ -8,6 +8,7 @@ enum class AdGateStage {
 }
 
 enum class AdGateActionType {
+    DETAILS,
     PLAY,
     DOWNLOAD,
     GENERIC,

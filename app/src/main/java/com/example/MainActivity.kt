@@ -24,16 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.border
@@ -204,6 +200,7 @@ import com.example.ui.security.AppLockOverlay
 import com.example.data.ContinueWatchingItem
 import com.example.data.ContinueWatchingKind
 import com.example.viewmodel.AdGateLaunchPolicy
+import com.example.viewmodel.AdGateSurface
 import com.example.viewmodel.AdGateTapAction
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.MainViewModel
@@ -222,8 +219,6 @@ internal enum class MainTab(
     val tag: String,
 ) {
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-    MOVIES("Movies", Icons.Filled.Movie, Icons.Outlined.Movie, "nav_movies"),
-    TV("TV", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_tv"),
     SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
     DOWNLOADS("Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
@@ -280,8 +275,6 @@ internal fun shouldShowCatalogOfflineBanner(
         showPrivateZoneScreen -> false
         showSearchScreen || hasActiveBrowseDestination -> true
         else -> currentTab == MainTab.HOME ||
-            currentTab == MainTab.MOVIES ||
-            currentTab == MainTab.TV ||
             currentTab == MainTab.SEARCH
     }
 }
@@ -518,6 +511,7 @@ private fun CinetraMainShell(
     val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
     val appUiPrefs by viewModel.appUiPrefs.collectAsStateWithLifecycle()
     val appUiPrefsLoaded by viewModel.appUiPrefsLoaded.collectAsStateWithLifecycle()
+    val newIn24Hours by viewModel.newIn24Hours.collectAsStateWithLifecycle()
     val downloadsBadgeCount = allDownloads.size
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
@@ -563,9 +557,136 @@ private fun CinetraMainShell(
     var showNotifications by remember { mutableStateOf(false) }
     var offlineNoticeDismissed by rememberSaveable { mutableStateOf(false) }
 
+    val invokeApprovedAction: (() -> Unit) -> Unit = { action ->
+        insideApprovedAdGateCallback.set(true)
+        try {
+            action()
+        } catch (err: Exception) {
+            viewModel.showMessage(err.localizedMessage ?: "Unable to open title right now.")
+        } finally {
+            insideApprovedAdGateCallback.set(false)
+        }
+    }
+
+    val runWithAdGateMeta: (
+        actionType: AdGateActionType,
+        actionLabel: String,
+        resumeContentId: String,
+        resumeDownloadId: String,
+        resumeMediaType: String,
+        resumeEmbedUrl: String,
+        action: () -> Unit,
+    ) -> Unit = { actionType, actionLabel, resumeContentId, resumeDownloadId, resumeMediaType, resumeEmbedUrl, action ->
+        if (!isConnected) {
+            invokeApprovedAction(action)
+        } else {
+            when (
+                AdGateLaunchPolicy.resolveTap(
+                    isChecking = isCheckingAdGate,
+                    insideApprovedCallback = insideApprovedAdGateCallback.get(),
+                )
+            ) {
+                AdGateTapAction.RUN_DIRECT_ALREADY_APPROVED -> {
+                    invokeApprovedAction(action)
+                }
+                AdGateTapAction.IGNORE_BUSY_WITH_FEEDBACK -> {
+                    viewModel.showMessage("Checking access… please wait")
+                }
+                AdGateTapAction.START_CHECK -> {
+                    scope.launch {
+                        isCheckingAdGate = true
+                        var pendingGateUrl: String? = null
+                        try {
+                            val gateCheck = viewModel.checkAdGateForAction(
+                                isOnline = isConnected,
+                                surface = AdGateSurface.DETAILS_ENTRY,
+                            )
+                            if (gateCheck.requiresGate && gateCheck.smartLinkUrl.isNotBlank()) {
+                                pendingGateUrl = gateCheck.smartLinkUrl
+                            }
+                        } catch (e: CancellationException) {
+                            isCheckingAdGate = false
+                            throw e
+                        } catch (_: Exception) {
+                            if (isConnected) {
+                                val fallbackSettings = viewModel.appSettings.value
+                                val fallbackLink = fallbackSettings.adSmartLink.trim()
+                                if (fallbackSettings.adGateEnabled && fallbackLink.isNotBlank()) {
+                                    pendingGateUrl = fallbackLink
+                                }
+                            }
+                        } finally {
+                            isCheckingAdGate = false
+                        }
+
+                        if (isConnected && !pendingGateUrl.isNullOrBlank()) {
+                            val newState = PendingAdGateState(
+                                smartLinkUrl = pendingGateUrl,
+                                stage = AdGateStage.NOTICE,
+                                launchedAtMs = 0L,
+                                actionType = actionType,
+                                actionLabel = actionLabel,
+                                resumeContentId = resumeContentId,
+                                resumeDownloadId = resumeDownloadId,
+                                resumeMediaType = resumeMediaType,
+                                resumeEmbedUrl = resumeEmbedUrl,
+                            )
+                            pendingAdGateStore.save(newState)
+                            pendingAdCallback = action
+                            adGateLaunchError = null
+                            activeAdGate = newState
+                        } else {
+                            invokeApprovedAction(action)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val openMovie: (Movie) -> Unit = { movie ->
+        runWithAdGateMeta(
+            AdGateActionType.DETAILS,
+            movie.title,
+            movie.id,
+            "",
+            "movie",
+            "",
+        ) {
+            selectedTv = null
+            selectedMovie = movie
+        }
+    }
+    val openTv: (TvSeries) -> Unit = { series ->
+        runWithAdGateMeta(
+            AdGateActionType.DETAILS,
+            series.title,
+            series.id,
+            "",
+            "tv",
+            "",
+        ) {
+            selectedMovie = null
+            selectedTv = series
+        }
+    }
+
     LaunchedEffect(isConnected) {
         if (isConnected) {
             offlineNoticeDismissed = false
+        }
+    }
+
+    LaunchedEffect(isConnected, activeAdGate) {
+        if (!isConnected && activeAdGate != null) {
+            val proceed = pendingAdCallback
+            pendingAdGateStore.clear()
+            activeAdGate = null
+            pendingAdCallback = null
+            adGateLaunchError = null
+            if (proceed != null) {
+                invokeApprovedAction(proceed)
+            }
         }
     }
 
@@ -617,14 +738,8 @@ private fun CinetraMainShell(
 
         val (resolvedMovie, resolvedTv) = viewModel.resolveNotificationDeepLink(target)
         when {
-            resolvedMovie != null -> {
-                selectedTv = null
-                selectedMovie = resolvedMovie
-            }
-            resolvedTv != null -> {
-                selectedMovie = null
-                selectedTv = resolvedTv
-            }
+            resolvedMovie != null -> openMovie(resolvedMovie)
+            resolvedTv != null -> openTv(resolvedTv)
             else -> {
                 selectedMovie = null
                 selectedTv = null
@@ -764,153 +879,38 @@ private fun CinetraMainShell(
         }
     }
 
-    val invokeApprovedAction: (() -> Unit) -> Unit = { action ->
-        insideApprovedAdGateCallback.set(true)
-        try {
-            action()
-        } catch (err: Exception) {
-            viewModel.showMessage(err.localizedMessage ?: "Unable to open player right now.")
-        } finally {
-            insideApprovedAdGateCallback.set(false)
-        }
-    }
-
-    val runWithAdGateMeta: (
-        actionType: AdGateActionType,
-        actionLabel: String,
-        resumeContentId: String,
-        resumeDownloadId: String,
-        resumeMediaType: String,
-        resumeEmbedUrl: String,
-        action: () -> Unit,
-    ) -> Unit = { actionType, actionLabel, resumeContentId, resumeDownloadId, resumeMediaType, resumeEmbedUrl, action ->
-        when (
-            AdGateLaunchPolicy.resolveTap(
-                isChecking = isCheckingAdGate,
-                insideApprovedCallback = insideApprovedAdGateCallback.get(),
-            )
-        ) {
-            AdGateTapAction.RUN_DIRECT_ALREADY_APPROVED -> {
-                invokeApprovedAction(action)
-            }
-            AdGateTapAction.IGNORE_BUSY_WITH_FEEDBACK -> {
-                viewModel.showMessage("Checking stream access… please wait")
-            }
-            AdGateTapAction.START_CHECK -> {
-                scope.launch {
-                    isCheckingAdGate = true
-                    var pendingGateUrl: String? = null
-                    try {
-                        val gateCheck = viewModel.checkAdGateForAction()
-                        if (gateCheck.requiresGate && gateCheck.smartLinkUrl.isNotBlank()) {
-                            pendingGateUrl = gateCheck.smartLinkUrl
-                        }
-                    } catch (e: CancellationException) {
-                        isCheckingAdGate = false
-                        throw e
-                    } catch (_: Exception) {
-                        val fallbackSettings = viewModel.appSettings.value
-                        val fallbackLink = fallbackSettings.adSmartLink.trim()
-                        if (fallbackSettings.adGateEnabled && fallbackLink.isNotBlank()) {
-                            pendingGateUrl = fallbackLink
-                        }
-                    } finally {
-                        isCheckingAdGate = false
-                    }
-
-                    if (!pendingGateUrl.isNullOrBlank()) {
-                        val newState = PendingAdGateState(
-                            smartLinkUrl = pendingGateUrl,
-                            stage = AdGateStage.NOTICE,
-                            launchedAtMs = 0L,
-                            actionType = actionType,
-                            actionLabel = actionLabel,
-                            resumeContentId = resumeContentId,
-                            resumeDownloadId = resumeDownloadId,
-                            resumeMediaType = resumeMediaType,
-                            resumeEmbedUrl = resumeEmbedUrl,
-                        )
-                        pendingAdGateStore.save(newState)
-                        pendingAdCallback = action
-                        adGateLaunchError = null
-                        activeAdGate = newState
-                    } else {
-                        invokeApprovedAction(action)
-                    }
-                }
-            }
-        }
-    }
-
-    val runWithAdGate: (() -> Unit) -> Unit = { action ->
-        runWithAdGateMeta(AdGateActionType.GENERIC, "", "", "", "", "", action)
-    }
-
     val openEmbedPlayerWithHistory: (ActivePlayerRequest) -> Unit = { req ->
-        runWithAdGateMeta(
-            AdGateActionType.PLAY,
-            req.title,
-            req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
-            "",
-            req.mediaType,
-            req.embedUrl,
-        ) {
-            viewModel.recordEmbedWatch(
-                mediaType = req.mediaType,
-                contentId = req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
-                seriesId = req.seriesId,
-                tmdbId = req.tmdbId ?: req.seriesTmdbId,
-                anilistId = req.anilistId ?: req.seriesAnilistId,
-                title = req.title,
-                subtitle = if (req.mediaType == "episode" && req.seasonNumber != null && req.episodeNumber != null) {
-                    "S${req.seasonNumber} • E${req.episodeNumber}"
-                } else {
-                    req.subtitle
-                },
-                posterUrl = req.posterUrl,
-                seasonNumber = req.seasonNumber,
-                episodeNumber = req.episodeNumber,
-                embedUrl = req.embedUrl,
-            )
-            activePlayer = req
-        }
+        viewModel.recordEmbedWatch(
+            mediaType = req.mediaType,
+            contentId = req.contentId.ifBlank { req.currentEpisodeId ?: req.title },
+            seriesId = req.seriesId,
+            tmdbId = req.tmdbId ?: req.seriesTmdbId,
+            anilistId = req.anilistId ?: req.seriesAnilistId,
+            title = req.title,
+            subtitle = if (req.mediaType == "episode" && req.seasonNumber != null && req.episodeNumber != null) {
+                "S${req.seasonNumber} • E${req.episodeNumber}"
+            } else {
+                req.subtitle
+            },
+            posterUrl = req.posterUrl,
+            seasonNumber = req.seasonNumber,
+            episodeNumber = req.episodeNumber,
+            embedUrl = req.embedUrl,
+        )
+        activePlayer = req
     }
 
-    val openMovie = { movie: Movie ->
-        selectedTv = null
-        selectedMovie = movie
-    }
-    val openTv = { series: TvSeries ->
-        selectedMovie = null
-        selectedTv = series
-    }
     val launchOfflineDownloadPlayer = { item: DownloadedMediaEntity, playlist: List<DownloadedMediaEntity> ->
-        runWithAdGateMeta(
-            AdGateActionType.PLAY,
-            item.title,
-            item.id,
-            item.id,
-            "offline",
-            "",
-        ) {
-            scope.launch {
-                activeUniversalPlayer = viewModel.buildPlaybackItemFromDownload(item, playlist)
-            }
+        scope.launch {
+            activeUniversalPlayer = viewModel.buildPlaybackItemFromDownload(item, playlist)
         }
+        Unit
     }
     val launchLocalVideoPlayer = { video: LocalVideoEntity, playlist: List<LocalVideoEntity> ->
-        runWithAdGateMeta(
-            AdGateActionType.PLAY,
-            video.title,
-            video.uriString,
-            "",
-            "local",
-            "",
-        ) {
-            scope.launch {
-                activeUniversalPlayer = viewModel.buildPlaybackItemFromLocalVideo(video, playlist)
-            }
+        scope.launch {
+            activeUniversalPlayer = viewModel.buildPlaybackItemFromLocalVideo(video, playlist)
         }
+        Unit
     }
 
     // Full-screen App Lock Overlay (takes priority over all screens)
@@ -962,6 +962,8 @@ private fun CinetraMainShell(
                 if (ExternalAdGateLogic.canContinue(adGateReq, System.currentTimeMillis())) {
                     val proceed = pendingAdCallback
                     val resumeDownloadId = adGateReq.resumeDownloadId
+                    val resumeContentId = adGateReq.resumeContentId
+                    val resumeMediaType = adGateReq.resumeMediaType
                     val label = adGateReq.actionLabel
                     viewModel.markAdUnlocked()
                     pendingAdGateStore.clear()
@@ -972,9 +974,30 @@ private fun CinetraMainShell(
                         invokeApprovedAction(proceed)
                     } else if (resumeDownloadId.isNotBlank()) {
                         viewModel.resumeDownload(resumeDownloadId)
+                    } else if (adGateReq.actionType == AdGateActionType.DETAILS && resumeContentId.isNotBlank()) {
+                        val restoredMovie = if (resumeMediaType == "movie") {
+                            (moviesState as? UiState.Success)?.data?.firstOrNull { it.id == resumeContentId }
+                        } else null
+                        val restoredTv = if (resumeMediaType == "tv") {
+                            (tvState as? UiState.Success)?.data?.firstOrNull { it.id == resumeContentId }
+                        } else null
+                        when {
+                            restoredMovie != null -> {
+                                selectedTv = null
+                                selectedMovie = restoredMovie
+                            }
+                            restoredTv != null -> {
+                                selectedMovie = null
+                                selectedTv = restoredTv
+                            }
+                            else -> {
+                                val suffix = if (label.isNotBlank()) " for $label" else ""
+                                viewModel.showMessage("6-hour ad-free access unlocked. Tap title again$suffix.")
+                            }
+                        }
                     } else {
                         val suffix = if (label.isNotBlank()) " for $label" else ""
-                        viewModel.showMessage("6-hour ad-free access unlocked. Tap Play/Download again$suffix.")
+                        viewModel.showMessage("6-hour ad-free access unlocked. Tap title again$suffix.")
                     }
                 }
             },
@@ -1418,7 +1441,6 @@ private fun CinetraMainShell(
                         viewModel = viewModel,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { showDownloadsScreen = false },
-                        onRequireAdGate = runWithAdGate,
                         onOpenZipPlayback = { zipItem -> activeUniversalPlayer = zipItem },
                     )
                 }
@@ -1501,7 +1523,6 @@ private fun CinetraMainShell(
                         onOpenPlayer = openEmbedPlayerWithHistory,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedMovie = null },
-                        onRequireAdGate = runWithAdGate,
                         onOpenUniversalPlayer = { item -> activeUniversalPlayer = item },
                         onOpenMovie = openMovie,
                     )
@@ -1514,7 +1535,6 @@ private fun CinetraMainShell(
                         onOpenPlayer = openEmbedPlayerWithHistory,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { selectedTv = null },
-                        onRequireAdGate = runWithAdGate,
                         onOpenUniversalPlayer = { item -> activeUniversalPlayer = item },
                         onOpenTv = openTv,
                     )
@@ -1553,29 +1573,47 @@ private fun CinetraMainShell(
 
                 activeBrowseDestination != null -> {
                     val dest = activeBrowseDestination!!
-                    val browseGridState = remember(dest.feedKey) {
-                        browseGridStates.getOrPut(dest.feedKey) { LazyGridState() }
+                    when (dest) {
+                        is BrowseDestination.Movies -> {
+                            MoviesScreen(
+                                viewModel = viewModel,
+                                onOpenMovie = openMovie,
+                                onBack = { activeBrowseDestination = null },
+                            )
+                        }
+                        is BrowseDestination.Tv -> {
+                            TvShowsScreen(
+                                viewModel = viewModel,
+                                onOpenTv = openTv,
+                                onBack = { activeBrowseDestination = null },
+                            )
+                        }
+                        else -> {
+                            val browseGridState = remember(dest.feedKey) {
+                                browseGridStates.getOrPut(dest.feedKey) { LazyGridState() }
+                            }
+                            var filterForDest by remember(dest.feedKey) {
+                                mutableStateOf(browseFilters[dest.feedKey] ?: "All")
+                            }
+                            CatalogBrowseScreen(
+                                destination = dest,
+                                viewModel = viewModel,
+                                mediaTypeFilter = filterForDest,
+                                onMediaTypeFilterChange = { nextFilter ->
+                                    filterForDest = nextFilter
+                                    browseFilters[dest.feedKey] = nextFilter
+                                },
+                                gridState = browseGridState,
+                                onOpenMovie = openMovie,
+                                onOpenTv = openTv,
+                                onBack = {
+                                    browseGridStates.remove(dest.feedKey)
+                                    browseFilters.remove(dest.feedKey)
+                                    activeBrowseDestination = null
+                                },
+                            )
+                        }
                     }
-                    var filterForDest by remember(dest.feedKey) {
-                        mutableStateOf(browseFilters[dest.feedKey] ?: "All")
-                    }
-                    CatalogBrowseScreen(
-                        destination = dest,
-                        viewModel = viewModel,
-                        mediaTypeFilter = filterForDest,
-                        onMediaTypeFilterChange = { nextFilter ->
-                            filterForDest = nextFilter
-                            browseFilters[dest.feedKey] = nextFilter
-                        },
-                        gridState = browseGridState,
-                        onOpenMovie = openMovie,
-                        onOpenTv = openTv,
-                        onBack = {
-                            browseGridStates.remove(dest.feedKey)
-                            browseFilters.remove(dest.feedKey)
-                            activeBrowseDestination = null
-                        },
-                    )
                 }
 
                 else -> when (currentTab) {
@@ -1609,10 +1647,22 @@ private fun CinetraMainShell(
                             searchAutoFocusPending = true
                             currentTab = MainTab.SEARCH
                         },
-                        onHeroWatchClick = { movie -> runWithAdGate { openMovie(movie) } },
+                        onHeroWatchClick = openMovie,
                         onOpenNew24Hours = { showNew24HoursScreen = true },
                         onOpenHomeLayoutCustomize = { showHomeLayoutSheet = true },
                         onOpenPrivateZone = { showPrivateZoneScreen = true },
+                        onOpenMoviesBrowse = {
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = BrowseDestination.Movies
+                        },
+                        onOpenTvBrowse = {
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = BrowseDestination.Tv
+                        },
+                        onOpenAnimeBrowse = {
+                            currentTab = MainTab.HOME
+                            activeBrowseDestination = BrowseDestination.Anime
+                        },
                         onOpenLiveSports = { showLiveSportsScreen = true },
                         onOpenAiChat = {
                             aiChatInitialMode = AiChatMode.ASSISTANT
@@ -1667,16 +1717,6 @@ private fun CinetraMainShell(
                         },
                     )
 
-                    MainTab.MOVIES -> MoviesScreen(
-                        viewModel = viewModel,
-                        onOpenMovie = openMovie,
-                    )
-
-                    MainTab.TV -> TvShowsScreen(
-                        viewModel = viewModel,
-                        onOpenTv = openTv,
-                    )
-
                     MainTab.SEARCH -> StandaloneSearchScreen(
                         viewModel = viewModel,
                         filterType = searchFilterType,
@@ -1688,6 +1728,10 @@ private fun CinetraMainShell(
                         onAutoFocusConsumed = { searchAutoFocusPending = false },
                         onOpenMovie = openMovie,
                         onOpenTv = openTv,
+                        onOpenAiChat = {
+                            aiChatInitialMode = AiChatMode.ASSISTANT
+                            showAiChatScreen = true
+                        },
                         onBack = { currentTab = MainTab.HOME },
                     )
 
@@ -1695,7 +1739,6 @@ private fun CinetraMainShell(
                         viewModel = viewModel,
                         onPlayOffline = launchOfflineDownloadPlayer,
                         onBack = { currentTab = MainTab.HOME },
-                        onRequireAdGate = runWithAdGate,
                         onOpenZipPlayback = { zipItem -> activeUniversalPlayer = zipItem },
                     )
 
@@ -1793,6 +1836,12 @@ private fun CinetraMainShell(
         NotificationsSheet(
             updates = unifiedUpdates,
             seenKeys = seenUpdateKeys,
+            new24hCount = newIn24Hours.size,
+            onOpenNew24Hours = {
+                viewModel.markAllUpdatesSeen()
+                showNotifications = false
+                showNew24HoursScreen = true
+            },
             onDismiss = {
                 viewModel.markAllUpdatesSeen()
                 showNotifications = false

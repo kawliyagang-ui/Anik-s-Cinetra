@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -783,6 +785,8 @@ fun ProfileScreen(
 fun NotificationsSheet(
     updates: List<com.example.data.UnifiedUpdateItem>,
     seenKeys: Set<String> = emptySet(),
+    new24hCount: Int = 0,
+    onOpenNew24Hours: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onMarkAllSeen: () -> Unit = {},
     onSelectUpdate: (com.example.data.UnifiedUpdateItem) -> Unit,
@@ -820,6 +824,53 @@ fun NotificationsSheet(
                         modifier = Modifier.testTag("updates_sheet_mark_seen_button"),
                     ) {
                         Text("Mark seen", color = palette.accentBright)
+                    }
+                }
+            }
+            if (onOpenNew24Hours != null) {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("updates_sheet_24h_button"),
+                    onClick = onOpenNew24Hours,
+                    accentBorder = new24hCount > 0,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = palette.accentBright,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "24H Updates",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "Browse titles added or released in the last 24 hours",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (new24hCount > 0) {
+                            StatusPill(
+                                label = "${new24hCount.coerceAtMost(99)} NEW",
+                                color = palette.accent,
+                            )
+                        }
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Open 24H Updates",
+                            tint = palette.textSecondary,
+                        )
                     }
                 }
             }

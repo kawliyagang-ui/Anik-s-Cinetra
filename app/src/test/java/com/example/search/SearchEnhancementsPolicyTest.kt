@@ -124,22 +124,20 @@ class SearchEnhancementsPolicyTest {
         }
     }
 
-    // ---- 6-tab bottom-nav routing table ----
+    // ---- 4-tab bottom-nav routing table ----
 
     @Test
-    fun `bottom navigation has exactly 6 tabs in expected order with unique routes`() {
+    fun `bottom navigation has exactly 4 tabs in expected order with unique routes`() {
         val expected = listOf(
             AppNavRoute.HOME,
-            AppNavRoute.MOVIES,
-            AppNavRoute.TV,
             AppNavRoute.SEARCH,
             AppNavRoute.DOWNLOADS,
             AppNavRoute.SETTINGS,
         )
-        assertEquals(6, MainTabRoutingPolicy.orderedTabs.size)
+        assertEquals(4, MainTabRoutingPolicy.orderedTabs.size)
         assertEquals(expected, MainTabRoutingPolicy.orderedTabs)
-        assertEquals(6, MainTabRoutingPolicy.orderedTabs.map { it.routeKey }.distinct().size)
-        assertEquals(6, MainTabRoutingPolicy.orderedTabs.map { it.testTag }.distinct().size)
+        assertEquals(4, MainTabRoutingPolicy.orderedTabs.map { it.routeKey }.distinct().size)
+        assertEquals(4, MainTabRoutingPolicy.orderedTabs.map { it.testTag }.distinct().size)
     }
 
     @Test

@@ -1,7 +1,7 @@
 package com.example.search
 
 /**
- * Pure route identifiers for the 6-tab Cinetra bottom navigation bar.
+ * Pure route identifiers for the 4-tab Cinetra bottom navigation bar.
  * Keeps routing assertions unit-testable without Compose/Android dependencies.
  */
 enum class AppNavRoute(
@@ -11,8 +11,6 @@ enum class AppNavRoute(
     val supportsBadge: Boolean = false,
 ) {
     HOME(routeKey = "home", label = "Home", testTag = "nav_home"),
-    MOVIES(routeKey = "movies", label = "Movies", testTag = "nav_movies"),
-    TV(routeKey = "tv", label = "TV", testTag = "nav_tv"),
     SEARCH(routeKey = "search", label = "Search", testTag = "nav_search"),
     DOWNLOADS(routeKey = "downloads", label = "Downloads", testTag = "nav_downloads", supportsBadge = true),
     SETTINGS(routeKey = "settings", label = "Settings", testTag = "nav_settings"),
@@ -25,8 +23,6 @@ enum class AppNavRoute(
 object MainTabRoutingPolicy {
     val orderedTabs: List<AppNavRoute> = listOf(
         AppNavRoute.HOME,
-        AppNavRoute.MOVIES,
-        AppNavRoute.TV,
         AppNavRoute.SEARCH,
         AppNavRoute.DOWNLOADS,
         AppNavRoute.SETTINGS,

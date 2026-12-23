@@ -3,10 +3,10 @@ package com.example.ui.home
 import com.example.security.ContentSafetyFilter
 
 enum class HomePrimaryShortcutAction {
+    MOVIE,
+    TV,
+    ANIME,
     LIVE_SPORTS,
-    MATCH_CENTRE,
-    CINETRA_AI,
-    UPDATES_24H,
 }
 
 enum class HomeSecondaryShortcutAction {
@@ -42,10 +42,10 @@ data class HomeSecondaryShortcutSpec(
 )
 
 data class HomeShortcutCallbacks(
+    val onOpenMoviesBrowse: () -> Unit,
+    val onOpenTvBrowse: () -> Unit,
+    val onOpenAnimeBrowse: () -> Unit,
     val onOpenLiveSports: () -> Unit,
-    val onOpenMatchCentre: () -> Unit,
-    val onOpenAiChat: () -> Unit,
-    val onOpenNew24Hours: () -> Unit,
     val onOpenHomeLayoutCustomize: () -> Unit,
     val onVisitWebsite: () -> Unit,
     val onOpenPrivateZone: () -> Unit,
@@ -53,56 +53,40 @@ data class HomeShortcutCallbacks(
 
 object HomeTopShortcutsLogic {
 
-    fun format24hBadge(unseen24hCount: Int): String {
-        val safeCount = unseen24hCount.coerceAtLeast(0)
-        return if (safeCount > 0) {
-            "${safeCount.coerceAtMost(99)} NEW"
-        } else {
-            "NEW"
-        }
-    }
-
-    fun primaryShortcuts(unseen24hCount: Int): List<HomePrimaryShortcutSpec> {
-        val badge24h = format24hBadge(unseen24hCount)
-        return listOf(
-            HomePrimaryShortcutSpec(
-                action = HomePrimaryShortcutAction.LIVE_SPORTS,
-                label = "Live Sports",
-                badgeText = "LIVE",
-                hasLiveDot = true,
-                testTag = "home_live_sports_chip",
-                contentDescription = "Live Sports",
-            ),
-            HomePrimaryShortcutSpec(
-                action = HomePrimaryShortcutAction.MATCH_CENTRE,
-                label = "Match Centre",
-                badgeText = null,
-                hasLiveDot = false,
-                testTag = "home_match_centre_chip",
-                contentDescription = "Match Centre",
-            ),
-            HomePrimaryShortcutSpec(
-                action = HomePrimaryShortcutAction.CINETRA_AI,
-                label = "Cinetra AI",
-                badgeText = null,
-                hasLiveDot = false,
-                testTag = "home_ai_assistant_chip",
-                contentDescription = "Cinetra AI",
-            ),
-            HomePrimaryShortcutSpec(
-                action = HomePrimaryShortcutAction.UPDATES_24H,
-                label = "24H Updates",
-                badgeText = badge24h,
-                hasLiveDot = false,
-                testTag = "home_24h_chip",
-                contentDescription = if (unseen24hCount > 0) {
-                    "24H Updates (${unseen24hCount.coerceAtMost(99)} new)"
-                } else {
-                    "24H Updates"
-                },
-            ),
-        )
-    }
+    fun primaryShortcuts(): List<HomePrimaryShortcutSpec> = listOf(
+        HomePrimaryShortcutSpec(
+            action = HomePrimaryShortcutAction.MOVIE,
+            label = "Movie",
+            badgeText = null,
+            hasLiveDot = false,
+            testTag = "home_movie_chip",
+            contentDescription = "Movie",
+        ),
+        HomePrimaryShortcutSpec(
+            action = HomePrimaryShortcutAction.TV,
+            label = "TV",
+            badgeText = null,
+            hasLiveDot = false,
+            testTag = "home_tv_chip",
+            contentDescription = "TV",
+        ),
+        HomePrimaryShortcutSpec(
+            action = HomePrimaryShortcutAction.ANIME,
+            label = "Anime",
+            badgeText = null,
+            hasLiveDot = false,
+            testTag = "home_anime_chip",
+            contentDescription = "Anime",
+        ),
+        HomePrimaryShortcutSpec(
+            action = HomePrimaryShortcutAction.LIVE_SPORTS,
+            label = "Live Sports",
+            badgeText = "LIVE",
+            hasLiveDot = true,
+            testTag = "home_live_sports_chip",
+            contentDescription = "Live Sports",
+        ),
+    )
 
     fun safetyBadge(
         kidsProfileEnabled: Boolean,
@@ -159,10 +143,10 @@ object HomeTopShortcutsLogic {
         callbacks: HomeShortcutCallbacks,
     ) {
         when (action) {
+            HomePrimaryShortcutAction.MOVIE -> callbacks.onOpenMoviesBrowse()
+            HomePrimaryShortcutAction.TV -> callbacks.onOpenTvBrowse()
+            HomePrimaryShortcutAction.ANIME -> callbacks.onOpenAnimeBrowse()
             HomePrimaryShortcutAction.LIVE_SPORTS -> callbacks.onOpenLiveSports()
-            HomePrimaryShortcutAction.MATCH_CENTRE -> callbacks.onOpenMatchCentre()
-            HomePrimaryShortcutAction.CINETRA_AI -> callbacks.onOpenAiChat()
-            HomePrimaryShortcutAction.UPDATES_24H -> callbacks.onOpenNew24Hours()
         }
     }
 

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
@@ -85,6 +86,7 @@ import com.example.search.SearchRankableItem
 import com.example.search.SmartSearchRanker
 import com.example.ui.search.DStyleSearchBarCard
 import com.example.ui.search.rememberVoiceSearchController
+import com.example.catalog.AnimeCatalogPolicy
 import com.example.security.ContentSafetyFilter
 import com.example.viewmodel.BrowseDestination
 import com.example.viewmodel.HomeSectionKind
@@ -172,9 +174,12 @@ fun CatalogBrowseScreen(
 
     val supportsTypeFilter = when (destination) {
         is BrowseDestination.Platform,
-        is BrowseDestination.Genre -> true
+        is BrowseDestination.Genre,
+        BrowseDestination.Anime -> true
         is BrowseDestination.Section -> destination.kind == HomeSectionKind.LANGUAGE ||
             destination.kind == HomeSectionKind.UPCOMING
+        BrowseDestination.Movies,
+        BrowseDestination.Tv -> false
     }
 
     val activeFilter = if (supportsTypeFilter) mediaTypeFilter else "All"
@@ -430,6 +435,78 @@ fun CatalogBrowseScreen(
 
                 interleaveEntries(movies, tvList)
             }
+
+            BrowseDestination.Anime -> {
+                val adminMovies = firestoreMovies.filter {
+                    AnimeCatalogPolicy.isAnimeCandidateMovie(it) &&
+                        ReleaseEligibilityGate.isReleased(it.releaseDate, today)
+                }
+                val feedMoviesJaFirst = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+                    japaneseItems = feed.extraMovies.filter { AnimeCatalogPolicy.isJapaneseLanguage(it.originalLanguage) },
+                    fallbackAnimationItems = feed.extraMovies,
+                )
+                    .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                    .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+                val cachedTmdbAnimMovies = (
+                    tmdb.trendingMovies +
+                        tmdb.popularMovies +
+                        tmdb.topRatedMovies +
+                        tmdb.latestMovies
+                    )
+                    .filter { AnimeCatalogPolicy.isAnimeCandidateDto(it) }
+                val cachedMoviesSorted = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+                    japaneseItems = cachedTmdbAnimMovies.filter { AnimeCatalogPolicy.isJapaneseLanguage(it.originalLanguage) },
+                    fallbackAnimationItems = cachedTmdbAnimMovies,
+                )
+                    .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                    .map { viewModel.tmdbDtoToMovie(it, genreMap) }
+
+                val movies = if (activeFilter == "TV Shows") emptyList() else (
+                    feedMoviesJaFirst + adminMovies + cachedMoviesSorted
+                    )
+                    .distinctBy { m -> m.tmdbId?.takeIf { it > 0L }?.let { "movie_$it" } ?: "movie_${m.id}" }
+                    .map { BrowseGridEntry.MovieEntry(it, badgeLabel = "ANIME") }
+
+                val adminTv = firestoreTv.filter {
+                    AnimeCatalogPolicy.isAnimeCandidateTv(it) &&
+                        ReleaseEligibilityGate.isReleased(it.firstAirDate, today)
+                }
+                val feedTvJaFirst = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+                    japaneseItems = feed.extraTv.filter { AnimeCatalogPolicy.isJapaneseLanguage(it.originalLanguage) },
+                    fallbackAnimationItems = feed.extraTv,
+                )
+                    .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                    .map { viewModel.tmdbDtoToTv(it, genreMap) }
+                val cachedTmdbAnimTv = (
+                    tmdb.trendingTv +
+                        tmdb.popularTv +
+                        tmdb.topRatedTv +
+                        tmdb.latestTv
+                    )
+                    .filter { AnimeCatalogPolicy.isAnimeCandidateDto(it) }
+                val cachedTvSorted = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+                    japaneseItems = cachedTmdbAnimTv.filter { AnimeCatalogPolicy.isJapaneseLanguage(it.originalLanguage) },
+                    fallbackAnimationItems = cachedTmdbAnimTv,
+                )
+                    .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                    .map { viewModel.tmdbDtoToTv(it, genreMap) }
+
+                val tvList = if (activeFilter == "Movies") emptyList() else (
+                    feedTvJaFirst + adminTv + cachedTvSorted
+                    )
+                    .distinctBy { tv -> tv.tmdbId?.takeIf { it > 0L }?.let { "tv_$it" } ?: "tv_${tv.id}" }
+                    .map { BrowseGridEntry.TvEntry(it, badgeLabel = "ANIME • TV") }
+
+                interleaveEntries(tvList, movies)
+            }
+
+            BrowseDestination.Movies -> firestoreMovies
+                .filter { ReleaseEligibilityGate.isReleased(it.releaseDate, today) }
+                .map { BrowseGridEntry.MovieEntry(it, badgeLabel = null) }
+
+            BrowseDestination.Tv -> firestoreTv
+                .filter { ReleaseEligibilityGate.isReleased(it.firstAirDate, today) }
+                .map { BrowseGridEntry.TvEntry(it, badgeLabel = "TV") }
         }
         rawEntries.filter { entry ->
             when (entry) {
@@ -750,6 +827,67 @@ private fun BrowsePageHeader(
                         }
                     }
                 }
+            }
+
+            BrowseDestination.Anime -> {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accent.copy(alpha = 0.18f))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Animation,
+                            contentDescription = null,
+                            tint = palette.accentBright,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Anime",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Anime movies & series • TMDB Animation",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            BrowseDestination.Movies -> {
+                Text(
+                    text = "Movies",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            BrowseDestination.Tv -> {
+                Text(
+                    text = "TV Shows",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

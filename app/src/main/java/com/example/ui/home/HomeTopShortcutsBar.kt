@@ -20,13 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,7 +53,6 @@ import com.example.ui.tour.tourAnchor
 
 @Composable
 fun HomeTopShortcutsBar(
-    unseen24hCount: Int,
     kidsProfileEnabled: Boolean,
     restrictAdultEnabled: Boolean,
     showPrivateZone: Boolean,
@@ -61,7 +60,7 @@ fun HomeTopShortcutsBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = CinetraTheme.palette
-    val primaryItems = HomeTopShortcutsLogic.primaryShortcuts(unseen24hCount)
+    val primaryItems = HomeTopShortcutsLogic.primaryShortcuts()
     val safetyBadge = HomeTopShortcutsLogic.safetyBadge(
         kidsProfileEnabled = kidsProfileEnabled,
         restrictAdultEnabled = restrictAdultEnabled,
@@ -73,14 +72,14 @@ fun HomeTopShortcutsBar(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        // First row: 4 equal-width prominent shortcut tiles
+        // First row: 4 compact equal-width shortcut tiles (Movie, TV, Anime, Live Sports)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             primaryItems.forEach { item ->
@@ -96,10 +95,10 @@ fun HomeTopShortcutsBar(
                 HomePrimaryShortcutTile(
                     spec = item,
                     icon = primaryIconFor(item.action),
-                    badgeColor = when (item.action) {
-                        HomePrimaryShortcutAction.LIVE_SPORTS -> palette.roseError
-                        HomePrimaryShortcutAction.UPDATES_24H -> palette.accentBright
-                        else -> palette.accentBright
+                    badgeColor = if (item.action == HomePrimaryShortcutAction.LIVE_SPORTS) {
+                        palette.roseError
+                    } else {
+                        palette.accentBright
                     },
                     onClick = { HomeTopShortcutsLogic.dispatchPrimary(item.action, callbacks) },
                     modifier = tileModifier,
@@ -155,7 +154,7 @@ private fun HomePrimaryShortcutTile(
     modifier: Modifier = Modifier,
 ) {
     val palette = CinetraTheme.palette
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
     val tileBrush = Brush.verticalGradient(
         colors = if (palette.isDark) {
             listOf(
@@ -172,28 +171,28 @@ private fun HomePrimaryShortcutTile(
 
     Column(
         modifier = modifier
-            .heightIn(min = 72.dp)
+            .heightIn(min = 58.dp)
             .clip(shape)
             .background(tileBrush)
             .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.42f), shape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = spec.contentDescription }
             .testTag(spec.testTag)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 20.dp),
+                .heightIn(min = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = palette.accentBright,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(15.dp),
             )
             Spacer(modifier = Modifier.weight(1f))
             if (!spec.badgeText.isNullOrBlank()) {
@@ -203,7 +202,7 @@ private fun HomePrimaryShortcutTile(
                     border = BorderStroke(0.75.dp, badgeColor.copy(alpha = 0.55f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
@@ -229,12 +228,12 @@ private fun HomePrimaryShortcutTile(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = spec.label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 11.sp,
-                lineHeight = 13.5.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 12.5.sp,
             ),
             fontWeight = FontWeight.SemiBold,
             color = palette.textPrimary,
@@ -298,10 +297,10 @@ private fun HomeSecondaryCompactChip(
 }
 
 private fun primaryIconFor(action: HomePrimaryShortcutAction): ImageVector = when (action) {
+    HomePrimaryShortcutAction.MOVIE -> Icons.Default.Movie
+    HomePrimaryShortcutAction.TV -> Icons.Default.Tv
+    HomePrimaryShortcutAction.ANIME -> Icons.Default.Animation
     HomePrimaryShortcutAction.LIVE_SPORTS -> Icons.Default.LiveTv
-    HomePrimaryShortcutAction.MATCH_CENTRE -> Icons.Default.SportsSoccer
-    HomePrimaryShortcutAction.CINETRA_AI -> Icons.Outlined.AutoAwesome
-    HomePrimaryShortcutAction.UPDATES_24H -> Icons.Default.Schedule
 }
 
 private fun secondaryIconFor(action: HomeSecondaryShortcutAction): ImageVector = when (action) {

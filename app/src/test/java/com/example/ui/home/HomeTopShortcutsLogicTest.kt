@@ -10,36 +10,32 @@ class HomeTopShortcutsLogicTest {
 
     @Test
     fun `primary shortcuts preserve exact 4-tile order, labels, tags, and badges`() {
-        val zeroCount = HomeTopShortcutsLogic.primaryShortcuts(unseen24hCount = 0)
+        val items = HomeTopShortcutsLogic.primaryShortcuts()
         assertEquals(
             listOf(
+                HomePrimaryShortcutAction.MOVIE,
+                HomePrimaryShortcutAction.TV,
+                HomePrimaryShortcutAction.ANIME,
                 HomePrimaryShortcutAction.LIVE_SPORTS,
-                HomePrimaryShortcutAction.MATCH_CENTRE,
-                HomePrimaryShortcutAction.CINETRA_AI,
-                HomePrimaryShortcutAction.UPDATES_24H,
             ),
-            zeroCount.map { it.action },
+            items.map { it.action },
         )
         assertEquals(
-            listOf("Live Sports", "Match Centre", "Cinetra AI", "24H Updates"),
-            zeroCount.map { it.label },
+            listOf("Movie", "TV", "Anime", "Live Sports"),
+            items.map { it.label },
         )
         assertEquals(
-            listOf("home_live_sports_chip", "home_match_centre_chip", "home_ai_assistant_chip", "home_24h_chip"),
-            zeroCount.map { it.testTag },
+            listOf("home_movie_chip", "home_tv_chip", "home_anime_chip", "home_live_sports_chip"),
+            items.map { it.testTag },
         )
-        assertEquals("LIVE", zeroCount[0].badgeText)
-        assertTrue(zeroCount[0].hasLiveDot)
-        assertNull(zeroCount[1].badgeText)
-        assertNull(zeroCount[2].badgeText)
-        assertEquals("NEW", zeroCount[3].badgeText)
-        assertFalse(zeroCount[3].hasLiveDot)
-
-        val fiveUpdates = HomeTopShortcutsLogic.primaryShortcuts(unseen24hCount = 5)
-        assertEquals("5 NEW", fiveUpdates[3].badgeText)
-
-        val cappedUpdates = HomeTopShortcutsLogic.primaryShortcuts(unseen24hCount = 150)
-        assertEquals("99 NEW", cappedUpdates[3].badgeText)
+        assertNull(items[0].badgeText)
+        assertFalse(items[0].hasLiveDot)
+        assertNull(items[1].badgeText)
+        assertFalse(items[1].hasLiveDot)
+        assertNull(items[2].badgeText)
+        assertFalse(items[2].hasLiveDot)
+        assertEquals("LIVE", items[3].badgeText)
+        assertTrue(items[3].hasLiveDot)
     }
 
     @Test
@@ -91,10 +87,10 @@ class HomeTopShortcutsLogicTest {
     fun `primary and secondary dispatchers invoke the exact matching callback once`() {
         val invoked = mutableListOf<String>()
         val callbacks = HomeShortcutCallbacks(
+            onOpenMoviesBrowse = { invoked += "movies_browse" },
+            onOpenTvBrowse = { invoked += "tv_browse" },
+            onOpenAnimeBrowse = { invoked += "anime_browse" },
             onOpenLiveSports = { invoked += "live_sports" },
-            onOpenMatchCentre = { invoked += "match_centre" },
-            onOpenAiChat = { invoked += "ai_chat" },
-            onOpenNew24Hours = { invoked += "updates_24h" },
             onOpenHomeLayoutCustomize = { invoked += "customize_home" },
             onVisitWebsite = { invoked += "website" },
             onOpenPrivateZone = { invoked += "private_zone" },
@@ -109,10 +105,10 @@ class HomeTopShortcutsLogicTest {
 
         assertEquals(
             listOf(
+                "movies_browse",
+                "tv_browse",
+                "anime_browse",
                 "live_sports",
-                "match_centre",
-                "ai_chat",
-                "updates_24h",
                 "customize_home",
                 "website",
                 "private_zone",

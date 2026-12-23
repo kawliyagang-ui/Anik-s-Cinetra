@@ -33,6 +33,7 @@ import com.cinetra.shared.util.ProviderUrlBuilder
 import com.cinetra.shared.util.UiState
 import com.example.theme.AppThemeState
 import com.example.theme.ThemePreferencesStore
+import com.example.catalog.AnimeCatalogPolicy
 import com.example.data.AppUiPreferencesState
 import com.example.data.AppUiPreferencesStore
 import com.example.data.CachedHomeCatalogSnapshot
@@ -162,6 +163,18 @@ sealed interface BrowseDestination {
     ) : BrowseDestination {
         override val feedKey: String get() = "genre:$genreId"
     }
+
+    data object Movies : BrowseDestination {
+        override val feedKey: String get() = "browse:movies"
+    }
+
+    data object Tv : BrowseDestination {
+        override val feedKey: String get() = "browse:tv"
+    }
+
+    data object Anime : BrowseDestination {
+        override val feedKey: String get() = "browse:anime"
+    }
 }
 
 data class PagedBrowseFeedState(
@@ -288,6 +301,12 @@ data class PendingStreamRipResolver(
     val explanation: String,
 )
 
+enum class AdGateSurface {
+    DETAILS_ENTRY,
+    WATCH_NOW,
+    DOWNLOAD,
+}
+
 data class AdGateCheckResult(
     val requiresGate: Boolean,
     val smartLinkUrl: String = "",
@@ -301,7 +320,15 @@ object AdGatePolicy {
         adGateEnabled: Boolean,
         unlockUntilMs: Long,
         nowMs: Long,
+        isOnline: Boolean = true,
+        surface: AdGateSurface = AdGateSurface.DETAILS_ENTRY,
     ): AdGateCheckResult {
+        if (surface != AdGateSurface.DETAILS_ENTRY) {
+            return AdGateCheckResult(requiresGate = false)
+        }
+        if (!isOnline) {
+            return AdGateCheckResult(requiresGate = false)
+        }
         if (unlockUntilMs > nowMs) {
             return AdGateCheckResult(requiresGate = false)
         }
@@ -443,11 +470,16 @@ class MainViewModel(
     }
 
     /**
-     * Single centralized gate check used by every Play and Download entry point.
-     * Awaits live Firestore app_settings/global when not yet loaded (with cached fallback),
-     * treats a fresh install as locked, and fails safe for the owner on partial parse errors.
+     * Centralized gate check used when entering Movie / TV / Anime details pages.
+     * Watch Now and Download never trigger this gate, and offline devices bypass it completely.
      */
-    suspend fun checkAdGateForAction(): AdGateCheckResult {
+    suspend fun checkAdGateForAction(
+        isOnline: Boolean = true,
+        surface: AdGateSurface = AdGateSurface.DETAILS_ENTRY,
+    ): AdGateCheckResult {
+        if (surface != AdGateSurface.DETAILS_ENTRY || !isOnline) {
+            return AdGateCheckResult(requiresGate = false)
+        }
         val nowMs = System.currentTimeMillis()
         val storedUnlockMs = maxOf(
             inMemoryAdUnlockUntilMs,
@@ -493,6 +525,8 @@ class MainViewModel(
             adGateEnabled = effectiveSettings.adGateEnabled,
             unlockUntilMs = storedUnlockMs,
             nowMs = nowMs,
+            isOnline = isOnline,
+            surface = surface,
         )
     }
 
@@ -1373,6 +1407,29 @@ class MainViewModel(
                 tvPage = 0,
                 tvTotalPages = if (BrowseGenreMapper.tvGenreIdFor(destination.genreId, destination.genreName) != null) 1 else 0,
             )
+            BrowseDestination.Movies -> PagedBrowseFeedState(
+                feedKey = key,
+                moviePage = 1,
+                movieTotalPages = 1,
+                tvPage = 0,
+                tvTotalPages = 0,
+                initialized = true,
+            )
+            BrowseDestination.Tv -> PagedBrowseFeedState(
+                feedKey = key,
+                moviePage = 0,
+                movieTotalPages = 0,
+                tvPage = 1,
+                tvTotalPages = 1,
+                initialized = true,
+            )
+            BrowseDestination.Anime -> PagedBrowseFeedState(
+                feedKey = key,
+                moviePage = 0,
+                movieTotalPages = 1,
+                tvPage = 0,
+                tvTotalPages = 1,
+            )
         }
 
         _browseFeedsState.value = _browseFeedsState.value + (key to initialState)
@@ -1431,6 +1488,8 @@ class MainViewModel(
                                 providerId?.let { tmdbRepository.discoverMoviesByProviderPage(it, nextMoviePage) }
                             }
                             is BrowseDestination.Genre -> tmdbRepository.discoverMoviesByGenrePage(destination.genreId, nextMoviePage)
+                            BrowseDestination.Anime -> fetchAnimeMoviesPage(nextMoviePage)
+                            BrowseDestination.Movies, BrowseDestination.Tv -> null
                         }
                     }
                 } else null
@@ -1457,6 +1516,8 @@ class MainViewModel(
                                 val tvGenreId = BrowseGenreMapper.tvGenreIdFor(destination.genreId, destination.genreName)
                                 tvGenreId?.let { tmdbRepository.discoverTvByGenrePage(it, nextTvPage) }
                             }
+                            BrowseDestination.Anime -> fetchAnimeTvPage(nextTvPage)
+                            BrowseDestination.Movies, BrowseDestination.Tv -> null
                         }
                     }
                 } else null
@@ -1538,10 +1599,81 @@ class MainViewModel(
                 tmdb.ottTvByPlatform[destination.platformKey].orEmpty().forEach { set.add("tv_${it.id}") }
             }
             is BrowseDestination.Genre -> Unit
+            BrowseDestination.Movies -> Unit
+            BrowseDestination.Tv -> Unit
+            BrowseDestination.Anime -> Unit
         }
         current.extraMovies.forEach { set.add("movie_${it.id}") }
         current.extraTv.forEach { set.add("tv_${it.id}") }
         return set
+    }
+
+    private suspend fun fetchAnimeMoviesPage(page: Int): Result<TmdbPagedResult> {
+        val jaRes = tmdbRepository.discoverMoviesFilteredPage(
+            genreId = AnimeCatalogPolicy.TMDB_ANIMATION_GENRE_ID,
+            languageCode = AnimeCatalogPolicy.JAPANESE_LANGUAGE_CODE,
+            sortBy = "popularity.desc",
+            page = page,
+        )
+        val jaPage = jaRes.getOrNull()
+        val jaItems = jaPage?.items.orEmpty()
+        if (!AnimeCatalogPolicy.shouldFetchFallbackPage(jaItems.size, page) && jaPage != null) {
+            return Result.success(jaPage)
+        }
+        val animRes = tmdbRepository.discoverMoviesFilteredPage(
+            genreId = AnimeCatalogPolicy.TMDB_ANIMATION_GENRE_ID,
+            languageCode = null,
+            sortBy = "popularity.desc",
+            page = page,
+        )
+        val animPage = animRes.getOrNull()
+        if (jaPage == null && animPage == null) {
+            return Result.failure(
+                jaRes.exceptionOrNull()
+                    ?: animRes.exceptionOrNull()
+                    ?: IllegalStateException("Failed to load anime movies.")
+            )
+        }
+        val merged = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+            japaneseItems = jaItems,
+            fallbackAnimationItems = animPage?.items.orEmpty(),
+        )
+        val totalPages = maxOf(jaPage?.totalPages ?: 1, animPage?.totalPages ?: 1, page)
+        return Result.success(TmdbPagedResult(page = page, totalPages = totalPages, items = merged))
+    }
+
+    private suspend fun fetchAnimeTvPage(page: Int): Result<TmdbPagedResult> {
+        val jaRes = tmdbRepository.discoverTvFilteredPage(
+            genreId = AnimeCatalogPolicy.TMDB_ANIMATION_GENRE_ID,
+            languageCode = AnimeCatalogPolicy.JAPANESE_LANGUAGE_CODE,
+            sortBy = "popularity.desc",
+            page = page,
+        )
+        val jaPage = jaRes.getOrNull()
+        val jaItems = jaPage?.items.orEmpty()
+        if (!AnimeCatalogPolicy.shouldFetchFallbackPage(jaItems.size, page) && jaPage != null) {
+            return Result.success(jaPage)
+        }
+        val animRes = tmdbRepository.discoverTvFilteredPage(
+            genreId = AnimeCatalogPolicy.TMDB_ANIMATION_GENRE_ID,
+            languageCode = null,
+            sortBy = "popularity.desc",
+            page = page,
+        )
+        val animPage = animRes.getOrNull()
+        if (jaPage == null && animPage == null) {
+            return Result.failure(
+                jaRes.exceptionOrNull()
+                    ?: animRes.exceptionOrNull()
+                    ?: IllegalStateException("Failed to load anime series.")
+            )
+        }
+        val merged = AnimeCatalogPolicy.mergeAndPrioritizeDtos(
+            japaneseItems = jaItems,
+            fallbackAnimationItems = animPage?.items.orEmpty(),
+        )
+        val totalPages = maxOf(jaPage?.totalPages ?: 1, animPage?.totalPages ?: 1, page)
+        return Result.success(TmdbPagedResult(page = page, totalPages = totalPages, items = merged))
     }
 
     fun updateSearchQuery(

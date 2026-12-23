@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -38,6 +39,7 @@ import com.cinetra.shared.util.ReleaseEligibilityGate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronRight
@@ -194,6 +196,9 @@ fun HomeScreen(
     onOpenNew24Hours: () -> Unit = {},
     onOpenHomeLayoutCustomize: () -> Unit = {},
     onOpenPrivateZone: () -> Unit = {},
+    onOpenMoviesBrowse: () -> Unit = {},
+    onOpenTvBrowse: () -> Unit = {},
+    onOpenAnimeBrowse: () -> Unit = {},
     onOpenLiveSports: () -> Unit = {},
     onOpenAiChat: () -> Unit = {},
     onOpenMatchCentre: () -> Unit = {},
@@ -429,65 +434,49 @@ fun HomeScreen(
                     title = brandTitle,
                     subtitle = "STREAMING",
                 )
-                // Dark glass pill Search Bar in top header
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pillBrush)
-                        .border(1.dp, palette.glassBorderAccent.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-                        .clickable(onClick = onOpenSearchTab)
-                        .padding(horizontal = 12.dp)
-                        .tourAnchor(TourAnchorKey.HOME_SEARCH_BAR)
-                        .testTag("header_search_bar"),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = palette.accentBright,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            text = "Search movies & series",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.weight(1f))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onOpenNew24Hours,
+                        onClick = onOpenAiChat,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .background(pillBrush)
-                            .border(1.dp, palette.glassBorder, CircleShape)
-                            .testTag("home_24h_button"),
+                            .testTag("home_ai_button"),
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (unseen24hCount > 0) {
-                                    Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
-                                        Text(
-                                            unseen24hCount.coerceAtMost(99).toString(),
-                                            color = CinetraColorMath.solidAccentContent(palette),
-                                        )
-                                    }
-                                }
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(pillBrush)
+                                .border(1.dp, palette.glassBorder, CircleShape),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = "New in 24 Hours",
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = "Cinetra AI",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenSearchTab,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .tourAnchor(TourAnchorKey.HOME_SEARCH_BAR)
+                            .testTag("home_search_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(pillBrush)
+                                .border(1.dp, palette.glassBorder, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Open Search",
                                 tint = palette.accentBright,
                                 modifier = Modifier.size(19.dp),
                             )
@@ -497,46 +486,62 @@ fun HomeScreen(
                         onClick = onOpenLocalLibrary,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .background(pillBrush)
-                            .border(1.dp, palette.glassBorder, CircleShape)
                             .testTag("home_local_player_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VideoLibrary,
-                            contentDescription = "Local Video Player",
-                            tint = palette.accentBright,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(pillBrush)
+                                .border(1.dp, palette.glassBorder, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VideoLibrary,
+                                contentDescription = "Local Video Player",
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(CircleShape)
-                            .background(pillBrush)
-                            .border(1.dp, palette.glassBorder, CircleShape)
                             .tourAnchor(TourAnchorKey.HOME_UPDATES_BELL)
                             .testTag("notifications_button"),
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (unseenUpdatesCount > 0) {
-                                    Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
-                                        Text(
-                                            unseenUpdatesCount.coerceAtMost(99).toString(),
-                                            color = CinetraColorMath.solidAccentContent(palette),
-                                        )
+                        Box(
+                            modifier = Modifier.size(42.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(pillBrush)
+                                    .border(1.dp, palette.glassBorder, CircleShape),
+                            )
+                            BadgedBox(
+                                badge = {
+                                    val totalUpdates = unseenUpdatesCount.coerceAtLeast(unseen24hCount)
+                                    if (totalUpdates > 0) {
+                                        Badge(containerColor = CinetraColorMath.solidAccentContainer(palette)) {
+                                            Text(
+                                                totalUpdates.coerceAtMost(99).toString(),
+                                                color = CinetraColorMath.solidAccentContent(palette),
+                                            )
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = "Notifications",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(19.dp),
-                            )
                         }
                     }
                 }
@@ -555,15 +560,14 @@ fun HomeScreen(
                 Unit
             }
             HomeTopShortcutsBar(
-                unseen24hCount = unseen24hCount,
                 kidsProfileEnabled = securityState.kidsProfileEnabled,
                 restrictAdultEnabled = securityState.restrictAdultEnabled,
                 showPrivateZone = securityState.showPrivateZone,
                 callbacks = HomeShortcutCallbacks(
+                    onOpenMoviesBrowse = onOpenMoviesBrowse,
+                    onOpenTvBrowse = onOpenTvBrowse,
+                    onOpenAnimeBrowse = onOpenAnimeBrowse,
                     onOpenLiveSports = onOpenLiveSports,
-                    onOpenMatchCentre = onOpenMatchCentre,
-                    onOpenAiChat = onOpenAiChat,
-                    onOpenNew24Hours = onOpenNew24Hours,
                     onOpenHomeLayoutCustomize = onOpenHomeLayoutCustomize,
                     onVisitWebsite = visitWebsite,
                     onOpenPrivateZone = onOpenPrivateZone,
@@ -2866,7 +2870,11 @@ private fun Top10Card(
 fun MoviesScreen(
     viewModel: MainViewModel,
     onOpenMovie: (Movie) -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val moviesState by viewModel.moviesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenreFilter.collectAsStateWithLifecycle()
@@ -2905,12 +2913,36 @@ fun MoviesScreen(
             .background(Color.Transparent)
             .statusBarsPadding(),
     ) {
-        Text(
-            text = "Movies",
-            style = MaterialTheme.typography.headlineMedium,
-            color = palette.textPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(palette.glassSurface)
+                        .border(1.dp, palette.glassBorder, CircleShape)
+                        .testTag("movies_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = palette.textPrimary,
+                    )
+                }
+            }
+            Text(
+                text = "Movies",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary,
+            )
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2975,7 +3007,11 @@ fun MoviesScreen(
 fun TvShowsScreen(
     viewModel: MainViewModel,
     onOpenTv: (TvSeries) -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val tvState by viewModel.tvSeriesState.collectAsStateWithLifecycle()
     val tmdb by viewModel.tmdbState.collectAsStateWithLifecycle()
     val selectedGenre by viewModel.selectedGenreFilter.collectAsStateWithLifecycle()
@@ -3012,12 +3048,36 @@ fun TvShowsScreen(
             .background(Color.Transparent)
             .statusBarsPadding(),
     ) {
-        Text(
-            text = "TV Shows",
-            style = MaterialTheme.typography.headlineMedium,
-            color = palette.textPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(palette.glassSurface)
+                        .border(1.dp, palette.glassBorder, CircleShape)
+                        .testTag("tv_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = palette.textPrimary,
+                    )
+                }
+            }
+            Text(
+                text = "TV Shows",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary,
+            )
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

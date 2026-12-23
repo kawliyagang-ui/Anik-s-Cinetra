@@ -184,7 +184,6 @@ fun MovieDetailScreen(
     onOpenPlayer: (ActivePlayerRequest) -> Unit,
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
-    onRequireAdGate: (() -> Unit) -> Unit = { it() },
     onOpenUniversalPlayer: (UniversalPlaybackItem) -> Unit = {},
     onOpenMovie: (Movie) -> Unit = {},
 ) {
@@ -577,7 +576,7 @@ fun MovieDetailScreen(
                             contentDescription = if (canDownload) "Download movie" else "Download disabled for this title",
                             enabled = canDownload || isMovieOfflineReady,
                             highlighted = isMovieOfflineReady,
-                            onClick = { onRequireAdGate { launchDownload() } },
+                            onClick = { launchDownload() },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("movie_download_button"),
@@ -643,8 +642,8 @@ fun MovieDetailScreen(
                         InlineDownloadProgressCard(
                             entity = localDownload,
                             onPause = { viewModel.pauseDownload(localDownload.id) },
-                            onResume = { onRequireAdGate { viewModel.resumeDownload(localDownload.id) } },
-                            onRetry = { onRequireAdGate { viewModel.retryDownload(localDownload.id) } },
+                            onResume = { viewModel.resumeDownload(localDownload.id) },
+                            onRetry = { viewModel.retryDownload(localDownload.id) },
                             onCancel = { viewModel.cancelDownload(localDownload.id) },
                         )
                     }
@@ -709,23 +708,21 @@ fun MovieDetailScreen(
                 showCustomWatchSheet = false
                 if (!embed || isLikelyDirectStreamUrl(url, embed)) {
                     val idx = serverOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
-                    onRequireAdGate {
-                        onOpenUniversalPlayer(
-                            UniversalPlaybackItem(
-                                playbackId = "stream_movie_${movie.id}",
-                                uri = Uri.parse(url),
-                                title = enrichedMovie.title,
-                                subtitle = serverOptions.getOrNull(idx)?.label ?: "Direct Stream",
-                                posterUrl = enrichedMovie.posterUrl,
-                                isLocalOffline = false,
-                                mediaType = "movie",
-                                contentId = movie.id,
-                                knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
-                                serverOptions = serverOptions,
-                                activeServerIndex = idx,
-                            )
+                    onOpenUniversalPlayer(
+                        UniversalPlaybackItem(
+                            playbackId = "stream_movie_${movie.id}",
+                            uri = Uri.parse(url),
+                            title = enrichedMovie.title,
+                            subtitle = serverOptions.getOrNull(idx)?.label ?: "Direct Stream",
+                            posterUrl = enrichedMovie.posterUrl,
+                            isLocalOffline = false,
+                            mediaType = "movie",
+                            contentId = movie.id,
+                            knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+                            serverOptions = serverOptions,
+                            activeServerIndex = idx,
                         )
-                    }
+                    )
                 } else {
                     val embedIdx = serverOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
                     onOpenPlayer(
@@ -754,14 +751,12 @@ fun MovieDetailScreen(
             onDismiss = { showCustomDownloadSheet = false },
             onDownloadUrl = { url ->
                 showCustomDownloadSheet = false
-                onRequireAdGate {
-                    viewModel.requestMovieDownload(
-                        movie = enrichedMovie,
-                        customLinks = downloadLinks,
-                        providerSettings = providerSettings,
-                        explicitUrl = url,
-                    )
-                }
+                viewModel.requestMovieDownload(
+                    movie = enrichedMovie,
+                    customLinks = downloadLinks,
+                    providerSettings = providerSettings,
+                    explicitUrl = url,
+                )
             },
         )
     }
@@ -775,7 +770,6 @@ fun TvSeriesDetailScreen(
     onOpenPlayer: (ActivePlayerRequest) -> Unit,
     onPlayOffline: (DownloadedMediaEntity, List<DownloadedMediaEntity>) -> Unit,
     onBack: () -> Unit,
-    onRequireAdGate: (() -> Unit) -> Unit = { it() },
     onOpenUniversalPlayer: (UniversalPlaybackItem) -> Unit = {},
     onOpenTv: (TvSeries) -> Unit = {},
 ) {
@@ -1206,7 +1200,7 @@ fun TvSeriesDetailScreen(
                             enabled = canDownloadActiveEp && activeEpisode != null,
                             onClick = {
                                 val target = activeEpisode ?: return@DetailsActionButton
-                                onRequireAdGate { downloadTargetEpisode = target }
+                                downloadTargetEpisode = target
                             },
                             modifier = Modifier.weight(1f).testTag("tv_download_button"),
                         )
@@ -1519,7 +1513,7 @@ fun TvSeriesDetailScreen(
                                             if (readyEpDownload != null) {
                                                 onPlayOffline(readyEpDownload, seriesCompletedDownloads.ifEmpty { listOf(readyEpDownload) })
                                             } else {
-                                                onRequireAdGate { downloadTargetEpisode = ep }
+                                                downloadTargetEpisode = ep
                                             }
                                         },
                                         accentGlow = false,
@@ -1542,8 +1536,8 @@ fun TvSeriesDetailScreen(
                             InlineDownloadProgressCard(
                                 entity = epDownload,
                                 onPause = { viewModel.pauseDownload(epDownload.id) },
-                                onResume = { onRequireAdGate { viewModel.resumeDownload(epDownload.id) } },
-                                onRetry = { onRequireAdGate { viewModel.retryDownload(epDownload.id) } },
+                                onResume = { viewModel.resumeDownload(epDownload.id) },
+                                onRetry = { viewModel.retryDownload(epDownload.id) },
                                 onCancel = { viewModel.cancelDownload(epDownload.id) },
                             )
                         }
@@ -1622,27 +1616,25 @@ fun TvSeriesDetailScreen(
                     watchTargetEpisode = null
                     if (!embed || isLikelyDirectStreamUrl(url, embed)) {
                         val idx = epServerOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
-                        onRequireAdGate {
-                            onOpenUniversalPlayer(
-                                UniversalPlaybackItem(
-                                    playbackId = "stream_ep_${ep.id}",
-                                    uri = Uri.parse(url),
-                                    title = series.title,
-                                    subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
-                                    posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
-                                    isLocalOffline = false,
-                                    mediaType = "episode",
-                                    contentId = ep.id,
-                                    seriesId = series.id,
-                                    seriesTitle = series.title,
-                                    seasonNumber = ep.seasonNumber,
-                                    episodeNumber = ep.episodeNumber,
-                                    knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
-                                    serverOptions = epServerOptions,
-                                    activeServerIndex = idx,
-                                )
+                        onOpenUniversalPlayer(
+                            UniversalPlaybackItem(
+                                playbackId = "stream_ep_${ep.id}",
+                                uri = Uri.parse(url),
+                                title = series.title,
+                                subtitle = "S${ep.seasonNumber} • E${ep.episodeNumber}: ${ep.title}",
+                                posterUrl = ep.thumbnailUrl.ifBlank { displayPosterUrl },
+                                isLocalOffline = false,
+                                mediaType = "episode",
+                                contentId = ep.id,
+                                seriesId = series.id,
+                                seriesTitle = series.title,
+                                seasonNumber = ep.seasonNumber,
+                                episodeNumber = ep.episodeNumber,
+                                knownMimeType = MediaFormatCatalog.extractExtension(url)?.let { MediaFormatCatalog.mimeTypeForExtension(it) },
+                                serverOptions = epServerOptions,
+                                activeServerIndex = idx,
                             )
-                        }
+                        )
                     } else {
                         val embedIdx = epServerOptions.indexOfFirst { it.url == url }.coerceAtLeast(0)
                         onOpenPlayer(
