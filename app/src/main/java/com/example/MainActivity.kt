@@ -77,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -213,7 +214,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class MainTab(
+internal enum class MainTab(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
@@ -225,6 +226,63 @@ private enum class MainTab(
     SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
     DOWNLOADS("Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
+}
+
+internal fun shouldShowCatalogOfflineBanner(
+    isInPipMode: Boolean,
+    isOpeningSplashVisible: Boolean,
+    isAppLocked: Boolean,
+    hasActiveAdGate: Boolean,
+    hasActivePlayer: Boolean,
+    hasActiveUniversalPlayer: Boolean,
+    showAppearanceSettings: Boolean,
+    showPlayerSettings: Boolean,
+    showLocalLibrary: Boolean,
+    showDownloadsScreen: Boolean,
+    showNew24HoursScreen: Boolean,
+    showAiChatScreen: Boolean,
+    showMatchCentreScreen: Boolean,
+    showLiveSportsScreen: Boolean,
+    showPrivacyPolicy: Boolean,
+    showTermsAndConditions: Boolean,
+    showSecurityPolicy: Boolean,
+    hasSelectedMovie: Boolean,
+    hasSelectedTv: Boolean,
+    showPrivateZoneScreen: Boolean,
+    showSearchScreen: Boolean,
+    hasActiveBrowseDestination: Boolean,
+    currentTab: MainTab,
+): Boolean {
+    if (
+        isInPipMode ||
+        isOpeningSplashVisible ||
+        isAppLocked ||
+        hasActiveAdGate ||
+        hasActivePlayer ||
+        hasActiveUniversalPlayer
+    ) {
+        return false
+    }
+    return when {
+        showAppearanceSettings ||
+            showPlayerSettings ||
+            showLocalLibrary ||
+            showDownloadsScreen ||
+            showNew24HoursScreen ||
+            showAiChatScreen ||
+            showMatchCentreScreen ||
+            showLiveSportsScreen ||
+            showPrivacyPolicy ||
+            showTermsAndConditions ||
+            showSecurityPolicy -> false
+        hasSelectedMovie || hasSelectedTv -> true
+        showPrivateZoneScreen -> false
+        showSearchScreen || hasActiveBrowseDestination -> true
+        else -> currentTab == MainTab.HOME ||
+            currentTab == MainTab.MOVIES ||
+            currentTab == MainTab.TV ||
+            currentTab == MainTab.SEARCH
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -361,28 +419,24 @@ fun CinetraMainRoot(
     var splashOpeningVisible by remember { mutableStateOf(!isInPipMode) }
     var homeFirstFrameReady by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.background),
-        ) {
-            if (!isInPipMode) {
-                OfflineBanner(isConnected = isConnected)
-            }
-            CinetraMainShell(
-                isInPipMode = isInPipMode,
-                isOpeningSplashVisible = splashOpeningVisible,
-                themePreferencesStore = resolvedThemeStore,
-                initialTheme = initialTheme,
-                openDownloadsSignal = openDownloadsSignal,
-                notificationDeepLinkTarget = notificationDeepLinkTarget,
-                notificationDeepLinkSignal = notificationDeepLinkSignal,
-                onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
-                onTapSoundEnabledChanged = onTapSoundEnabledChanged,
-                onFirstFrameRendered = { homeFirstFrameReady = true },
-            )
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background),
+    ) {
+        CinetraMainShell(
+            isInPipMode = isInPipMode,
+            isConnected = isConnected,
+            isOpeningSplashVisible = splashOpeningVisible,
+            themePreferencesStore = resolvedThemeStore,
+            initialTheme = initialTheme,
+            openDownloadsSignal = openDownloadsSignal,
+            notificationDeepLinkTarget = notificationDeepLinkTarget,
+            notificationDeepLinkSignal = notificationDeepLinkSignal,
+            onNotificationDeepLinkConsumed = onNotificationDeepLinkConsumed,
+            onTapSoundEnabledChanged = onTapSoundEnabledChanged,
+            onFirstFrameRendered = { homeFirstFrameReady = true },
+        )
 
         if (splashOpeningVisible) {
             CinetraAppOpeningSplash(
@@ -396,6 +450,7 @@ fun CinetraMainRoot(
 @Composable
 private fun CinetraMainShell(
     isInPipMode: Boolean,
+    isConnected: Boolean,
     isOpeningSplashVisible: Boolean = false,
     themePreferencesStore: ThemePreferencesStore,
     initialTheme: AppThemeState? = null,
@@ -505,6 +560,13 @@ private fun CinetraMainShell(
     var isCheckingAdGate by remember { mutableStateOf(false) }
     val insideApprovedAdGateCallback = remember { AtomicBoolean(false) }
     var showNotifications by remember { mutableStateOf(false) }
+    var offlineNoticeDismissed by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isConnected) {
+        if (isConnected) {
+            offlineNoticeDismissed = false
+        }
+    }
 
     LaunchedEffect(appUiPrefs.tapSoundEnabled) {
         onTapSoundEnabledChanged(appUiPrefs.tapSoundEnabled)
@@ -1073,16 +1135,51 @@ private fun CinetraMainShell(
         }
     }
 
+    val canShowOfflineBanner = shouldShowCatalogOfflineBanner(
+        isInPipMode = isInPipMode,
+        isOpeningSplashVisible = isOpeningSplashVisible,
+        isAppLocked = isAppLocked,
+        hasActiveAdGate = activeAdGate != null,
+        hasActivePlayer = activePlayer != null,
+        hasActiveUniversalPlayer = activeUniversalPlayer != null,
+        showAppearanceSettings = showAppearanceSettings,
+        showPlayerSettings = showPlayerSettings,
+        showLocalLibrary = showLocalLibrary,
+        showDownloadsScreen = showDownloadsScreen,
+        showNew24HoursScreen = showNew24HoursScreen,
+        showAiChatScreen = showAiChatScreen,
+        showMatchCentreScreen = showMatchCentreScreen,
+        showLiveSportsScreen = showLiveSportsScreen,
+        showPrivacyPolicy = showPrivacyPolicy,
+        showTermsAndConditions = showTermsAndConditions,
+        showSecurityPolicy = showSecurityPolicy,
+        hasSelectedMovie = selectedMovie != null,
+        hasSelectedTv = selectedTv != null,
+        showPrivateZoneScreen = showPrivateZoneScreen,
+        showSearchScreen = showSearchScreen,
+        hasActiveBrowseDestination = activeBrowseDestination != null,
+        currentTab = currentTab,
+    )
+
     CompositionLocalProvider(
         LocalCompactChipsEnabled provides appUiPrefs.compactChipsEnabled,
         LocalTourAnchors provides homeTourRegistry,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
     CinetraGlassBackground {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (canShowOfflineBanner) {
+                OfflineBanner(
+                    isConnected = isConnected,
+                    acknowledged = offlineNoticeDismissed,
+                    onAcknowledge = { offlineNoticeDismissed = true },
+                )
+            }
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 val miniSession = miniPlayerSession?.takeIf { playerSettings.miniPlayerEnabled }
                 if (!isSubScreenOpen || miniSession != null) {
@@ -1630,6 +1727,7 @@ private fun CinetraMainShell(
                 }
             }
         }
+    }
     }
     }
     if (homeTourSession.isActive) {

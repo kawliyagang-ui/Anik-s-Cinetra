@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,11 +45,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -718,17 +722,36 @@ fun StatusPill(
 }
 
 @Composable
-fun OfflineBanner(isConnected: Boolean) {
+fun OfflineBanner(
+    isConnected: Boolean,
+    modifier: Modifier = Modifier,
+    acknowledged: Boolean? = null,
+    onAcknowledge: (() -> Unit)? = null,
+) {
     val palette = CinetraTheme.palette
-    AnimatedVisibility(visible = !isConnected) {
+    var internalDismissed by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isConnected) {
+        if (isConnected) {
+            internalDismissed = false
+        }
+    }
+
+    val isDismissed = acknowledged ?: internalDismissed
+    val handleAcknowledge = onAcknowledge ?: { internalDismissed = true }
+
+    AnimatedVisibility(visible = !isConnected && !isDismissed) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("offline_banner"),
             color = palette.amber.copy(alpha = if (palette.isDark) 0.2f else 0.15f),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -742,7 +765,24 @@ fun OfflineBanner(isConnected: Boolean) {
                     text = "Offline mode: showing cached catalog data.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = handleAcknowledge,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, palette.amber.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("offline_banner_ok_button"),
+                ) {
+                    Text(
+                        text = "OK",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.amber,
+                    )
+                }
             }
         }
     }
