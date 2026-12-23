@@ -37,7 +37,7 @@ jobs:
           cat > notes.md <<'EOF'
           Offline banner fix — offline-e app khulle ekbar notice, OK chaple ar asbe nah; video/player-er upore banner ar asbe nah. Version 1.9.4.
           EOF
-          gh release create v1.9.4 cinetra-main-debug.apk --target ab2ba10 --title "v1.9.4" --notes-file notes.md --latest
+          gh release create v1.9.4 cinetra-main-debug.apk --target "$(gh api repos/$GITHUB_REPOSITORY/commits/ab2ba10 --jq .sha)" --title "v1.9.4" --notes-file notes.md --latest
           gh release view v1.9.4 --json tagName,name,isLatest,assets
       - name: Remove this temporary workflow
         run: |
